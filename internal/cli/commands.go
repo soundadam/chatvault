@@ -149,7 +149,14 @@ func printExports(w io.Writer, rs []export.Result) {
 				what += ", full rebuild"
 			}
 		}
+		if e.Transcoded > 0 {
+			what += fmt.Sprintf(", %d voice notes made playable", e.Transcoded)
+		}
 		fmt.Fprintf(w, "export    %s: %s (%s)\n", e.Target, what, e.Took.Round(time.Millisecond))
+		if e.VoiceFallback > 0 {
+			fmt.Fprintf(w, "          %d voice notes linked as recorded: a playable copy needs silk_v3_decoder (SILK) and ffmpeg (`brew install ffmpeg`); once installed, `chatvault export run %s --rebuild`\n",
+				e.VoiceFallback, e.Target)
+		}
 	}
 }
 
@@ -505,6 +512,8 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 	add.Flags().StringVar(&dir, "dir", "", "where to write (default <vault>/export/<name>)")
 	add.Flags().BoolVar(&cfg.Hidden, "hidden", false, "include hidden chats")
 	add.Flags().StringSliceVar(&cfg.Kinds, "kind", nil, "only these chat kinds: direct, group, official, openim")
+	add.Flags().StringVar(&cfg.Voice, "voice", "orig", "link voice notes as: "+strings.Join(export.VoiceFormats, ", ")+
+		" (anything but orig makes a playable copy with silk_v3_decoder / ffmpeg, falling back to the recording)")
 	var files bool
 	rm := &cobra.Command{
 		Use:   "rm <name>",
@@ -520,6 +529,7 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 		},
 	}
 	rm.Flags().BoolVar(&files, "files", false, "also delete the files it wrote")
+	var rebuild bool
 	run := &cobra.Command{
 		Use:   "run [name]",
 		Short: "Update one target, or all",
@@ -529,11 +539,38 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 			if len(args) > 0 {
 				name = args[0]
 			}
+			if rebuild {
+				if err := app.rebuildExports(cmd.Context(), name); err != nil {
+					return err
+				}
+			}
 			return app.runExports(cmd.Context(), name)
 		},
 	}
+	run.Flags().BoolVar(&rebuild, "rebuild", false, "rewrite every file, not only what changed")
 	cmd.AddCommand(list, add, rm, run)
 	return cmd
+}
+
+// rebuildExports marks target name (empty: all) to be rewritten whole.
+func (app *App) rebuildExports(ctx context.Context, name string) error {
+	v, err := app.open(false)
+	if err != nil {
+		return err
+	}
+	defer v.Close()
+	ts, err := export.Targets(ctx, v)
+	if err != nil {
+		return err
+	}
+	for _, t := range ts {
+		if name == "" || t.Name == name {
+			if err := export.Rebuild(ctx, v, t.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (app *App) runExports(ctx context.Context, name string) error {

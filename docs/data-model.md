@@ -48,6 +48,24 @@ to `missing` even if WeChat clears its local cache. Unchanged attachment rows
 keep their existing `updated_at` timestamp so incremental exports only rewrite
 months that gained newly stored media.
 
+A stored row changes only to a strictly better variant: `thumb < std < hd`
+(`orig`, for files, videos and voice notes, ranks above all). `chatvault media
+sync --upgrade-thumbs` offers the images archived only as a thumbnail again;
+the resolver decodes only candidates better than what is stored and leaves the
+row alone when none is on disk. An upgrade points the row at the new blob and
+bumps `updated_at`, so the next export rewrites that month alone; the
+thumbnail's blob stays in `media/`, which is never rewritten.
+
+Voice notes are archived as WeChat stored them (SILK, AMR), which few players
+open. An export target with `voice` set (`export add --voice m4a|mp3|wav`)
+links a playable copy made with local tools (`silk_v3_decoder` for SILK,
+`ffmpeg` or, for m4a on macOS, `afconvert`) and kept in
+`cache/audio/<sha256[:2]>/<sha256 of the recording>.<format>`: derived data,
+made once, safe to delete. Without the tools the export links the recording
+and says so; `chatvault export run <name> --rebuild` picks the copies up once
+they are installed. JSONL keeps `path` for the recording and adds
+`playable_path`.
+
 ## Exports
 
 An export target is a row in `exports`: a format, a directory and a config

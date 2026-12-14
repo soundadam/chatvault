@@ -189,7 +189,10 @@ func (app *App) newMediaSyncCommand() *cobra.Command {
 		Short: "Archive local media files, videos, voice and images into the vault",
 		Long: `media sync scans vault messages and copies available local WeChat media
 into the vault's content-addressed media/ directory (instant APFS clones on
-macOS). Use --rescan after downloading older files or images in WeChat.`,
+macOS). Use --rescan after downloading older files or images in WeChat, and
+--upgrade-thumbs after opening images that were archived only as thumbnails:
+an archived image is only ever replaced by a better one (thumb < std < hd),
+and the thumbnail stays in media/.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			v, err := app.open(false)
@@ -218,6 +221,7 @@ macOS). Use --rescan after downloading older files or images in WeChat.`,
 	}
 	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username")
 	cmd.Flags().BoolVar(&opt.RescanMedia, "rescan", false, "re-check previously audited missing and pending attachments")
+	cmd.Flags().BoolVar(&opt.UpgradeThumbs, "upgrade-thumbs", false, "replace images archived only as a thumbnail with the standard or HD original when it is now on disk")
 	cmd.Flags().BoolVar(&runExp, "export", false, "update export targets after archiving media")
 	return cmd
 }
@@ -225,8 +229,12 @@ macOS). Use --rescan after downloading older files or images in WeChat.`,
 // printMediaReport prints the media stage's counts and, when attachments
 // were left pending, why and what to do about it.
 func printMediaReport(w io.Writer, rep pipeline.MediaReport, took time.Duration) {
-	fmt.Fprintf(w, "media     %d stored, %d pending, %d missing (%d checked, %s)\n",
-		rep.Stored, rep.Pending, rep.Missing, rep.Checked, took.Round(time.Millisecond))
+	upgraded := ""
+	if rep.Upgraded > 0 {
+		upgraded = fmt.Sprintf(", %d upgraded", rep.Upgraded)
+	}
+	fmt.Fprintf(w, "media     %d stored%s, %d pending, %d missing (%d checked, %s)\n",
+		rep.Stored, upgraded, rep.Pending, rep.Missing, rep.Checked, took.Round(time.Millisecond))
 	if rep.Errors > 0 {
 		fmt.Fprintf(w, "          %d could not be read (left pending; the errors are above)\n", rep.Errors)
 	}

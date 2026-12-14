@@ -72,6 +72,7 @@ chatvault sync
 chatvault media status
 chatvault media missing --role file --top 50
 chatvault media sync --rescan --export
+chatvault media sync --upgrade-thumbs --export   # 在微信里点开过原图后，把只存了缩略图的图片升级为原图/高清图（只升不降）
 
 # 交互界面：浏览、过滤、改别名/文件夹、隐藏、同步
 chatvault            # 在终端里直接运行即可，等同 chatvault ui
@@ -93,6 +94,8 @@ chatvault alias import aliases.csv
 chatvault export list
 chatvault export add groups --format md --kind group --dir ~/Documents/群聊
 chatvault export add plain --format txt  # 格式：md、txt（纯文本）、jsonl、json（每月一个数组）
+chatvault export add md --format md --voice m4a  # 语音链接到可播放的 m4a/mp3/wav 副本（需要 silk_v3_decoder，m4a/mp3 还需 ffmpeg）
+chatvault export run md --rebuild        # 全部重写一个目标（比如装好转码工具之后）
 chatvault export                         # 只重写有变化的文件
 ```
 
@@ -101,7 +104,8 @@ chatvault export                         # 只重写有变化的文件
 ```
 ~/Documents/ChatVault/
   vault.sqlite                  # 唯一的真相
-  media/<sha256前2位>/...       # 按内容哈希去重归档的文件、视频、语音与图片
+  media/<sha256前2位>/...       # 按内容哈希去重归档的文件、视频、语音与图片（只增不改）
+  cache/audio/...               # 语音的可播放副本（派生数据，可删，会重新生成）
   sources/wechat/<账号>/        # 快照、解密副本、state.json、keys.json（0600）
   export/md/<文件夹>/<聊天 ID>/2026-10.md
   export/jsonl/...              # 每个导出目标还有 chats.json 索引

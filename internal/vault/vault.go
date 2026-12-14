@@ -6,6 +6,7 @@
 //
 //	vault.sqlite                      messages, contacts, derived and user tables
 //	media/<sha256[:2]>/<sha256>.<ext> content-addressed archived media assets
+//	cache/                            derived files (playable voice copies); deletable
 //	sources/<platform>/<account>/     keys.json, state.json, snapshot/, plain/
 //	export/<target>/                  default home of export targets
 package vault

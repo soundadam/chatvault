@@ -18,17 +18,19 @@ type writer struct {
 	chat     *vault.Chat
 	vaultDir string
 	outDir   string
+	assets   *assets
 	day      string
 	n        int
 }
 
-func newWriter(w io.Writer, format string, c *vault.Chat, vaultDir, outPath string) *writer {
+func newWriter(w io.Writer, format string, c *vault.Chat, a *assets, outPath string) *writer {
 	return &writer{
 		w:        bufio.NewWriterSize(w, 64<<10),
 		format:   format,
 		chat:     c,
-		vaultDir: vaultDir,
+		vaultDir: a.vaultDir,
 		outDir:   filepath.Dir(outPath),
+		assets:   a,
 	}
 }
 
@@ -41,6 +43,17 @@ type exportAttachment struct {
 	SHA256    string `json:"sha256,omitempty"`
 	Path      string `json:"path"`
 	VaultPath string `json:"vault_path,omitempty"`
+	// PlayablePath links a playable copy of a voice note, when the target
+	// asks for one (Config.Voice) and it could be made.
+	PlayablePath string `json:"playable_path,omitempty"`
+}
+
+// link is what a person-facing file points at: the playable copy if any.
+func (a exportAttachment) link() string {
+	if a.PlayablePath != "" {
+		return a.PlayablePath
+	}
+	return a.Path
 }
 
 // line is one message in a jsonl or json file.
@@ -91,7 +104,7 @@ func (w *writer) exportAttachments(atts []vault.Attachment) []exportAttachment {
 		if a.RelPath == "" {
 			continue
 		}
-		out = append(out, exportAttachment{
+		ea := exportAttachment{
 			Role:      a.Role,
 			Variant:   a.Variant,
 			Filename:  a.Filename,
@@ -100,7 +113,13 @@ func (w *writer) exportAttachments(atts []vault.Attachment) []exportAttachment {
 			SHA256:    a.SHA256,
 			Path:      w.resolveAttachmentPath(a.RelPath),
 			VaultPath: a.RelPath,
-		})
+		}
+		if w.assets != nil {
+			if p := w.assets.playableVoice(a); p != "" {
+				ea.PlayablePath = w.resolveAttachmentPath(p)
+			}
+		}
+		out = append(out, ea)
 	}
 	return out
 }
@@ -200,7 +219,7 @@ func (w *writer) formatTextWithAttachments(e *vault.Entry, md bool) string {
 	if !md {
 		var paths []string
 		for _, a := range atts {
-			paths = append(paths, a.Path)
+			paths = append(paths, a.link())
 		}
 		return e.Text + " (" + strings.Join(paths, ", ") + ")"
 	}
@@ -241,7 +260,7 @@ func (w *writer) formatTextWithAttachments(e *vault.Entry, md bool) string {
 		}
 	case "voice":
 		if a, ok := byRole["voice"]; ok {
-			return fmt.Sprintf("%s ([音频](<%s>))", e.Text, a.Path)
+			return fmt.Sprintf("%s ([音频](<%s>))", e.Text, a.link())
 		}
 	}
 

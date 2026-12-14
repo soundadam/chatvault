@@ -30,6 +30,9 @@ type Config struct {
 	Hidden bool `json:"hidden,omitempty"`
 	// Kinds limits chats to these kinds (direct, group, ...); empty is all.
 	Kinds []string `json:"kinds,omitempty"`
+	// Voice is what voice notes link to: empty or orig for the archived
+	// recording, else a playable copy in that format (see VoiceFormats).
+	Voice string `json:"voice,omitempty"`
 }
 
 // Target is a named export.
@@ -79,6 +82,12 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return fmt.Errorf("bad export name %q", name)
 	}
+	if cfg.Voice == "orig" {
+		cfg.Voice = ""
+	}
+	if cfg.Voice != "" && !slices.Contains(VoiceFormats, cfg.Voice) {
+		return fmt.Errorf("unknown voice format %q (have %s)", cfg.Voice, strings.Join(VoiceFormats, ", "))
+	}
 	if dir == "" {
 		dir = filepath.Join(v.Dir, "export", name)
 	}
@@ -96,6 +105,19 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 		run_id = CASE WHEN dir = excluded.dir AND config = excluded.config THEN run_id ELSE 0 END`,
 		name, cfg.Format, dir, string(b))
 	return err
+}
+
+// Rebuild makes the next run of target name rewrite every file, as after
+// installing the tools a playable voice copy needs.
+func Rebuild(ctx context.Context, v *vault.Vault, name string) error {
+	res, err := v.DB.ExecContext(ctx, "UPDATE exports SET run_id = 0 WHERE name = ?", name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no export named %q", name)
+	}
+	return nil
 }
 
 // Remove forgets a target, and deletes its files if asked.
@@ -132,7 +154,11 @@ type Result struct {
 	Written int // files written
 	Removed int // files removed
 	Chats   int // chats with a written file
-	Took    time.Duration
+	// Transcoded counts playable voice copies made; VoiceFallback, voice
+	// notes linked as recorded because no copy could be made.
+	Transcoded    int
+	VoiceFallback int
+	Took          time.Duration
 }
 
 // Progress reports files written so far, out of the planned total.
@@ -248,6 +274,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 	names := map[int64]map[string]string{}
 	selves := map[int64]string{}
 	written := map[string]bool{}
+	as := newAssets(ctx, v, t.Config)
 	for i, u := range units {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -264,7 +291,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			selves[c.SourceID] = src.Self
 		}
 		rel := filepath.Join(paths[key(c.SourceID, c.Chat)], u.month.Format("2006-01")+"."+t.Config.Format)
-		n, err := writeFile(ctx, v, filepath.Join(t.Dir, rel), t.Config.Format, c, u.month, names[c.SourceID], selves[c.SourceID])
+		n, err := writeFile(ctx, v, as, filepath.Join(t.Dir, rel), t.Config.Format, c, u.month, names[c.SourceID], selves[c.SourceID])
 		if err != nil {
 			return res, err
 		}
@@ -310,6 +337,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		chatsWritten[u.chat] = true
 	}
 	res.Chats = len(chatsWritten)
+	res.Transcoded, res.VoiceFallback = as.Transcoded, as.VoiceFallback
 	_, err = v.DB.ExecContext(ctx, "UPDATE exports SET run_id = ?, parser = ?, prefs_at = ?, media_at = ?, updated_at = ? WHERE name = ?",
 		lastRun, parse.Version, prefsAt, mediaAt, time.Now().Unix(), t.Name)
 	res.Took = time.Since(start)
@@ -593,7 +621,7 @@ func removeEmptyDirs(root string) {
 }
 
 // writeFile writes one chat-month and returns how many messages it holds.
-func writeFile(ctx context.Context, v *vault.Vault, path, format string, c *vault.Chat, month time.Time,
+func writeFile(ctx context.Context, v *vault.Vault, as *assets, path, format string, c *vault.Chat, month time.Time,
 	names map[string]string, self string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, err
@@ -603,7 +631,7 @@ func writeFile(ctx context.Context, v *vault.Vault, path, format string, c *vaul
 	if err != nil {
 		return 0, err
 	}
-	w := newWriter(f, format, c, v.Dir, path)
+	w := newWriter(f, format, c, as, path)
 	n := 0
 	err = v.Entries(ctx, c.SourceID, c.Chat, month.Unix(), month.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
 		n++

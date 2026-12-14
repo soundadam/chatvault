@@ -50,6 +50,32 @@ type MediaCandidate struct {
 	PackedInfo []byte
 	Data       json.RawMessage
 	HasThumb   bool
+	// StoredVariant is the variant already archived when the candidate is a
+	// stored image offered for an upgrade (see UpgradableImages); empty
+	// otherwise. Resolution then only stores a strictly better variant.
+	StoredVariant string
+}
+
+// VariantRank orders the resolutions an image can be archived at: thumb <
+// std < hd. orig (files, videos, voice notes as sent) ranks above all; an
+// unknown or empty variant ranks lowest.
+func VariantRank(variant string) int {
+	switch variant {
+	case "thumb":
+		return 1
+	case "std":
+		return 2
+	case "hd":
+		return 3
+	case "orig":
+		return 4
+	}
+	return 0
+}
+
+// variantRankSQL is VariantRank over a column, for use in queries.
+func variantRankSQL(col string) string {
+	return "(CASE " + col + " WHEN 'thumb' THEN 1 WHEN 'std' THEN 2 WHEN 'hd' THEN 3 WHEN 'orig' THEN 4 ELSE 0 END)"
 }
 
 // MediaRoleSummary aggregates attachments for one role.
@@ -249,10 +275,45 @@ func (v *Vault) PendingMedia(ctx context.Context, sourceID int64, rescan, includ
 	return out, rows.Err()
 }
 
+// UpgradableImages lists the stored images of sourceID archived only as a
+// thumbnail, so `media sync --upgrade-thumbs` can look for the standard or
+// HD original the user may have opened in WeChat since.
+func (v *Vault) UpgradableImages(ctx context.Context, sourceID int64) ([]MediaCandidate, error) {
+	rows, err := v.DB.QueryContext(ctx, `
+		SELECT m.id, m.source_id, m.chat, m.time, coalesce(m.server_id, 0), coalesce(m.local_id, 0),
+		       p.kind, m.packed_info, p.data, a.variant
+		FROM attachments a
+		JOIN messages m ON m.id = a.message_id
+		JOIN parsed p ON p.message_id = m.id
+		WHERE m.source_id = ? AND p.kind = 'image' AND a.role = 'image'
+		  AND a.status = 'stored' AND a.variant = 'thumb'
+		ORDER BY m.time, m.id`, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaCandidate
+	for rows.Next() {
+		var c MediaCandidate
+		var data sql.NullString
+		if err := rows.Scan(&c.MessageID, &c.SourceID, &c.Chat, &c.Time, &c.ServerID, &c.LocalID,
+			&c.Kind, &c.PackedInfo, &data, &c.StoredVariant); err != nil {
+			return nil, err
+		}
+		if data.Valid {
+			c.Data = json.RawMessage(data.String)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // UpsertAttachments records resolved attachment rows in one transaction.
 // Stored attachments are never downgraded back to missing or pending, and
-// unchanged rows keep their previous updated_at timestamp so incremental
-// exports do not rewrite untouched months.
+// once stored, a row changes only to a strictly better variant (an image
+// thumb -> std -> hd), never sideways or down. The blob it pointed at stays
+// in media/. Unchanged rows keep their previous updated_at timestamp so
+// incremental exports do not rewrite untouched months.
 func (v *Vault) UpsertAttachments(ctx context.Context, atts []Attachment) (int, error) {
 	if len(atts) == 0 {
 		return 0, nil
@@ -276,17 +337,22 @@ func (v *Vault) UpsertAttachments(ctx context.Context, atts []Attachment) (int, 
 			rel_path    = excluded.rel_path,
 			source_path = excluded.source_path,
 			updated_at  = excluded.updated_at
-		WHERE (attachments.status != 'stored' OR excluded.status = 'stored')
-		  AND (
-		        attachments.variant     IS NOT excluded.variant
-		     OR attachments.status      IS NOT excluded.status
-		     OR attachments.sha256      IS NOT excluded.sha256
-		     OR attachments.ext         IS NOT excluded.ext
-		     OR attachments.filename    IS NOT excluded.filename
-		     OR attachments.size        IS NOT excluded.size
-		     OR attachments.rel_path    IS NOT excluded.rel_path
-		     OR attachments.source_path IS NOT excluded.source_path
-		  )`)
+		WHERE (
+		        attachments.status != 'stored'
+		    AND (
+		          attachments.variant     IS NOT excluded.variant
+		       OR attachments.status      IS NOT excluded.status
+		       OR attachments.sha256      IS NOT excluded.sha256
+		       OR attachments.ext         IS NOT excluded.ext
+		       OR attachments.filename    IS NOT excluded.filename
+		       OR attachments.size        IS NOT excluded.size
+		       OR attachments.rel_path    IS NOT excluded.rel_path
+		       OR attachments.source_path IS NOT excluded.source_path
+		    )
+		) OR (
+		        attachments.status = 'stored' AND excluded.status = 'stored'
+		    AND `+variantRankSQL("excluded.variant")+` > `+variantRankSQL("attachments.variant")+`
+		)`)
 	if err != nil {
 		return 0, err
 	}

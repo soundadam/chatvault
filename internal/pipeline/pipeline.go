@@ -52,6 +52,9 @@ type Options struct {
 	NoMedia bool
 	// RescanMedia re-checks previously audited missing/pending media rows.
 	RescanMedia bool
+	// UpgradeThumbs looks again at images archived only as a thumbnail and
+	// archives the standard or HD original instead when it is now on disk.
+	UpgradeThumbs bool
 	// ImageDecoder optionally decodes platform-specific image assets.
 	ImageDecoder wechat.AssetDecoder
 	// NoExport skips the export stage.
@@ -66,8 +69,10 @@ type MediaReport struct {
 	Stored  int
 	Pending int
 	Missing int
-	Changed int
-	Errors  int
+	// Upgraded counts thumbnail images replaced by a better variant.
+	Upgraded int
+	Changed  int
+	Errors   int
 }
 
 // Report is the outcome of a sync.
@@ -200,7 +205,7 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 
 	if !opt.NoMedia {
 		t = time.Now()
-		rep.Media, err = syncMediaForAccount(ctx, v, src, acct, p.Plain, opt.RescanMedia, opt.ImageDecoder, progress)
+		rep.Media, err = syncMediaForAccount(ctx, v, src, acct, p.Plain, opt, progress)
 		rep.Durations[StageMedia] = time.Since(t)
 		if err != nil {
 			return rep, err
@@ -367,18 +372,26 @@ func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(E
 		return MediaReport{}, err
 	}
 	plainDir := filepath.Join(v.SourceDir("wechat", acct.ID()), "plain")
-	return syncMediaForAccount(ctx, v, src, acct, plainDir, opt.RescanMedia, opt.ImageDecoder, progress)
+	return syncMediaForAccount(ctx, v, src, acct, plainDir, opt, progress)
 }
 
 func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, acct wechat.Account,
-	plainDir string, rescan bool, dec wechat.AssetDecoder, progress func(Event)) (MediaReport, error) {
+	plainDir string, opt Options, progress func(Event)) (MediaReport, error) {
 	var rep MediaReport
+	dec := opt.ImageDecoder
 	if dec == nil {
 		dec = datcodec.New(acct)
 	}
-	cands, err := v.PendingMedia(ctx, src.ID, rescan, dec != nil)
+	cands, err := v.PendingMedia(ctx, src.ID, opt.RescanMedia, dec != nil)
 	if err != nil {
 		return rep, err
+	}
+	if opt.UpgradeThumbs {
+		thumbs, err := v.UpgradableImages(ctx, src.ID)
+		if err != nil {
+			return rep, err
+		}
+		cands = append(cands, thumbs...)
 	}
 	if len(cands) == 0 {
 		return rep, nil
@@ -405,9 +418,10 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 	workers := min(max(runtime.NumCPU(), 1), 8, total)
 
 	type mediaResult struct {
-		kind string
-		atts []vault.Attachment
-		err  error
+		kind    string
+		upgrade bool
+		atts    []vault.Attachment
+		err     error
 	}
 
 	workCtx, cancel := context.WithCancel(ctx)
@@ -425,7 +439,7 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 				}
 				atts, err := idx.Resolve(workCtx, v, c, dec)
 				select {
-				case results <- mediaResult{kind: c.Kind, atts: atts, err: err}:
+				case results <- mediaResult{kind: c.Kind, upgrade: c.StoredVariant != "", atts: atts, err: err}:
 				case <-workCtx.Done():
 					return
 				}
@@ -467,7 +481,11 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 		for _, a := range r.atts {
 			switch a.Status {
 			case vault.MediaStored:
-				rep.Stored++
+				if r.upgrade {
+					rep.Upgraded++
+				} else {
+					rep.Stored++
+				}
 			case vault.MediaPending:
 				rep.Pending++
 			case vault.MediaMissing:

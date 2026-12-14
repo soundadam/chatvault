@@ -249,6 +249,11 @@ func (m *MediaIndex) Resolve(ctx context.Context, v *vault.Vault, cand vault.Med
 		return []vault.Attachment{att}, nil
 	case "image":
 		att, err := m.resolveImage(ctx, v, cand, dec)
+		if cand.StoredVariant != "" && att.Status != vault.MediaStored {
+			// An upgrade that found nothing better leaves the stored
+			// image as it is.
+			return nil, err
+		}
 		if err != nil {
 			if att.Status != "" {
 				return []vault.Attachment{att}, err
@@ -517,6 +522,11 @@ func (m *MediaIndex) resolveImage(ctx context.Context, v *vault.Vault, cand vaul
 	var firstErr error
 	var firstErrCand candidateFile
 	for _, c := range cands {
+		if cand.StoredVariant != "" && vault.VariantRank(c.variant) <= vault.VariantRank(cand.StoredVariant) {
+			// Upgrading: what is archived is already this good; do not
+			// decode it again.
+			continue
+		}
 		abs := filepath.Join(m.acct.Dir, filepath.FromSlash(c.rel))
 		if !isRegularFile(abs) {
 			continue

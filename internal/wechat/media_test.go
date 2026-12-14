@@ -315,4 +315,42 @@ func TestMediaIndexResolve(t *testing.T) {
 			t.Fatalf("all-empty attachment = %+v, want missing", gotMiss[0])
 		}
 	}
+	// Upgrading a stored image decodes only strictly better variants, and
+	// finding none returns nothing, so the stored row stays.
+	for _, c := range cands2 {
+		if c.Kind != "image" {
+			continue
+		}
+		var decoded []string
+		dec := stubDecoder{fn: func(srcPath string) ([]byte, string, error) {
+			decoded = append(decoded, filepath.Base(srcPath))
+			if filepath.Base(srcPath) == iStem+"_h.dat" {
+				return nil, "", ErrAssetEmpty
+			}
+			return []byte("better-" + filepath.Base(srcPath)), "jpg", nil
+		}}
+		c.StoredVariant = "std"
+		got, err := idx.Resolve(ctx, v, c, dec)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("std upgrade with an empty HD = %+v, %v; want nothing", got, err)
+		}
+		if len(decoded) != 1 || decoded[0] != iStem+"_h.dat" {
+			t.Fatalf("std upgrade decoded %v, want only the HD file", decoded)
+		}
+		decoded = nil
+		c.StoredVariant = "thumb"
+		got, err = idx.Resolve(ctx, v, c, dec)
+		if err != nil || len(got) != 1 || got[0].Variant != "std" || got[0].Status != vault.MediaStored {
+			t.Fatalf("thumb upgrade = %+v, %v; want stored std", got, err)
+		}
+		c.StoredVariant = "hd"
+		decoded = nil
+		if got, err := idx.Resolve(ctx, v, c, dec); err != nil || len(got) != 0 || len(decoded) != 0 {
+			t.Fatalf("hd upgrade = %+v, %v, decoded %v; want nothing", got, err, decoded)
+		}
+		c.StoredVariant = "thumb"
+		if got, err := idx.Resolve(ctx, v, c, nil); err != nil || len(got) != 0 {
+			t.Fatalf("thumb upgrade without a decoder = %+v, %v; want nothing", got, err)
+		}
+	}
 }
