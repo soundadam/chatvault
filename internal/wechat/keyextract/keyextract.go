@@ -26,6 +26,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/soundadam/chatvault/internal/wechat"
 )
 
 //go:embed extract_key.py
@@ -37,7 +40,7 @@ const (
 	// UpstreamCommit is the commit extract_key.py was copied from.
 	UpstreamCommit = "6594ece61c37bf60aa8fdbb75a5ec2b9cebc8cbb"
 	// UpstreamSHA256 is the script's hash, so a changed copy is noticed.
-	UpstreamSHA256 = "7d2809b0904937c56a1f88cae5199de7acba10ac742ba00df7054300823c9dc9"
+	UpstreamSHA256 = "d322b24e2b64efb7fb44a4fea110ee15f38faada5c7970f1b2ef144f4cb08aa3"
 
 	// FridaVersion is pinned: frida 17 removed the JavaScript bridges the
 	// extractor relies on.
@@ -201,20 +204,100 @@ func tail(out []byte) string {
 	return "\n" + s
 }
 
-// PID returns the running WeChat process id.
-func PID() (int, error) {
+// PIDs returns all running WeChat process ids, deduplicated in order.
+func PIDs() ([]int, error) {
+	seen := map[int]bool{}
+	var pids []int
 	for _, name := range []string{"WeChat", "Weixin"} {
 		out, err := exec.Command("pgrep", "-x", name).Output()
 		if err != nil {
 			continue
 		}
 		for _, f := range strings.Fields(string(out)) {
-			if pid, err := strconv.Atoi(f); err == nil && pid > 0 {
-				return pid, nil
+			if pid, err := strconv.Atoi(f); err == nil && pid > 0 && !seen[pid] {
+				seen[pid] = true
+				pids = append(pids, pid)
 			}
 		}
 	}
-	return 0, ErrNoWeChat
+	if len(pids) == 0 {
+		return nil, ErrNoWeChat
+	}
+	return pids, nil
+}
+
+// PID returns the first running WeChat process id.
+func PID() (int, error) {
+	pids, err := PIDs()
+	if err != nil {
+		return 0, err
+	}
+	return pids[0], nil
+}
+
+// ActiveAccountPIDs inspects open files of running WeChat processes via lsof
+// (read-only, no sudo) and maps each active account ID to the PID holding it
+// open. Best-effort: returns an empty map if lsof fails or finds no match.
+func ActiveAccountPIDs(ctx context.Context, accts []wechat.Account) map[string]int {
+	if len(accts) == 0 {
+		return nil
+	}
+	pids, err := PIDs()
+	if err != nil {
+		return nil
+	}
+	parts := make([]string, len(pids))
+	for i, p := range pids {
+		parts[i] = strconv.Itoa(p)
+	}
+	out, err := exec.CommandContext(ctx, "lsof", "-Fn", "-p", strings.Join(parts, ",")).Output()
+	if err != nil && len(out) == 0 {
+		return nil
+	}
+	return parseLsofAccounts(out, accts)
+}
+
+// parseLsofAccounts parses `lsof -Fn` output (`p<pid>` and `n<path>` records)
+// and returns a map of account.ID() -> PID for accounts with open files.
+func parseLsofAccounts(out []byte, accts []wechat.Account) map[string]int {
+	dirs := make([]struct {
+		id     string
+		prefix string
+	}, len(accts))
+	for i, a := range accts {
+		p := filepath.Clean(a.Dir)
+		dirs[i] = struct {
+			id     string
+			prefix string
+		}{id: a.ID(), prefix: p + string(filepath.Separator)}
+	}
+	res := map[string]int{}
+	curPID := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if len(line) < 2 {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			if p, err := strconv.Atoi(strings.TrimSpace(line[1:])); err == nil && p > 0 {
+				curPID = p
+			}
+		case 'n':
+			if curPID <= 0 {
+				continue
+			}
+			path := strings.TrimSpace(line[1:])
+			for _, d := range dirs {
+				if _, ok := res[d.id]; ok {
+					continue
+				}
+				if strings.HasPrefix(path, d.prefix) {
+					res[d.id] = curPID
+				}
+			}
+		}
+	}
+	return res
 }
 
 // App finds the installed WeChat application bundle.
@@ -288,23 +371,60 @@ func Resign(ctx context.Context, app string, stdin io.Reader, stdout, stderr io.
 	return nil
 }
 
+// CaptureOptions configures key capture behavior.
+type CaptureOptions struct {
+	Wait              int  // maximum capture duration in seconds
+	PID               int  // optional specific WeChat PID to attach to
+	StopWhenEssential bool // stop shortly after all essential DBs are matched
+}
+
 // Capture runs the extractor under sudo for wait seconds, writing the keys it
 // finds to outFile. While it runs, the user has to click around WeChat so that
 // WeChat reads more databases and the extractor sees more keys. The
 // extractor's own output is redacted on the way to stdout: it prints the keys
 // it finds, and chatvault does not print keys.
 func Capture(ctx context.Context, env *Env, dbDir, outFile string, wait int, stdin io.Reader, stdout, stderr io.Writer) error {
+	return CaptureWithOptions(ctx, env, dbDir, outFile, CaptureOptions{Wait: wait}, stdin, stdout, stderr)
+}
+
+// CaptureWithOptions runs the extractor with explicit PID and early-stop
+// options. On SIGINT (Ctrl-C), the child process is given a brief grace period
+// to write any keys captured so far; if outFile is written cleanly, Capture
+// succeeds.
+func CaptureWithOptions(ctx context.Context, env *Env, dbDir, outFile string, opt CaptureOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	sudo, err := exec.LookPath("sudo")
 	if err != nil {
 		return errors.New("sudo not found")
 	}
 	redact := NewRedactor(stdout)
 	defer redact.Flush()
-	cmd := exec.CommandContext(ctx, sudo, "--", env.Python, env.Script,
-		"--db-dir", dbDir, "--output", outFile, "--wait", strconv.Itoa(wait))
+	args := []string{"--", env.Python, "-u", env.Script,
+		"--db-dir", dbDir, "--output", outFile, "--wait", strconv.Itoa(opt.Wait)}
+	if opt.PID > 0 {
+		args = append(args, "--pid", strconv.Itoa(opt.PID))
+	}
+	if opt.StopWhenEssential {
+		args = append(args, "--stop-when-essential")
+	}
+	cmd := exec.CommandContext(ctx, sudo, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, redact, stderr
-	if err := cmd.Run(); err != nil {
+	// Let SIGINT reach the Python extractor so it can detach Frida and save
+	// partial keys to outFile instead of being SIGKILL'd immediately.
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			_ = cmd.Process.Signal(os.Interrupt)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 8 * time.Second
+	err = cmd.Run()
+	if err != nil {
+		// If the user interrupted early (Ctrl-C) and the extractor cleanly
+		// flushed outFile before exiting, treat the capture as successful.
 		if ctx.Err() != nil {
+			if st, serr := os.Stat(outFile); serr == nil && st.Size() > 2 {
+				return nil
+			}
 			return ctx.Err()
 		}
 		return fmt.Errorf("the extractor failed (%v); its messages above say why", err)

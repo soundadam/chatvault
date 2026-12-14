@@ -6,10 +6,15 @@
 `scripts/extract_key.py`, under the Apache License 2.0 (see `LICENSE`).
 
 - sha256 of `extract_key.py`:
-  `7d2809b0904937c56a1f88cae5199de7acba10ac742ba00df7054300823c9dc9`
-- Local changes: none. The file is embedded in the chatvault binary
-  (`//go:embed`), written to `~/Library/Application Support/chatvault/tools/`
-  at run time, and run with `sudo` by `chatvault keys extract`.
+  `d322b24e2b64efb7fb44a4fea110ee15f38faada5c7970f1b2ef144f4cb08aa3`
+- Local changes:
+  1. Line-buffered stdout (`sys.stdout.reconfigure(line_buffering=True)`) so progress streams live when piped.
+  2. Graceful `KeyboardInterrupt` handling around the capture loop so pressing Ctrl-C early saves all matched keys instead of discarding them.
+  3. Optional `--pid <pid>` flag for targeting a specific WeChat process when multiple instances are running.
+  4. Optional `--stop-when-essential` flag to finish cleanly shortly after all essential databases (`contact/contact.db`, `hardlink/hardlink.db`, `message/message_*.db`, `message/media_*.db`) are matched.
+  The file is embedded in the chatvault binary (`//go:embed`), written to
+  `~/Library/Application Support/chatvault/tools/` at run time, and run with
+  `sudo` by `chatvault keys extract`.
 - Dependencies are installed into a private virtual environment:
   `frida==16.7.19` (frida 17 removed the JS bridges this script uses) and
   `pycryptodome>=3.19`.

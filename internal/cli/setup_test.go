@@ -21,7 +21,7 @@ func TestSetupHints(t *testing.T) {
 		cli, tui string
 	}{
 		{setup{step: stepWeChat, why: errors.New("no WeChat 4.x data at /x")}, "no WeChat 4.x data at /x; then run `chatvault check`", "Next: no WeChat"},
-		{setup{step: stepKeys}, "chatvault keys import keys.json", "Next: import the database keys"},
+		{setup{step: stepKeys}, "chatvault keys extract", "Next: read the database keys"},
 		{setup{step: stepSync}, "run `chatvault sync`", "Press s to sync"},
 		{setup{}, "", "Press s to sync"},
 	} {
@@ -63,7 +63,7 @@ func TestUIEmptyVaultSaysWhatToDo(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m.Update(loadedMsg{setup: setup{step: stepKeys}})
 	got := view(m)
-	if !strings.Contains(got, "The vault is empty.") || !strings.Contains(got, "chatvault keys import") {
+	if !strings.Contains(got, "The vault is empty.") || !strings.Contains(got, "chatvault keys extract") {
 		t.Fatalf("empty view:\n%s", got)
 	}
 	for _, l := range strings.Split(got, "\n") {

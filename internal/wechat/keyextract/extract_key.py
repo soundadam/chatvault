@@ -60,9 +60,18 @@ import hashlib
 import hmac as hmac_mod
 import json
 import os
+import re
 import struct
 import sys
 import time
+
+ESSENTIAL_DB_RE = re.compile(
+    r"^(?:contact/contact\.db|hardlink/hardlink\.db|message/(?:message|media)_\d+\.db)$"
+)
+
+
+def is_essential_db(rel: str) -> bool:
+    return bool(ESSENTIAL_DB_RE.match(rel.replace(os.sep, "/")))
 
 # ---------------------------------------------------------------------------
 # SQLCipher parameters for WeChat 4.x (see reference/method.md)
@@ -206,7 +215,12 @@ function pushKey(ptr, src){
 """
 
 
-def extract(db_dir, output, wait, decrypt_dir):
+def extract(db_dir, output, wait, decrypt_dir, pid=None, stop_when_essential=False):
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(line_buffering=True)
+        except Exception:
+            pass
     try:
         import frida
     except ImportError:
@@ -219,10 +233,14 @@ def extract(db_dir, output, wait, decrypt_dir):
     if not dbs:
         sys.exit(f"ERROR: no encrypted .db files under {db_dir}")
     salt_to_dbs = {}
+    essential_salts = set()
     for rel, _p, _s, salt, _pg in dbs:
         salt_to_dbs.setdefault(salt, []).append(rel)
+        if is_essential_db(rel):
+            essential_salts.add(salt)
 
-    pid = find_wechat_pid()
+    if pid is None:
+        pid = find_wechat_pid()
     if not pid:
         sys.exit("ERROR: WeChat/Weixin process not found (is it running & logged in?)")
 
@@ -261,13 +279,14 @@ def extract(db_dir, output, wait, decrypt_dir):
     script.on("message", on_message)
     script.load()
 
-    print(f"\n[*] capturing for up to {wait}s. Click around WeChat to read more DBs.\n")
+    print(f"\n[*] capturing for up to {wait}s. Click around WeChat to read more DBs (Ctrl-C saves early).\n")
 
     key_map = {}
     remaining = {salt: pg for _r, _p, _s, salt, pg in dbs}
     tested = set()
     t0 = time.time()
     last = 0
+    essential_done_at = None
 
     def match():
         for h in list(cckeys):
@@ -295,23 +314,34 @@ def extract(db_dir, output, wait, decrypt_dir):
         return None
 
     pw = None
-    while time.time() - t0 < wait and remaining:
-        match()
-        if pw is None:
-            got = try_password()
-            if got:
-                pw, rounds, prf = got
-                print(f"\n[+] captured PASSWORD (prf={prf} rounds={rounds}); deriving all DBs...")
-                for salt in list(remaining):
-                    dk = hashlib.pbkdf2_hmac(prf, pw, bytes.fromhex(salt), rounds, 32)
-                    if verify_enc_key(dk, remaining[salt]):
-                        key_map[salt] = dk.hex(); remaining.pop(salt)
-        now = time.time()
-        if now - last >= 5:
-            last = now
-            print(f"  ... {stats['cckey']} AES keys seen, "
-                  f"{len(key_map)}/{len(salt_to_dbs)} DBs matched, {int(now - t0)}s")
-        time.sleep(0.5)
+    try:
+        while time.time() - t0 < wait and remaining:
+            match()
+            if pw is None:
+                got = try_password()
+                if got:
+                    pw, rounds, prf = got
+                    print(f"\n[+] captured PASSWORD (prf={prf} rounds={rounds}); deriving all DBs...")
+                    for salt in list(remaining):
+                        dk = hashlib.pbkdf2_hmac(prf, pw, bytes.fromhex(salt), rounds, 32)
+                        if verify_enc_key(dk, remaining[salt]):
+                            key_map[salt] = dk.hex(); remaining.pop(salt)
+            if stop_when_essential and essential_salts and essential_salts.issubset(key_map.keys()):
+                if essential_done_at is None:
+                    essential_done_at = time.time()
+                    print("\n[+] all essential databases keyed; finishing shortly...")
+                elif time.time() - essential_done_at >= 3.0:
+                    break
+            now = time.time()
+            if now - last >= 5:
+                last = now
+                ess_hit = len(essential_salts & key_map.keys())
+                print(f"  ... {stats['cckey']} AES keys seen, "
+                      f"{len(key_map)}/{len(salt_to_dbs)} DBs matched "
+                      f"(essential {ess_hit}/{len(essential_salts)}), {int(now - t0)}s")
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("\n[*] interrupted; saving keys captured so far...")
     match()
 
     try:
@@ -355,6 +385,9 @@ def main():
     ap.add_argument("--db-dir", help="WeChat db_storage dir (default: auto-detect)")
     ap.add_argument("--output", default="keys.json", help="output JSON path (default: keys.json)")
     ap.add_argument("--wait", type=int, default=240, help="capture window seconds (default 240)")
+    ap.add_argument("--pid", type=int, help="attach to this specific WeChat PID")
+    ap.add_argument("--stop-when-essential", action="store_true",
+                    help="finish shortly after all essential databases are matched")
     ap.add_argument("--decrypt", metavar="DIR", help="also decrypt matched DBs into DIR")
     args = ap.parse_args()
 
@@ -362,7 +395,8 @@ def main():
     if not db_dir or not os.path.isdir(db_dir):
         sys.exit("ERROR: could not locate db_storage; pass --db-dir")
     print(f"[+] db_dir: {db_dir}")
-    extract(db_dir, args.output, args.wait, args.decrypt)
+    extract(db_dir, args.output, args.wait, args.decrypt,
+            pid=args.pid, stop_when_essential=args.stop_when_essential)
 
 
 if __name__ == "__main__":

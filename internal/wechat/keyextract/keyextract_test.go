@@ -10,6 +10,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/soundadam/chatvault/internal/wechat"
 )
 
 func TestCapture(t *testing.T) {
@@ -140,5 +143,108 @@ func TestPythonVersion(t *testing.T) {
 	}
 	if v.String() != "3.14" || !v.atLeast(3, 8) || v.atLeast(3, 15) {
 		t.Fatalf("version = %v", v)
+	}
+}
+
+func TestCaptureWithOptionsPassesFlagsAndHandlesInterruptSave(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs POSIX signals and shell scripts")
+	}
+	dir := t.TempDir()
+	key := strings.Repeat("cd", 32)
+	argsLog := filepath.Join(dir, "args.txt")
+	sudo := filepath.Join(dir, "sudo")
+	if err := os.WriteFile(sudo, []byte("#!/bin/sh\n[ \"$1\" = \"--\" ] && shift\nexec \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Simulates python catching SIGINT, flushing keys.json, and exiting 0.
+	python := filepath.Join(dir, "python")
+	fake := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$@\" > \"" + argsLog + "\"\n" +
+		"out=\"\"\n" +
+		"while [ $# -gt 0 ]; do\n" +
+		"  case \"$1\" in --output) out=\"$2\"; shift 2 ;; *) shift ;; esac\n" +
+		"done\n" +
+		"bg=\"\"\n" +
+		"save() {\n" +
+		"  [ -n \"$bg\" ] && kill \"$bg\" 2>/dev/null || true\n" +
+		"  printf '{\"keys\":[\"" + key + "\"]}\\n' > \"$out\"\n" +
+		"  exit 0\n" +
+		"}\n" +
+		"trap save INT\n" +
+		"echo ready\n" +
+		"sleep 10 &\n" +
+		"bg=$!\n" +
+		"wait \"$bg\"\n"
+	if err := os.WriteFile(python, []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Cancel as soon as the child prints "ready" so the trap is guaranteed active.
+	readyW := &triggerWriter{
+		substr: "ready",
+		onHit:  cancel,
+	}
+
+	outFile := filepath.Join(dir, "keys.json")
+	var stderr bytes.Buffer
+	opt := CaptureOptions{Wait: 60, PID: 9876, StopWhenEssential: true}
+	if err := CaptureWithOptions(ctx, &Env{Python: python, Script: "extract_key.py"}, "/db", outFile, opt, strings.NewReader(""), readyW, &stderr); err != nil {
+		t.Fatalf("CaptureWithOptions after SIGINT save failed: %v (stderr=%q)", err, stderr.String())
+	}
+	data, err := os.ReadFile(outFile)
+	if err != nil || !strings.Contains(string(data), key) {
+		t.Fatalf("keys.json missing saved key: err=%v data=%q", err, string(data))
+	}
+	logged, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotArgs := string(logged)
+	for _, want := range []string{"-u", "--pid\n9876", "--stop-when-essential"} {
+		if !strings.Contains(gotArgs, want) {
+			t.Errorf("python args missing %q:\n%s", want, gotArgs)
+		}
+	}
+}
+
+type triggerWriter struct {
+	buf    bytes.Buffer
+	substr string
+	fired  bool
+	onHit  func()
+}
+
+func (w *triggerWriter) Write(p []byte) (int, error) {
+	w.buf.Write(p)
+	if !w.fired && strings.Contains(w.buf.String(), w.substr) {
+		w.fired = true
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			w.onHit()
+		}()
+	}
+	return len(p), nil
+}
+
+func TestParseLsofAccounts(t *testing.T) {
+	accts := []wechat.Account{
+		{Dir: "/Users/me/xwechat_files/wxid_personal_1111"},
+		{Dir: "/Users/me/xwechat_files/wxid_work_2222"},
+	}
+	lsofOut := strings.Join([]string{
+		"p1010",
+		"n/Applications/WeChat.app/Contents/MacOS/WeChat",
+		"n/Users/me/xwechat_files/wxid_personal_1111/db_storage/message/message_0.db",
+		"p2020",
+		"n/Users/me/xwechat_files/wxid_work_2222/db_storage/contact/contact.db",
+	}, "\n")
+	got := parseLsofAccounts([]byte(lsofOut), accts)
+	if got["wxid_personal_1111"] != 1010 || got["wxid_work_2222"] != 2020 {
+		t.Fatalf("parseLsofAccounts = %v, want personal=1010 work=2020", got)
 	}
 }
