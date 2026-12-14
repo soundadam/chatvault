@@ -82,14 +82,17 @@ type uiModel struct {
 	selectID string
 
 	// chat view
-	chat   *vault.Chat
-	months []vault.MonthCount
-	month  int
-	lines  []string // one per message or day heading
-	rows   []string // lines wrapped to rowsW cells; scroll counts these
-	rowsW  int
-	scroll int
-	files  []export.File // what the export targets wrote for the chat
+	chat    *vault.Chat
+	months  []vault.MonthCount
+	month   int
+	lines   []string // one per message or day heading
+	rows    []string // lines wrapped to rowsW cells; scroll counts these
+	rowsW   int
+	lineRow []int // the row each line starts at
+	scroll  int
+	files   []export.File // what the export targets wrote for the chat
+	marks   []attMark     // messages with attachments, in order
+	attCur  int           // index into marks; -1: none selected
 
 	// edit prompt
 	input   textinput.Model
@@ -97,6 +100,7 @@ type uiModel struct {
 
 	syncing   bool
 	syncLine  string
+	syncErrs  int
 	status    string
 	statusErr bool
 }
@@ -114,21 +118,33 @@ type (
 		month  int
 		lines  []string
 		files  []export.File
-		top    bool // show the start of the month, not the end
+		marks  []attMark
+		at     monthAt
 		err    error
 	}
 	revealMsg struct {
-		path string
-		err  error
+		path   string
+		opened bool // opened in its app, not shown in the file browser
+		err    error
 	}
 	syncEventMsg struct {
 		e  pipeline.Event
 		ch chan tea.Msg
 	}
 	syncDoneMsg struct {
-		rep *pipeline.Report
-		err error
+		rep   *pipeline.Report
+		media bool // a media rescan, not a full sync
+		err   error
 	}
+)
+
+// monthAt is where a loaded month is shown from.
+type monthAt int
+
+const (
+	atEnd  monthAt = iota
+	atTop          // the start, as when scrolling on into it
+	atSame         // where it was, as when reloading it
 )
 
 func (m *uiModel) Init() tea.Cmd { return tea.Batch(m.load(), m.updater.Init()) }
@@ -182,8 +198,8 @@ func (m *uiModel) selected() *vault.Chat {
 func (m *uiModel) setStatus(s string, isErr bool) { m.status, m.statusErr = s, isErr }
 
 // loadMonth reads month i of chat c (i < 0: the latest) as display lines,
-// to be shown from its start if top, else from its end.
-func (m *uiModel) loadMonth(c vault.Chat, i int, top bool) tea.Cmd {
+// to be shown from where at says.
+func (m *uiModel) loadMonth(c vault.Chat, i int, at monthAt) tea.Cmd {
 	v, ctx := m.v, m.ctx
 	return func() tea.Msg {
 		months, err := v.Months(ctx, c.SourceID, c.Chat)
@@ -207,16 +223,20 @@ func (m *uiModel) loadMonth(c vault.Chat, i int, top bool) tea.Cmd {
 		}
 		from := months[i].Month
 		var lines []string
+		var marks []attMark
 		day := ""
-		err = v.Entries(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
+		err = v.EntriesWithMedia(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
 			if d := time.Unix(e.Time, 0).Format("2006-01-02 Mon"); d != day {
 				day = d
 				lines = append(lines, "", styleDim.Render("── "+d+" ──"))
 			}
-			lines = append(lines, formatEntry(e, &c, names, src.Self)[6:])
+			if len(e.Attachments) > 0 {
+				marks = append(marks, attMark{line: len(lines), id: e.ID, text: e.Text, atts: e.Attachments})
+			}
+			lines = append(lines, formatEntry(e, &c, names, src.Self, tuiBadge)[6:])
 			return nil
 		})
-		return monthMsg{chat: c.Chat, months: months, month: i, lines: lines, files: files, top: top, err: err}
+		return monthMsg{chat: c.Chat, months: months, month: i, lines: lines, files: files, marks: marks, at: at, err: err}
 	}
 }
 
@@ -281,18 +301,30 @@ func tilde(p string) string {
 }
 
 func (m *uiModel) startSync() tea.Cmd {
+	return m.runSync(false, func(ctx context.Context, v *vault.Vault, version string, progress func(pipeline.Event)) (*pipeline.Report, error) {
+		return pipeline.Sync(ctx, v, pipeline.Options{ToolVersion: version}, progress)
+	})
+}
+
+// startRescan re-checks missing and pending media, as
+// `chatvault media sync --rescan --export` does.
+func (m *uiModel) startRescan() tea.Cmd { return m.runSync(true, rescanMedia) }
+
+func (m *uiModel) runSync(media bool, run func(context.Context, *vault.Vault, string, func(pipeline.Event)) (*pipeline.Report, error)) tea.Cmd {
 	m.syncing = true
 	m.syncLine = "starting"
+	m.syncErrs = 0
+	m.setStatus("", false)
 	ch := make(chan tea.Msg, 64)
 	v, ctx, version := m.v, m.ctx, m.app.Identity.Version
 	go func() {
-		rep, err := pipeline.Sync(ctx, v, pipeline.Options{ToolVersion: version}, func(e pipeline.Event) {
+		rep, err := run(ctx, v, version, func(e pipeline.Event) {
 			select {
 			case ch <- syncEventMsg{e: e, ch: ch}:
 			default: // the screen is behind; drop progress, not results
 			}
 		})
-		ch <- syncDoneMsg{rep: rep, err: err}
+		ch <- syncDoneMsg{rep: rep, media: media, err: err}
 		close(ch)
 	}()
 	return waitSync(ch)
@@ -336,10 +368,24 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus(msg.err.Error(), true)
 			return m, cmd
 		}
+		var sel int64
+		if m.selecting() {
+			sel = m.marks[m.attCur].id
+		}
 		m.months, m.month, m.lines, m.files, m.rows = msg.months, msg.month, msg.lines, msg.files, nil
-		m.scroll = 0
-		if !msg.top {
+		m.marks, m.attCur = msg.marks, -1
+		switch msg.at {
+		case atTop:
+			m.scroll = 0
+		case atEnd:
 			m.scroll = m.maxScroll()
+		case atSame:
+			m.scroll = min(m.scroll, m.maxScroll())
+			for i, mk := range m.marks {
+				if mk.id == sel {
+					m.attCur = i
+				}
+			}
 		}
 		return m, cmd
 	case revealMsg:
@@ -348,28 +394,32 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus("could not open "+tilde(msg.path)+": "+msg.err.Error(), true)
 		case msg.err != nil:
 			m.setStatus(msg.err.Error(), true)
+		case msg.opened:
+			m.setStatus("opened: "+tilde(msg.path), false)
 		default:
 			m.setStatus("shown: "+tilde(msg.path), false)
 		}
 		return m, cmd
 	case syncEventMsg:
-		e := msg.e
-		m.syncLine = fmt.Sprintf("%s %d/%d %s", e.Stage, e.Done, e.Total, e.Item)
+		if msg.e.Err != nil {
+			m.syncErrs++
+		}
+		m.syncLine = progressLine(msg.e)
 		return m, tea.Batch(cmd, waitSync(msg.ch))
 	case syncDoneMsg:
 		m.syncing = false
+		what := map[bool]string{false: "sync: ", true: "media rescan: "}[msg.media]
 		if msg.err != nil {
-			m.setStatus("sync: "+msg.err.Error(), true)
-		} else if r := msg.rep; r != nil {
-			status := fmt.Sprintf("synced: %d new, %d revised, %d databases changed", r.Added, r.Revised, len(r.Changed))
-			for _, b := range r.Backups {
-				if !b.Skipped {
-					status += ", backed up to " + b.Target
-				}
-			}
-			m.setStatus(status, false)
+			m.setStatus(what+msg.err.Error(), true)
+		} else if msg.rep != nil {
+			m.setStatus(syncSummary(msg.rep, msg.media), false)
 		}
-		return m, tea.Batch(cmd, m.load())
+		cmds := []tea.Cmd{cmd, m.load()}
+		if m.mode == modeChat && m.chat != nil && len(m.months) > 0 {
+			// Show what the sync archived where the reader is.
+			cmds = append(cmds, m.loadMonth(*m.chat, m.month, atSame))
+		}
+		return m, tea.Batch(cmds...)
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
@@ -419,7 +469,8 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg, cmd tea.Cmd) (tea.Model, tea.C
 		if c := m.selected(); c != nil {
 			cc := *c
 			m.chat, m.lines, m.months, m.files, m.mode = &cc, nil, nil, nil, modeChat
-			return m, tea.Batch(cmd, m.loadMonth(cc, -1, false))
+			m.marks, m.attCur = nil, -1
+			return m, tea.Batch(cmd, m.loadMonth(cc, -1, atEnd))
 		}
 	case "o":
 		if c := m.selected(); c != nil {
@@ -427,8 +478,11 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg, cmd tea.Cmd) (tea.Model, tea.C
 		}
 	case "s":
 		if !m.syncing {
-			m.setStatus("", false)
 			return m, tea.Batch(cmd, m.startSync())
+		}
+	case "M":
+		if !m.syncing {
+			return m, tea.Batch(cmd, m.startRescan())
 		}
 	case "a", "f":
 		if c := m.selected(); c != nil {
@@ -512,21 +566,40 @@ func (m *uiModel) updateChat(msg tea.KeyPressMsg, cmd tea.Cmd) (tea.Model, tea.C
 	// Scrolling past either end of a month carries on into the next one.
 	back := func(by int) tea.Cmd {
 		if m.scroll == 0 && m.month > 0 && m.lines != nil {
-			return m.loadMonth(*m.chat, m.month-1, false)
+			return m.loadMonth(*m.chat, m.month-1, atEnd)
 		}
 		m.scroll = max(0, m.scroll-by)
 		return nil
 	}
 	fwd := func(by int) tea.Cmd {
 		if m.scroll >= maxScroll && m.month < len(m.months)-1 && m.lines != nil {
-			return m.loadMonth(*m.chat, m.month+1, true)
+			return m.loadMonth(*m.chat, m.month+1, atTop)
 		}
 		m.scroll = min(maxScroll, m.scroll+by)
 		return nil
 	}
 	switch msg.String() {
-	case "q", "esc", "left", "backspace":
+	case "esc":
+		if m.selecting() {
+			m.attCur = -1
+			m.setStatus("", false)
+			return m, cmd
+		}
 		m.mode, m.chat = modeList, nil
+	case "q", "left", "backspace":
+		m.mode, m.chat = modeList, nil
+	case "tab":
+		m.moveAtt(1)
+	case "shift+tab":
+		m.moveAtt(-1)
+	case "enter":
+		return m, tea.Batch(cmd, m.openAtt(false))
+	case "O":
+		return m, tea.Batch(cmd, m.openAtt(true))
+	case "M":
+		if !m.syncing {
+			return m, tea.Batch(cmd, m.startRescan())
+		}
 	case "up", "k":
 		return m, tea.Batch(cmd, back(1))
 	case "down", "j":
@@ -541,11 +614,11 @@ func (m *uiModel) updateChat(msg tea.KeyPressMsg, cmd tea.Cmd) (tea.Model, tea.C
 		m.scroll = maxScroll
 	case "[", "p":
 		if m.month > 0 {
-			return m, tea.Batch(cmd, m.loadMonth(*m.chat, m.month-1, false))
+			return m, tea.Batch(cmd, m.loadMonth(*m.chat, m.month-1, atEnd))
 		}
 	case "]", "n":
 		if m.month < len(m.months)-1 {
-			return m, tea.Batch(cmd, m.loadMonth(*m.chat, m.month+1, true))
+			return m, tea.Batch(cmd, m.loadMonth(*m.chat, m.month+1, atTop))
 		}
 	case "o":
 		if len(m.months) > 0 {
@@ -576,23 +649,29 @@ func (m *uiModel) View() tea.View {
 	return v
 }
 
-// footer is the status, sync and update lines plus key help.
+// footer is the status, sync and update lines plus key help, each cut to
+// the screen width.
 func (m *uiModel) footer(help string) []string {
+	w := max(20, m.width)
 	var out []string
 	if m.syncing {
-		out = append(out, styleOK.Render("syncing ")+m.syncLine)
+		line := m.syncLine
+		if m.syncErrs > 0 {
+			line += fmt.Sprintf(" · %d unreadable", m.syncErrs)
+		}
+		out = append(out, styleOK.Render("syncing ")+ansi.Truncate(line, w-8, "…"))
 	}
 	if m.status != "" {
 		st := styleOK
 		if m.statusErr {
 			st = styleErr
 		}
-		out = append(out, st.Render(m.status))
+		out = append(out, st.Render(ansi.Truncate(m.status, w, "…")))
 	}
 	if u := m.updater.View(); u != "" {
-		out = append(out, u)
+		out = append(out, ansi.Truncate(u, w, "…"))
 	}
-	return append(out, styleDim.Render(help))
+	return append(out, styleDim.Render(ansi.Truncate(help, w, "…")))
 }
 
 func (m *uiModel) listRows() int {
@@ -609,8 +688,9 @@ func (m *uiModel) bodyRows() int {
 func (m *uiModel) chatRows() []string {
 	w := max(20, m.width)
 	if m.rows == nil || m.rowsW != w {
-		m.rows, m.rowsW = m.rows[:0], w
+		m.rows, m.rowsW, m.lineRow = m.rows[:0], w, m.lineRow[:0]
 		for _, l := range m.lines {
+			m.lineRow = append(m.lineRow, len(m.rows))
 			m.rows = append(m.rows, wrapRows(l, w)...)
 		}
 	}
@@ -663,7 +743,11 @@ func (m *uiModel) viewList(b *strings.Builder) {
 	case m.mode == modeFilter || m.filter.Value() != "":
 		b.WriteString(m.filter.View() + "\n")
 	default:
-		b.WriteString(styleDim.Render(fmt.Sprintf("%d shown", len(m.shown))) + "\n")
+		line := fmt.Sprintf("%d shown", len(m.shown))
+		if ms := mediaSummary(m.stats); ms != "" {
+			line += " · " + ms
+		}
+		b.WriteString(styleDim.Render(ansi.Truncate(line, w, "…")) + "\n")
 	}
 
 	rows := m.listRows()
@@ -691,6 +775,12 @@ func (m *uiModel) viewList(b *strings.Builder) {
 			name += " (hidden)"
 		}
 		right := fmt.Sprintf(" %-8s %7d  %s", c.Kind, c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
+		if w < 48 { // narrow: leave out the kind, then the date
+			right = fmt.Sprintf(" %7d  %s", c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
+			if w < 36 {
+				right = fmt.Sprintf(" %7d", c.Count)
+			}
+		}
 		nameW := max(4, w-ansi.StringWidth(right)-1)
 		name = ansi.Truncate(name, nameW, "…")
 		line := " " + name + strings.Repeat(" ", nameW-ansi.StringWidth(name)) + right
@@ -705,11 +795,14 @@ func (m *uiModel) viewList(b *strings.Builder) {
 	for ; rows > 0; rows-- {
 		b.WriteString("\n")
 	}
-	help := "↑↓ move · enter open · o show files · / filter · a alias · f folder · h hide · H hidden · s sync · q quit"
+	// Ranked by what goes first on a narrow screen.
+	help := fitHelp(w, hint{"↑↓ move", 0}, hint{"enter open", 0}, hint{"o files", 3}, hint{"/ filter", 4},
+		hint{"a alias", 5}, hint{"f folder", 6}, hint{"h hide", 7}, hint{"H hidden", 8}, hint{"s sync", 2},
+		hint{"M media rescan", 9}, hint{"q quit", 0})
 	if m.mode == modeEdit {
-		help = "enter save · esc cancel · empty clears"
+		help = fitHelp(w, hint{"enter save", 0}, hint{"esc cancel", 0}, hint{"empty clears", 1})
 	}
-	for _, l := range m.footer(ansi.Truncate(help, w, "…")) {
+	for _, l := range m.footer(help) {
 		b.WriteString(l + "\n")
 	}
 }
@@ -730,14 +823,25 @@ func (m *uiModel) viewChat(b *strings.Builder) {
 	if len(m.months) > 0 {
 		mc := m.months[m.month]
 		head += fmt.Sprintf("  %s (%d) · month %d/%d", mc.Month.Format("2006-01"), mc.Count, m.month+1, len(m.months))
+		if n := len(m.marks); n > 0 {
+			head += fmt.Sprintf(" · %d with media", n)
+		}
 	}
 	b.WriteString(styleTitle.Render(ansi.Truncate(head, w, "…")) + "\n")
 	b.WriteString(styleDim.Render(m.fileLine(w)) + "\n")
 	rows := m.bodyRows()
 	all := m.chatRows()
 	m.scroll = min(m.scroll, m.maxScroll())
+	selFrom, selTo := -1, -1
+	if m.selecting() {
+		selFrom, selTo = m.markRows(m.attCur)
+	}
 	for i, end := m.scroll, m.scroll+rows; i < len(all) && i < end; i++ {
-		b.WriteString(ansi.Truncate(all[i], w, "…") + "\n")
+		row := ansi.Truncate(all[i], w, "…")
+		if i >= selFrom && i < selTo {
+			row = styleCursor.Render(ansi.Strip(row))
+		}
+		b.WriteString(row + "\n")
 		rows--
 	}
 	if m.lines == nil {
@@ -747,7 +851,16 @@ func (m *uiModel) viewChat(b *strings.Builder) {
 	for ; rows > 0; rows-- {
 		b.WriteString("\n")
 	}
-	for _, l := range m.footer(ansi.Truncate("↑↓ scroll (on into the next month) · [ ] month · o show file · esc back", w, "…")) {
+	// Ranked by what goes first on a narrow screen; with an attachment
+	// selected, its keys matter more.
+	scroll, tab, open, reveal := 1, 2, 3, 5
+	if m.selecting() {
+		scroll, tab, open, reveal = 4, 3, 1, 2
+	}
+	help := fitHelp(w, hint{"↑↓ scroll", scroll}, hint{"[ ] month", 4}, hint{"tab media", tab},
+		hint{"enter open", open}, hint{"O reveal", reveal}, hint{"o export", 6},
+		hint{"M rescan media", 7}, hint{"esc back", 0})
+	for _, l := range m.footer(help) {
 		b.WriteString(l + "\n")
 	}
 }
