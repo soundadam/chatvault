@@ -115,7 +115,7 @@ func (w *writer) exportAttachments(atts []vault.Attachment) []exportAttachment {
 			VaultPath: a.RelPath,
 		}
 		if p := w.assets.playableVoice(a); p != "" {
-			if abs, ok := w.assets.place(p, hashedAssetRel(a.SHA256, w.assets.voice)); ok {
+			if abs, ok := w.assets.place(p, playableRel(a.SHA256, w.assets.voice)); ok {
 				ea.PlayablePath = w.linkTo(abs)
 			}
 		}

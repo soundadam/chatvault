@@ -110,11 +110,11 @@ func TestCloneModeExport(t *testing.T) {
 	if r.AssetsCloned != 3 || r.Unavailable != 0 {
 		t.Fatalf("first clone export = %+v", r)
 	}
-	wantPDF := filepath.Join(out, AssetsDir, pdf.SHA256[:8]+"-季度 报告 _终版_.pdf")
+	wantPDF := filepath.Join(out, AssetsDir, "files", pdf.SHA256[:8]+"-季度 报告 _终版_.pdf")
 	if b, err := os.ReadFile(wantPDF); err != nil || string(b) != "pdf-bytes" {
 		t.Fatalf("readable pdf clone: %q, %v", b, err)
 	}
-	if _, err := os.Stat(filepath.Join(out, AssetsDir, img.SHA256[:2], img.SHA256+".jpg")); err != nil {
+	if _, err := os.Stat(filepath.Join(out, AssetsDir, "images", img.SHA256[:2], img.SHA256+".jpg")); err != nil {
 		t.Fatalf("hashed image clone: %v", err)
 	}
 	// Every link resolves inside the export directory.
@@ -141,12 +141,12 @@ func TestCloneModeExport(t *testing.T) {
 	if jr.AssetsCloned != 3 {
 		t.Fatalf("jsonl clone export = %+v", jr)
 	}
-	jl, _ := os.ReadFile(filepath.Join(out, "..", "jsonl", "wxid_alice", "2026-09.jsonl"))
+	jl, _ := os.ReadFile(filepath.Join(out, "..", "jsonl", "wechat", "me_0001", "direct", "wxid_alice", "2026-09.jsonl"))
 	var rec struct {
 		Attachments []exportAttachment `json:"attachments"`
 	}
 	json.Unmarshal(jl, &rec)
-	if len(rec.Attachments) != 1 || !strings.HasPrefix(rec.Attachments[0].Path, "../"+AssetsDir+"/") || rec.Attachments[0].VaultPath != pdf.RelPath {
+	if len(rec.Attachments) != 1 || !strings.HasPrefix(rec.Attachments[0].Path, "../../../../"+AssetsDir+"/files/") || rec.Attachments[0].VaultPath != pdf.RelPath {
 		t.Fatalf("jsonl attachment = %+v", rec.Attachments)
 	}
 
@@ -186,7 +186,7 @@ func TestCloneModeExport(t *testing.T) {
 	if r := run("obs"); !r.Full || r.AssetsRemoved != 2 {
 		t.Fatalf("switch to none = %+v", r)
 	}
-	b, _ := os.ReadFile(filepath.Join(out, "wxid_alice", "2026-09.md"))
+	b, _ := os.ReadFile(filepath.Join(out, "wechat", "me_0001", "direct", "wxid_alice", "2026-09.md"))
 	if strings.Contains(string(b), "](") || !strings.Contains(string(b), "[文件]") {
 		t.Fatalf("none mode still links:\n%s", b)
 	}
@@ -199,8 +199,97 @@ func TestCloneModeExport(t *testing.T) {
 }
 
 func TestChatDirAvoidsAssets(t *testing.T) {
-	c := vault.Chat{Chat: "wxid_a", Folder: "_Assets/x"}
-	if got := chatDir(&c); got != filepath.Join("_Assets_", "x", "wxid_a") {
-		t.Fatalf("chatDir = %q", got)
+	c := vault.Chat{Platform: "wechat", Account: "acct", Kind: "direct", Chat: "wxid_a", Folder: "_Assets/x"}
+	if got := chatDir(&c, LayoutFlat); got != filepath.Join("_Assets_", "x", "wxid_a") {
+		t.Fatalf("flat chatDir = %q", got)
+	}
+	// A tiered layout starts with the platform, so a folder can be called
+	// anything.
+	if got := chatDir(&c, ""); got != filepath.Join("wechat", "acct", "direct", "_Assets", "x", "wxid_a") {
+		t.Fatalf("tiered chatDir = %q", got)
+	}
+}
+
+func TestCloneRelBuckets(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	for _, c := range []struct {
+		a    vault.Attachment
+		want string
+	}{
+		{vault.Attachment{Role: "image", SHA256: sha, Ext: "jpg"}, "_assets/images/ab/" + sha + ".jpg"},
+		{vault.Attachment{Role: "thumb", SHA256: sha, Ext: "jpg"}, "_assets/images/ab/" + sha + ".jpg"},
+		{vault.Attachment{Role: "video", SHA256: sha, Ext: "mp4"}, "_assets/videos/ab/" + sha + ".mp4"},
+		{vault.Attachment{Role: "voice", SHA256: sha, Ext: "silk"}, "_assets/voice/ab/" + sha + ".silk"},
+		{vault.Attachment{Role: "file", SHA256: sha, Ext: "pdf", Filename: "plan.pdf"}, "_assets/files/abababab-plan.pdf"},
+		{vault.Attachment{Role: "file", SHA256: sha, Ext: "pdf"}, "_assets/files/ab/" + sha + ".pdf"},
+		{vault.Attachment{Role: "sticker", SHA256: sha, Ext: "gif"}, "_assets/other/ab/" + sha + ".gif"},
+	} {
+		if got := cloneRel(c.a); got != c.want {
+			t.Errorf("cloneRel(%s) = %q, want %q", c.a.Role, got, c.want)
+		}
+		if !assetPattern.MatchString(strings.TrimPrefix(cloneRel(c.a), AssetsDir+"/")) {
+			t.Errorf("pruneAssets would not recognise %q", cloneRel(c.a))
+		}
+	}
+	if got := playableRel(sha, "m4a"); got != "_assets/voice/ab/"+sha+".m4a" {
+		t.Errorf("playableRel = %q", got)
+	}
+}
+
+// A clone target written before _assets/ had buckets is rewritten whole on
+// its next run: links move to the buckets and the old flat clones go.
+func TestCloneMigratesFlatAssets(t *testing.T) {
+	ctx := context.Background()
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	src, _ := v.EnsureSource(ctx, "wechat", "me_0001", "wxid_me")
+	sync(t, v, src, "wxid_alice",
+		vault.Message{ServerID: 1, LocalType: 3, Time: at("2026-10-10 10:00"), Sender: "wxid_alice",
+			Content: []byte(`<msg><img md5="abc" length="10"/></msg>`)})
+	var id int64
+	if err := v.DB.QueryRowContext(ctx, "SELECT id FROM messages WHERE server_id = 1").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	sha, rel, size, err := v.StoreMediaBytes([]byte("jpg-bytes"), "jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.UpsertAttachments(ctx, []vault.Attachment{{MessageID: id, SourceID: src.ID, Role: "image", Variant: "orig",
+		Status: vault.MediaStored, SHA256: sha, Ext: "jpg", Size: size, RelPath: rel}}); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := Save(ctx, v, "obs", out, Config{Format: "md", MediaMode: MediaClone}); err != nil {
+		t.Fatal(err)
+	}
+	exportAll(t, v)
+	// Make it look as an older chatvault left it: the clone at the top of
+	// _assets/, and a stray named clone nothing links.
+	legacy := filepath.Join(out, AssetsDir, sha[:2], sha+".jpg")
+	os.MkdirAll(filepath.Dir(legacy), 0o755)
+	os.WriteFile(legacy, []byte("jpg-bytes"), 0o644)
+	stray := filepath.Join(out, AssetsDir, "0123abcd-old.pdf")
+	os.WriteFile(stray, []byte("x"), 0o644)
+	if !hasLegacyAssets(out) {
+		t.Fatal("legacy assets not found")
+	}
+	r := exportAll(t, v)
+	if !r.Full || r.AssetsRemoved != 2 {
+		t.Fatalf("migrating export = %+v", r)
+	}
+	for _, p := range []string{legacy, filepath.Dir(legacy), stray} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still there: %v", p, err)
+		}
+	}
+	md, _ := os.ReadFile(filepath.Join(out, "wechat", "me_0001", "direct", "wxid_alice", "2026-10.md"))
+	if want := "../../../../_assets/images/" + sha[:2] + "/" + sha + ".jpg"; !strings.Contains(string(md), want) {
+		t.Fatalf("md does not link %s:\n%s", want, md)
+	}
+	if r := exportAll(t, v); r.Full || r.Written != 0 {
+		t.Fatalf("export after migration = %+v", r)
 	}
 }

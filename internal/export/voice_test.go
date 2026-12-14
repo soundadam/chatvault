@@ -105,18 +105,18 @@ func TestPlayableVoiceExport(t *testing.T) {
 		t.Fatalf("made %d copies in %d calls, want 2 (the second target reuses them)", made, tc.calls)
 	}
 	cache := voiceCacheRel(att.SHA256, "m4a")
-	md, _ := os.ReadFile(filepath.Join(v.Dir, "export", "md", "wxid_alice", "2026-09.md"))
-	if !strings.Contains(string(md), "([音频](<../../../"+cache+">))") {
+	md, _ := os.ReadFile(filepath.Join(v.Dir, "export", "md", "wechat", "me_0001", "direct", "wxid_alice", "2026-09.md"))
+	if !strings.Contains(string(md), "([音频](<../../../../../../"+cache+">))") {
 		t.Fatalf("md does not link the playable copy %s:\n%s", cache, md)
 	}
-	jl, _ := os.ReadFile(filepath.Join(v.Dir, "export", "jsonl", "wxid_alice", "2026-09.jsonl"))
+	jl, _ := os.ReadFile(filepath.Join(v.Dir, "export", "jsonl", "wechat", "me_0001", "direct", "wxid_alice", "2026-09.jsonl"))
 	var rec struct {
 		Attachments []exportAttachment `json:"attachments"`
 	}
 	if err := json.Unmarshal(bytes.SplitN(jl, []byte("\n"), 2)[0], &rec); err != nil {
 		t.Fatal(err)
 	}
-	if a := rec.Attachments; len(a) != 1 || a[0].VaultPath != att.RelPath || a[0].PlayablePath != "../../../"+cache {
+	if a := rec.Attachments; len(a) != 1 || a[0].VaultPath != att.RelPath || a[0].PlayablePath != "../../../../../../"+cache {
 		t.Fatalf("jsonl attachment = %+v", a)
 	}
 	if now, _ := os.ReadFile(filepath.Join(v.Dir, filepath.FromSlash(att.RelPath))); !bytes.Equal(now, orig) {
@@ -136,8 +136,8 @@ func TestPlayableVoiceFallsBackWithoutTools(t *testing.T) {
 	if r.VoiceFallback != 2 || r.Transcoded != 0 || tc.calls != 1 {
 		t.Fatalf("result %+v after %d calls; want 2 fallbacks from 1 try", r, tc.calls)
 	}
-	md, _ := os.ReadFile(filepath.Join(v.Dir, "export", "md", "wxid_alice", "2026-09.md"))
-	if !strings.Contains(string(md), "../../../"+att.RelPath) {
+	md, _ := os.ReadFile(filepath.Join(v.Dir, "export", "md", "wechat", "me_0001", "direct", "wxid_alice", "2026-09.md"))
+	if !strings.Contains(string(md), "../../../../../../"+att.RelPath) {
 		t.Fatalf("md does not fall back to the recording:\n%s", md)
 	}
 
@@ -359,12 +359,12 @@ func TestPlayableVoiceInCloneMode(t *testing.T) {
 	if r.AssetsCloned != 4 || r.Transcoded != 2 || r.AssetsRemoved != 0 {
 		t.Fatalf("export = %+v; want 2 recordings and 2 playable copies cloned", r)
 	}
-	md, _ := os.ReadFile(filepath.Join(out, "wxid_alice", "2026-09.md"))
-	want := "../" + hashedAssetRel(att.SHA256, "m4a")
+	md, _ := os.ReadFile(filepath.Join(out, "wechat", "me_0001", "direct", "wxid_alice", "2026-09.md"))
+	want := "../../../../" + playableRel(att.SHA256, "m4a")
 	if !strings.Contains(string(md), "([音频](<"+want+">))") {
 		t.Fatalf("md does not link the cloned playable copy %s:\n%s", want, md)
 	}
-	if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(hashedAssetRel(att.SHA256, "m4a")))); err != nil {
+	if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(playableRel(att.SHA256, "m4a")))); err != nil {
 		t.Fatal(err)
 	}
 }
