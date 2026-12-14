@@ -72,12 +72,13 @@ func (s *contactsScreen) typing(*uiModel) bool { return s.searching || s.editFor
 
 func (s *contactsScreen) open(m *uiModel) tea.Cmd {
 	s.seq++
-	seq, v, ctx := s.seq, m.v, m.ctx
+	seq, v, ctx, acct := s.seq, m.v, m.ctx, m.acct
 	return func() tea.Msg {
 		cs, err := v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: true})
 		if err != nil {
 			return contactsLoadedMsg{seq: seq, err: err}
 		}
+		cs = slices.DeleteFunc(cs, func(c vault.Contact) bool { return !acct.has(c.SourceID) })
 		folders, err := v.Folders(ctx)
 		return contactsLoadedMsg{seq: seq, contacts: cs, folders: folders, err: err}
 	}

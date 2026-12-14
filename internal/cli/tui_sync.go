@@ -141,6 +141,10 @@ func syncSummary(r *pipeline.Report, media bool) string {
 		return "media rescanned: nothing left to check"
 	}
 	s := fmt.Sprintf("synced: %d new, %d revised, %d databases changed", r.Added, r.Revised, len(r.Changed))
+	if n := len(r.Accounts); n > 1 {
+		s = fmt.Sprintf("synced %d accounts: %d new%s, %d revised, %d databases changed",
+			n, r.Added, accountsSummary(r), r.Revised, len(r.Changed))
+	}
 	if c := mediaCounts(r.Media); c != "" {
 		s += ", media " + c
 	}

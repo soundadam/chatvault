@@ -144,13 +144,13 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		if in < 44 {
 			right = fmt.Sprintf("%6d ", c.Messages())
 		}
-		lines = append(lines, tui.Row(th, left, right, in, i == s.cursor, th.MutedStyle()))
+		lines = append(lines, tui.Row(th, left, m.acct.tag(c.SourceID)+right, in, i == s.cursor, th.MutedStyle()))
 	}
 	info := ""
 	if len(s.shown) > s.rows(m) {
 		info = fmt.Sprintf("%d/%d", s.cursor+1, len(s.shown))
 	}
-	return tui.Panel{Title: "Contacts", Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrContacts)}.Render(th, w, h)
+	return tui.Panel{Title: "Contacts" + m.acct.title(), Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrContacts)}.Render(th, w, h)
 }
 
 // inspector is the selected contact's identity card.

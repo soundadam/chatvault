@@ -79,6 +79,7 @@ type uiModel struct {
 	screens       []screen
 	active        int  // the shown screen
 	guide         bool // the keyboard guide is open
+	acct          accountSel
 
 	// Chats: the list
 	mode     uiMode
@@ -206,6 +207,10 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 				return m.startRescan()
 			}
 			return nil
+		case "A":
+			if m.acct.multi() {
+				return m.cycleAccount()
+			}
 		}
 	}
 	return m.screens[m.active].key(m, msg)
@@ -277,6 +282,9 @@ func (m *uiModel) View() tea.View {
 	s := m.screens[m.active]
 	nav, _ := m.nav()
 	help := append(s.help(m), tui.Hint{Text: "? keys", Rank: 1}, tui.Hint{Text: "1-4 screens", Rank: 6})
+	if m.active != scrOverview {
+		help = append(help, m.acct.hint()...)
+	}
 	if m.typing() {
 		help = s.help(m)
 	}
@@ -297,9 +305,12 @@ func (m *uiModel) guideSections() []tui.Section {
 		{Keys: "click", What: "a tab, a row or a pane; the wheel scrolls"},
 		{Keys: "s", What: "sync now"},
 		{Keys: "M", What: "rescan missing and pending media"},
+	}}
+	global.Keys = append(global.Keys, m.acct.guideKey()...)
+	global.Keys = append(global.Keys, []tui.Key{
 		{Keys: "? / F1", What: "this guide"},
 		{Keys: "q / ctrl+c", What: "quit"},
-	}}
+	}...)
 	return []tui.Section{global, m.screens[m.active].guide()}
 }
 
