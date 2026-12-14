@@ -48,7 +48,7 @@ func newUIModel(ctx context.Context, app *App, v *vault.Vault) *uiModel {
 	m.filter = newInput("/ ", "words in a name, old name, username or folder")
 	m.view.kindFilter = newChatsFilter()
 	m.input = newInput("", "")
-	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, &overviewScreen{}, newSearchScreen()}
+	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, &overviewScreen{}, newSearchScreen(), &scopeScreen{}}
 	return m
 }
 
@@ -59,6 +59,7 @@ const (
 	scrMedia
 	scrOverview
 	scrSearch
+	scrScope
 )
 
 type uiMode int
@@ -306,7 +307,7 @@ func (m *uiModel) View() tea.View {
 // guideSections are the global keys and then the shown screen's.
 func (m *uiModel) guideSections() []tui.Section {
 	global := tui.Section{Title: "Everywhere", Keys: []tui.Key{
-		{Keys: "1 2 3 4 5", What: "Chats, Contacts, Media, Overview, Search (alt+1-5 while typing)"},
+		{Keys: "1 2 3 4 5 6", What: "Chats, Contacts, Media, Overview, Search, Scope (alt+1-6 while typing)"},
 		{Keys: "ctrl+k", What: "search messages"},
 		{Keys: "click", What: "a tab, a row or a pane; the wheel scrolls"},
 		{Keys: "s", What: "sync now (every configured source, or the one A shows)"},
