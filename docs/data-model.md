@@ -78,6 +78,24 @@ never changes, so a renamed chat or contact keeps its path. The same username
 in two sources gets ` (<source id>)` added. `chats.json` in the target's
 directory maps each chat's name to its path.
 
+How a target's files link attachments is its `media_mode`:
+
+- `relative` (the default): a relative path into `<vault>/media/`. Nothing is
+  copied, but from a directory outside the vault the links leave it, which
+  Obsidian refuses.
+- `clone`: every linked attachment is materialised under `<dir>/_assets/`
+  (an APFS clone, which costs no space and is copy-on-write, else a copy;
+  never a hard link, which would let an edit reach `media/`) and linked
+  there, so the directory is self-contained. A file with an original name is
+  `_assets/<sha256[:8]>-<name>`, the name stripped of directories, of
+  characters file systems or Markdown readers treat specially and of a
+  leading dot, cut to 150 bytes on a character boundary and given its
+  extension; images, videos and voice notes are `_assets/<sha256[:2]>/<sha256>.<ext>`.
+  A clone already there with the right size is kept as is. When chats leave
+  the target (hidden, filtered out) or it is rebuilt, clones nothing links any
+  more are removed; only names clone mode writes are touched.
+- `none`: no links; messages keep their `[图片]` / `[文件]` text.
+
 An export run:
 
 1. rebuilds everything when the target is new, its directory or config changed,

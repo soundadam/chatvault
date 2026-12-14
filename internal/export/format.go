@@ -13,24 +13,22 @@ import (
 )
 
 type writer struct {
-	w        *bufio.Writer
-	format   string
-	chat     *vault.Chat
-	vaultDir string
-	outDir   string
-	assets   *assets
-	day      string
-	n        int
+	w      *bufio.Writer
+	format string
+	chat   *vault.Chat
+	outDir string
+	assets *assets
+	day    string
+	n      int
 }
 
 func newWriter(w io.Writer, format string, c *vault.Chat, a *assets, outPath string) *writer {
 	return &writer{
-		w:        bufio.NewWriterSize(w, 64<<10),
-		format:   format,
-		chat:     c,
-		vaultDir: a.vaultDir,
-		outDir:   filepath.Dir(outPath),
-		assets:   a,
+		w:      bufio.NewWriterSize(w, 64<<10),
+		format: format,
+		chat:   c,
+		outDir: filepath.Dir(outPath),
+		assets: a,
 	}
 }
 
@@ -82,11 +80,9 @@ func (w *writer) entry(e *vault.Entry, name string, fromMe bool) error {
 	}
 }
 
-func (w *writer) resolveAttachmentPath(relVaultPath string) string {
-	if relVaultPath == "" {
-		return ""
-	}
-	abs := filepath.Join(w.vaultDir, filepath.FromSlash(relVaultPath))
+// linkTo is how the file being written links the file at abs: relative to
+// its own folder.
+func (w *writer) linkTo(abs string) string {
 	if w.outDir != "" {
 		if rel, err := filepath.Rel(w.outDir, abs); err == nil {
 			return filepath.ToSlash(rel)
@@ -104,6 +100,10 @@ func (w *writer) exportAttachments(atts []vault.Attachment) []exportAttachment {
 		if a.RelPath == "" {
 			continue
 		}
+		abs, ok := w.assets.place(a.RelPath, cloneRel(a))
+		if !ok {
+			continue
+		}
 		ea := exportAttachment{
 			Role:      a.Role,
 			Variant:   a.Variant,
@@ -111,12 +111,12 @@ func (w *writer) exportAttachments(atts []vault.Attachment) []exportAttachment {
 			Ext:       a.Ext,
 			Size:      a.Size,
 			SHA256:    a.SHA256,
-			Path:      w.resolveAttachmentPath(a.RelPath),
+			Path:      w.linkTo(abs),
 			VaultPath: a.RelPath,
 		}
-		if w.assets != nil {
-			if p := w.assets.playableVoice(a); p != "" {
-				ea.PlayablePath = w.resolveAttachmentPath(p)
+		if p := w.assets.playableVoice(a); p != "" {
+			if abs, ok := w.assets.place(p, hashedAssetRel(a.SHA256, w.assets.voice)); ok {
+				ea.PlayablePath = w.linkTo(abs)
 			}
 		}
 		out = append(out, ea)

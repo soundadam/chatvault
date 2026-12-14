@@ -139,7 +139,7 @@ func (v *Vault) StoreMediaFile(srcPath, ext string) (shaHex, relPath string, siz
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", "", 0, err
 	}
-	if err := cloneOrCopyFile(srcPath, dst); err != nil {
+	if err := CloneFile(srcPath, dst, 0o600); err != nil {
 		return "", "", 0, err
 	}
 	return shaHex, relPath, n, nil

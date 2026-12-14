@@ -96,6 +96,16 @@ chatvault export add groups --format md --kind group --dir ~/Documents/群聊
 chatvault export add plain --format txt  # 格式：md、txt（纯文本）、jsonl、json（每月一个数组）
 chatvault export add md --format md --voice m4a  # 语音链接到可播放的 m4a/mp3/wav 副本（需要 silk_v3_decoder，m4a/mp3 还需 ffmpeg）
 chatvault export run md --rebuild        # 全部重写一个目标（比如装好转码工具之后）
+```
+
+导出到 Obsidian 等 vault 之外的目录时，附件默认用相对路径链回 `ChatVault/media/`，
+这种跳出目录的链接 Obsidian 不认。用 `--media-mode clone`，把用到的附件复制（APFS 上是不占空间的克隆）
+到导出目录的 `_assets/` 下，文件用原名（如 `_assets/1a2b3c4d-季度报告.pdf`），预览、Finder 里看到的都是原名；
+聊天被隐藏或移出这个目标时，不再用到的附件会被清理。`--media-mode none` 则不写附件链接。
+
+```bash
+chatvault export add obsidian --format md --dir ~/Obsidian/微信 --media-mode clone --voice m4a
+chatvault export list                    # MEDIA、VOICE 两列是每个目标的附件方式
 chatvault export                         # 只重写有变化的文件
 ```
 
@@ -108,7 +118,7 @@ chatvault export                         # 只重写有变化的文件
   cache/audio/...               # 语音的可播放副本（派生数据，可删，会重新生成）
   sources/wechat/<账号>/        # 快照、解密副本、state.json、keys.json（0600）
   export/md/<文件夹>/<聊天 ID>/2026-10.md
-  export/jsonl/...              # 每个导出目标还有 chats.json 索引
+  export/jsonl/...              # 每个导出目标还有 chats.json 索引（clone 模式另有 _assets/）
 ```
 
 `<聊天 ID>` 是微信的用户名，如 `12345678901@chatroom`、`wxid_…`，永远不变：群改名、改别名都不会挪动文件，

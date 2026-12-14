@@ -197,3 +197,25 @@ func TestToolTranscoder(t *testing.T) {
 		t.Fatalf("silk without a decoder = %v, want ErrNoTranscoder", err)
 	}
 }
+
+func TestPlayableVoiceInCloneMode(t *testing.T) {
+	ctx := context.Background()
+	v, att := voiceVault(t)
+	useTranscoder(t, &stubTranscoder{})
+	out := t.TempDir()
+	if err := Save(ctx, v, "obs", out, Config{Format: "md", Voice: "m4a", MediaMode: MediaClone}); err != nil {
+		t.Fatal(err)
+	}
+	r := exportAll(t, v)
+	if r.AssetsCloned != 4 || r.Transcoded != 2 || r.AssetsRemoved != 0 {
+		t.Fatalf("export = %+v; want 2 recordings and 2 playable copies cloned", r)
+	}
+	md, _ := os.ReadFile(filepath.Join(out, "wxid_alice", "2026-09.md"))
+	want := "../" + hashedAssetRel(att.SHA256, "m4a")
+	if !strings.Contains(string(md), "([音频](<"+want+">))") {
+		t.Fatalf("md does not link the cloned playable copy %s:\n%s", want, md)
+	}
+	if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(hashedAssetRel(att.SHA256, "m4a")))); err != nil {
+		t.Fatal(err)
+	}
+}

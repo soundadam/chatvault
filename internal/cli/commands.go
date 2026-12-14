@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -152,7 +153,13 @@ func printExports(w io.Writer, rs []export.Result) {
 		if e.Transcoded > 0 {
 			what += fmt.Sprintf(", %d voice notes made playable", e.Transcoded)
 		}
+		if e.AssetsCloned > 0 || e.AssetsRemoved > 0 {
+			what += fmt.Sprintf(", _assets: %d added, %d removed", e.AssetsCloned, e.AssetsRemoved)
+		}
 		fmt.Fprintf(w, "export    %s: %s (%s)\n", e.Target, what, e.Took.Round(time.Millisecond))
+		if e.Unavailable > 0 {
+			fmt.Fprintf(w, "          %d attachments not linked, their archived file is unreadable (first: %v)\n", e.Unavailable, e.AssetErr)
+		}
 		if e.VoiceFallback > 0 {
 			fmt.Fprintf(w, "          %d voice notes linked as recorded: a playable copy needs silk_v3_decoder (SILK) and ffmpeg (`brew install ffmpeg`); once installed, `chatvault export run %s --rebuild`\n",
 				e.VoiceFallback, e.Target)
@@ -472,13 +479,14 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 				return err
 			}
 			tw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tFORMAT\tUPDATED\tDIR")
+			fmt.Fprintln(tw, "NAME\tFORMAT\tMEDIA\tVOICE\tUPDATED\tDIR")
 			for _, t := range ts {
 				up := "never"
 				if t.Updated > 0 {
 					up = time.Unix(t.Updated, 0).Format("2006-01-02 15:04")
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.Name, t.Config.Format, up, t.Dir)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.Config.Format,
+					cmp.Or(t.Config.MediaMode, export.MediaRelative), cmp.Or(t.Config.Voice, "orig"), up, t.Dir)
 			}
 			return tw.Flush()
 		},
@@ -489,7 +497,11 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 		Use:   "add <name>",
 		Short: "Add or change an export target",
 		Example: `  chatvault export add groups-md --format md --kind group --dir ~/Documents/群聊
-  chatvault export add everything --format jsonl --hidden`,
+  chatvault export add everything --format jsonl --hidden
+
+  # into an Obsidian vault: attachments copied (APFS clones) under _assets/,
+  # files under their own names, voice notes playable
+  chatvault export add obsidian --format md --dir ~/Obsidian/WeChat --media-mode clone --voice m4a`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			v, err := app.open(true)
@@ -505,6 +517,11 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 				return err
 			}
 			fmt.Fprintf(app.Out, "export %s saved; `chatvault export` writes it\n", args[0])
+			if abs, err := filepath.Abs(cmp.Or(dir, v.Dir)); err == nil && cmp.Or(cfg.MediaMode, export.MediaRelative) == export.MediaRelative {
+				if rel, err := filepath.Rel(v.Dir, abs); err != nil || !filepath.IsLocal(rel) {
+					fmt.Fprintln(app.Out, "its attachment links point into the vault, outside this folder; for a self-contained folder (Obsidian) add --media-mode clone")
+				}
+			}
 			return nil
 		},
 	}
@@ -512,6 +529,8 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 	add.Flags().StringVar(&dir, "dir", "", "where to write (default <vault>/export/<name>)")
 	add.Flags().BoolVar(&cfg.Hidden, "hidden", false, "include hidden chats")
 	add.Flags().StringSliceVar(&cfg.Kinds, "kind", nil, "only these chat kinds: direct, group, official, openim")
+	add.Flags().StringVar(&cfg.MediaMode, "media-mode", export.MediaRelative, "how files link attachments: relative (into the vault's media/), "+
+		"clone (copies under <dir>/_assets/, named after the original files; for Obsidian and other folders outside the vault), none (no links)")
 	add.Flags().StringVar(&cfg.Voice, "voice", "orig", "link voice notes as: "+strings.Join(export.VoiceFormats, ", ")+
 		" (anything but orig makes a playable copy with silk_v3_decoder / ffmpeg, falling back to the recording)")
 	var files bool
