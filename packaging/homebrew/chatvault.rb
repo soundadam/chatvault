@@ -21,7 +21,7 @@ cask "chatvault" do
   end
 
   name "chatvault"
-  desc "Keep every WeChat message in a local vault with incremental exports"
+  desc "Keep WeChat and QQ messages in a local vault with tiered exports and read-only MCP"
   homepage "https://github.com/soundadam/chatvault"
 
   livecheck do
@@ -41,8 +41,8 @@ cask "chatvault" do
   caveats <<~EOS
     chatvault is Apache-2.0 licensed.
 
-    It reads the macOS WeChat 4 client's databases, which need their keys
-    imported once: see the README. The vault, with decrypted copies of those
-    databases, is ~/Documents/ChatVault; uninstalling leaves it in place.
+    It reads the macOS WeChat 4 and QQ (NTQQ) clients' local databases, which
+    need their keys extracted or imported once: see the README. The vault is
+    ~/Documents/ChatVault; uninstalling leaves it in place.
   EOS
 end

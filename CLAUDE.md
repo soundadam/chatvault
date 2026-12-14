@@ -10,8 +10,9 @@ and read-only MCP access.
   `internal/wechat` (WeChat local archive reader),
   `internal/qq` (QQ local archive reader),
   `internal/vault` (schema v8 incl. selective-sync scope, `OpenReadOnly`, `v_*` SQL views, ingest, queries, FTS5 search),
-  `internal/parse` (platform-dispatched message parser registry),
+  `internal/parse` (platform-dispatched message parser registry, incl. `internal/parse/qq`),
   `internal/export` (Markdown / JSONL / TXT / JSON exports and asset handling),
+  `internal/mcp` (read-only stdio MCP server, embedded guide/prompts/resources),
   `internal/pipeline` (multi-source sync stages, scope backfill),
   `internal/cli` (cobra commands and the Bubble Tea v2 TUI).
 - Schema: never edit a released entry in `internal/vault/schema.go`; add a

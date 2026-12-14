@@ -7,7 +7,7 @@
 #
 # each holding chatvault-<ver>-macos-<arch>/chatvault with README.md, LICENSE, NOTICE and
 # THIRD_PARTY_LICENSES. Only macOS is built: chatvault reads the macOS WeChat
-# client's data. The version is injected as main.version; the release workflow
+# and QQ clients' data. The version is injected as main.version; the release workflow
 # passes the tag without its leading "v". It needs GNU tar and touch, so the
 # release runs it on Linux.
 set -euo pipefail
