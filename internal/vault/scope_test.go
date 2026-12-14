@@ -331,3 +331,33 @@ func TestMigration8OnOldVault(t *testing.T) {
 		t.Fatalf("v_chat_scope mode %q, %v", mode, err)
 	}
 }
+
+func TestEmptyChatIgnoredByCatalog(t *testing.T) {
+	ctx := context.Background()
+	v, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	src, err := v.EnsureSource(ctx, "qq", "10001", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := v.BeginRun(ctx, src, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Messages(ctx, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Messages(ctx, "", []Message{{ServerID: 1, LocalType: 1, Time: 1, Content: []byte("orphan")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	chats, err := v.ScopeChats(ctx, src.ID)
+	if err != nil || len(chats) != 0 {
+		t.Fatalf("empty chat polluted catalog: %+v, %v", chats, err)
+	}
+}

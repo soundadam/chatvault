@@ -190,9 +190,6 @@ func TestKeysPathFor(t *testing.T) {
 	if got := KeysPathFor(v, a); got != want {
 		t.Fatalf("KeysPathFor = %q, want %q", got, want)
 	}
-	if got := KeysPath(v, wechat.Account{Dir: filepath.Join("/x", "wxid_x_0001")}); got != want {
-		t.Fatalf("deprecated KeysPath = %q, want %q", got, want)
-	}
 	if got := KeysPathFor(v, source.Account{Platform: "nope", ID: "x"}); got != "" {
 		t.Fatalf("unknown platform: %q", got)
 	}

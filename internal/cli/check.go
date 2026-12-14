@@ -12,7 +12,6 @@ import (
 	"github.com/soundadam/chatvault/internal/source"
 	sourceall "github.com/soundadam/chatvault/internal/source/all"
 	"github.com/soundadam/chatvault/internal/vault"
-	"github.com/soundadam/chatvault/internal/wechat"
 )
 
 func (app *App) newCheckCommand() *cobra.Command {
@@ -42,9 +41,7 @@ func (app *App) newCheckCommand() *cobra.Command {
 			for _, d := range drivers {
 				accts, err := d.Discover()
 				if err != nil {
-					// TODO: drop the wechat.ErrNoWeChat test once that
-					// sentinel is made with source.NewNotInstalled.
-					if source.NotInstalled(err) || errors.Is(err, wechat.ErrNoWeChat) {
+					if source.NotInstalled(err) {
 						missingErrs = append(missingErrs, err)
 						continue
 					}

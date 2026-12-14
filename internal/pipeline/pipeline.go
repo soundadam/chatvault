@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/soundadam/chatvault/internal/source"
 	_ "github.com/soundadam/chatvault/internal/source/all"
 	"github.com/soundadam/chatvault/internal/vault"
-	"github.com/soundadam/chatvault/internal/wechat"
 )
 
 // Stage names, in order.
@@ -99,11 +97,6 @@ type Report struct {
 // more than one platform; an empty platform means it.
 const legacyPlatform = "wechat"
 
-// EssentialDB reports whether WeChat sync reads the database at rel.
-//
-// Deprecated: use EssentialDBFor with the account's platform.
-func EssentialDB(rel string) bool { return EssentialDBFor(legacyPlatform, rel) }
-
 // EssentialDBFor reports whether platform's driver reads the database at rel.
 // An empty or unregistered platform is taken as the legacy (WeChat) platform;
 // with no driver for that either, every database counts as essential.
@@ -151,13 +144,6 @@ func failedAuxiliaryFor(platform string, failed []string) []string {
 	return slices.DeleteFunc(slices.Clone(failed), func(s string) bool { return EssentialDBFor(platform, s) })
 }
 
-// KeysPath is where a WeChat account's database keys live.
-//
-// Deprecated: use KeysPathFor with a source.Account.
-func KeysPath(v *vault.Vault, acct wechat.Account) string {
-	return KeysPathFor(v, wechatSource(acct))
-}
-
 // KeysPathFor is where acct's database keys live in the vault, as its
 // platform's driver keeps them; "" when the platform is not registered.
 func KeysPathFor(v *vault.Vault, acct source.Account) string {
@@ -166,11 +152,6 @@ func KeysPathFor(v *vault.Vault, acct source.Account) string {
 		return ""
 	}
 	return d.KeysPath(v, acct)
-}
-
-// wechatSource is a WeChat account as the multi-platform source API sees it.
-func wechatSource(a wechat.Account) source.Account {
-	return source.Account{Platform: legacyPlatform, ID: a.ID(), Self: a.Username(), Root: a.Dir}
 }
 
 // ErrNoKeys means keys have not been imported for the account.
@@ -251,9 +232,10 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 			}
 			rep.Accounts[i].Added = mres.Added
 			rep.Accounts[i].Revised = mres.Revised
-			// A database no key opened was not re-read: keep the backfill
-			// pending so the next sync reads the source in full again.
-			if err == nil && len(prep.Failed) == 0 {
+			// An essential database no key opened was not re-read: keep the
+			// backfill pending so the next sync reads the source in full again.
+			// Auxiliary databases that Merge never reads do not block clearing it.
+			if err == nil && len(failedEssentialFor(acct.Platform, prep.Failed)) == 0 {
 				err = backfilled()
 			}
 		}
@@ -429,28 +411,4 @@ func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(E
 	}
 	rep.total()
 	return rep, errors.Join(errs...)
-}
-
-// ImportKeys copies a keys file into a WeChat account's source directory,
-// readable only by the user, after checking it parses. Unlike the driver's
-// ImportKeys it does not measure which databases the keys open.
-//
-// Deprecated: use the platform driver's ImportKeys (source.Driver).
-func ImportKeys(v *vault.Vault, acct wechat.Account, from string) (int, error) {
-	keys, err := wechat.LoadKeys(from)
-	if err != nil {
-		return 0, err
-	}
-	data, err := os.ReadFile(from)
-	if err != nil {
-		return 0, err
-	}
-	dst := KeysPathFor(v, wechatSource(acct))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return 0, err
-	}
-	if err := os.WriteFile(dst+".tmp", data, 0o600); err != nil {
-		return 0, err
-	}
-	return len(keys), os.Rename(dst+".tmp", dst)
 }

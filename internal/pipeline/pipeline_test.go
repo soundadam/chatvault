@@ -27,8 +27,8 @@ func TestEssentialDB(t *testing.T) {
 		"hardlink/hardlink_backup.db":  false,
 		"message/media_0_backup.db.db": false,
 	} {
-		if got := EssentialDB(filepath.FromSlash(rel)); got != want {
-			t.Errorf("EssentialDB(%q) = %v, want %v", rel, got, want)
+		if got := EssentialDBFor("wechat", filepath.FromSlash(rel)); got != want {
+			t.Errorf("EssentialDBFor(wechat, %q) = %v, want %v", rel, got, want)
 		}
 	}
 	r := &Report{Failed: []string{

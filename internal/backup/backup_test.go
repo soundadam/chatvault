@@ -141,6 +141,23 @@ func TestBackupSeesViewFilters(t *testing.T) {
 	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || !r.Skipped {
 		t.Fatalf("unchanged after view filter: %+v %v", r, err)
 	}
+
+	// Sync scope changes (mode or chat marks) also trigger a new backup.
+	if err := v.SetScopeMode(ctx, src.ID, vault.ScopeSelected); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped {
+		t.Fatalf("after scope mode change: %+v %v", r, err)
+	}
+	if err := v.MarkChats(ctx, src.ID, vault.MarkInclude, []string{"wxid_a"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped {
+		t.Fatalf("after scope mark change: %+v %v", r, err)
+	}
+	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || !r.Skipped {
+		t.Fatalf("unchanged after scope change: %+v %v", r, err)
+	}
 }
 
 func TestBackupRestorePlainAndEncrypted(t *testing.T) {

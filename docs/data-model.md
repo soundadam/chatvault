@@ -191,9 +191,9 @@ source's merge, the pipeline checks for chats that are in scope again (an
 if there are any, it marks every database in the source's `state.json` as
 unmerged, so the merge reads the source in full once. Messages are keyed by
 `(source_id, chat, msg_key)`, so nothing already there is added twice. After
-the merge succeeds, `skipped` is cleared, unless a database could not be
-opened in that run; then the backfill stays pending for the next sync. A catalog-only sync never
-backfills.
+the merge succeeds, `skipped` is cleared, unless an essential database could not
+be opened in that run; then the backfill stays pending for the next sync. A
+catalog-only sync never backfills.
 
 `chat_catalog` is derived from what sync saw, but `skipped` cannot be
 rebuilt from layer 1. If the table is lost, re-including a chat would not

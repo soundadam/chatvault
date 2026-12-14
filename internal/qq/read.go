@@ -176,8 +176,10 @@ func readMsgTable(ctx context.Context, db *sql.DB, s *msgTableSpec, run *vault.R
 		if len(batch) == 0 && skipped == 0 {
 			return nil
 		}
-		if err := run.Messages(ctx, chat, batch); err != nil {
-			return fmt.Errorf("qq: %s: %w", chat, err)
+		if len(batch) > 0 && chat != "" {
+			if err := run.Messages(ctx, chat, batch); err != nil {
+				return fmt.Errorf("qq: %s: %w", chat, err)
+			}
 		}
 		step(chat, len(batch)+skipped)
 		batch, skipped = batch[:0], 0

@@ -23,6 +23,7 @@ import (
 type scopeDriver struct {
 	dbs    map[string]map[string][]vault.Message // database → chat → messages
 	failed map[string]bool                       // databases no key opens
+	aux    map[string]bool                       // auxiliary databases Merge never reads
 }
 
 type scopeState struct {
@@ -52,7 +53,7 @@ func (d *scopeDriver) KeyForms() string                             { return "" 
 func (d *scopeDriver) KeysPath(*vault.Vault, source.Account) string { return "" }
 func (d *scopeDriver) HasKeys(*vault.Vault, source.Account) bool    { return true }
 func (d *scopeDriver) KeyHint(source.Account, bool) string          { return "" }
-func (d *scopeDriver) EssentialDB(string) bool                      { return true }
+func (d *scopeDriver) EssentialDB(rel string) bool                  { return !d.aux[rel] }
 func (d *scopeDriver) CheckKeys(*vault.Vault, source.Account) (source.KeyCoverage, error) {
 	return source.KeyCoverage{}, nil
 }
@@ -370,5 +371,51 @@ func TestSyncScopeBackfillWaitsForFailedDB(t *testing.T) {
 	}
 	if n, _ := v.PendingBackfill(ctx, src.ID); n != 0 {
 		t.Fatalf("pending after backfill = %d", n)
+	}
+}
+
+// Auxiliary databases that Merge never reads (such as WeChat's sns.db) must
+// not keep a backfill stuck pending forever when no key opens them.
+func TestSyncScopeBackfillIgnoresAuxiliaryFailedDB(t *testing.T) {
+	d := &scopeDriver{
+		dbs: map[string]map[string][]vault.Message{
+			"a.db":   {"alice": {msg(1, "a1")}, "team@chatroom": {msg(2, "t1")}},
+			"sns.db": {},
+		},
+		failed: map[string]bool{"sns.db": true},
+		aux:    map[string]bool{"sns.db": true},
+	}
+	source.Register(d)
+	ctx := context.Background()
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	opt := Options{Platform: scopePlatform, Account: "acct1", NoMedia: true, NoExport: true, NoBackup: true}
+	src, err := v.EnsureSource(ctx, scopePlatform, "acct1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetScopeMode(ctx, src.ID, vault.ScopeSelected); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.MarkChats(ctx, src.ID, vault.MarkInclude, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Sync(ctx, v, opt, nil); err != nil || scopeCount(t, v, "team@chatroom") != 0 {
+		t.Fatalf("selected sync: %v", err)
+	}
+	if err := v.MarkChats(ctx, src.ID, vault.MarkInclude, []string{"team@chatroom"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Sync(ctx, v, opt, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := scopeCount(t, v, "team@chatroom"); got != 1 {
+		t.Fatalf("team after backfill = %d, want 1", got)
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 0 {
+		t.Fatalf("pending after backfill with failed auxiliary DB = %d, want 0", n)
 	}
 }

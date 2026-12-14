@@ -15,7 +15,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/qq"
 	qqkeyextract "github.com/soundadam/chatvault/internal/qq/keyextract"
 	"github.com/soundadam/chatvault/internal/source"
@@ -203,8 +202,16 @@ func (app *App) extractKeys(ctx context.Context, account string, wait int, resig
 		return err
 	}
 	defer v.Close()
+	drv := wechat.NewDriver(nil)
+	sAcct := source.Account{
+		Platform: "wechat",
+		ID:       acct.ID(),
+		Self:     acct.Username(),
+		Root:     acct.Dir,
+		RecentAt: acct.LastActive(),
+	}
 	merged := keys
-	switch old, err := wechat.LoadKeys(pipeline.KeysPath(v, acct)); {
+	switch old, err := wechat.LoadKeys(drv.KeysPath(v, sAcct)); {
 	case err == nil:
 		merged = wechat.MergeKeys(old, keys)
 	case !errors.Is(err, os.ErrNotExist):
@@ -216,22 +223,21 @@ func (app *App) extractKeys(ctx context.Context, account string, wait int, resig
 			return err
 		}
 		keysFile = mergedFile
-		if opened, missing, err = wechat.KeyCoverage(acct, merged); err != nil {
-			return err
-		}
 	}
-	if _, err := pipeline.ImportKeys(v, acct, keysFile); err != nil {
+	cov, err := drv.ImportKeys(v, sAcct, keysFile)
+	if err != nil {
 		return err
 	}
+	opened, missing = cov.Opened, cov.Missing
 
 	var essOpen, essMissing, auxMissing []string
 	for _, db := range opened {
-		if pipeline.EssentialDB(db) {
+		if drv.EssentialDB(db) {
 			essOpen = append(essOpen, db)
 		}
 	}
 	for _, db := range missing {
-		if pipeline.EssentialDB(db) {
+		if drv.EssentialDB(db) {
 			essMissing = append(essMissing, db)
 		} else {
 			auxMissing = append(auxMissing, db)

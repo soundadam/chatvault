@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/soundadam/chatvault/internal/source"
 )
 
 // Root is where WeChat 4.x keeps one directory per logged-in account.
@@ -46,7 +48,7 @@ func (a Account) Username() string { return dirSuffix.ReplaceAllString(a.ID(), "
 const legacyDir = "../../Library/Application Support/com.tencent.xinWeChat"
 
 // ErrNoWeChat means there is no WeChat 4.x data under the root.
-var ErrNoWeChat = errors.New("no WeChat 4.x data")
+var ErrNoWeChat = source.NewNotInstalled("no WeChat 4.x data")
 
 // noData explains why root holds no account: WeChat is not installed or
 // never logged in, or only WeChat 3.x data is there, which chatvault does
