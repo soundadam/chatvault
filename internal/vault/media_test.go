@@ -200,4 +200,25 @@ func TestMediaStoreAndAttachments(t *testing.T) {
 	if len(missing) != 1 || missing[0].Role != "voice" {
 		t.Fatalf("MissingAttachments = %+v", missing)
 	}
+
+	// Marking the image missing excludes it from routine decoder syncs, but --rescan includes it.
+	if _, err := v.UpsertAttachments(ctx, []Attachment{
+		{MessageID: cands[2].MessageID, SourceID: src.ID, Role: "image", Status: MediaMissing},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cands4, err := v.PendingMedia(ctx, src.ID, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands4) != 1 || cands4[0].Kind != "voice" {
+		t.Fatalf("routine decoder PendingMedia after image missing = %+v, want only voice", cands4)
+	}
+	cands5, err := v.PendingMedia(ctx, src.ID, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands5) != 2 {
+		t.Fatalf("rescan PendingMedia = %d, want 2", len(cands5))
+	}
 }

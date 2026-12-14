@@ -10,13 +10,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/vault"
 	"github.com/soundadam/chatvault/internal/wechat"
+	"github.com/soundadam/chatvault/internal/wechat/datcodec"
 )
 
 // Stage names, in order.
@@ -336,6 +339,9 @@ func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(E
 func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, acct wechat.Account,
 	plainDir string, rescan bool, dec wechat.AssetDecoder, progress func(Event)) (MediaReport, error) {
 	var rep MediaReport
+	if dec == nil {
+		dec = datcodec.New(acct)
+	}
 	cands, err := v.PendingMedia(ctx, src.ID, rescan, dec != nil)
 	if err != nil {
 		return rep, err
@@ -362,21 +368,69 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 	}
 
 	total := len(cands)
-	for i, c := range cands {
-		if err := ctx.Err(); err != nil {
-			_ = flush()
-			return rep, err
+	workers := min(max(runtime.NumCPU(), 1), 8, total)
+
+	type mediaResult struct {
+		kind string
+		atts []vault.Attachment
+		err  error
+	}
+
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan vault.MediaCandidate, workers*2)
+	results := make(chan mediaResult, workers*2)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for c := range jobs {
+				if workCtx.Err() != nil {
+					return
+				}
+				atts, err := idx.Resolve(workCtx, v, c, dec)
+				select {
+				case results <- mediaResult{kind: c.Kind, atts: atts, err: err}:
+				case <-workCtx.Done():
+					return
+				}
+			}
+		})
+	}
+
+	go func() {
+		defer close(jobs)
+		for _, c := range cands {
+			select {
+			case jobs <- c:
+			case <-workCtx.Done():
+				return
+			}
 		}
-		atts, err := idx.Resolve(ctx, v, c, dec)
-		if err != nil {
+	}()
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	var done int
+	var flushErr error
+	for r := range results {
+		done++
+		if r.err != nil {
+			if errors.Is(r.err, context.Canceled) && ctx.Err() != nil {
+				continue
+			}
 			rep.Errors++
-			progress(Event{Stage: StageMedia, Item: c.Kind, Done: i + 1, Total: total, Err: err})
-			if len(atts) == 0 {
+			progress(Event{Stage: StageMedia, Item: r.kind, Done: done, Total: total, Err: r.err})
+			if len(r.atts) == 0 {
 				continue
 			}
 		}
 		rep.Checked++
-		for _, a := range atts {
+		for _, a := range r.atts {
 			switch a.Status {
 			case vault.MediaStored:
 				rep.Stored++
@@ -389,12 +443,24 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 		}
 		if len(batch) >= batchSize {
 			if err := flush(); err != nil {
-				return rep, err
+				flushErr = err
+				cancel()
+				break
 			}
 		}
-		if (i+1)%50 == 0 || i+1 == total {
-			progress(Event{Stage: StageMedia, Item: c.Kind, Done: i + 1, Total: total})
+		if done%50 == 0 || done == total {
+			progress(Event{Stage: StageMedia, Item: r.kind, Done: done, Total: total})
 		}
+	}
+	// Drain remaining results if we cancelled early so workers exit cleanly.
+	for range results {
+	}
+	if flushErr != nil {
+		return rep, flushErr
+	}
+	if ctx.Err() != nil {
+		_ = flush()
+		return rep, ctx.Err()
 	}
 	if err := flush(); err != nil {
 		return rep, err

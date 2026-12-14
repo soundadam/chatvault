@@ -19,13 +19,19 @@ import (
 )
 
 // ErrAssetPending signals that an AssetDecoder intentionally deferred an asset
-// (for example, format not handled yet) without failing the media sync.
+// (for example, missing key or optional transcoder) without failing media sync.
 var ErrAssetPending = errors.New("asset pending")
+
+// ErrAssetEmpty signals that a candidate file decoded cleanly to an empty or
+// all-zero placeholder, so resolution should fall back to lower-resolution
+// candidates or mark the attachment missing.
+var ErrAssetEmpty = errors.New("asset empty placeholder")
 
 // AssetDecoder converts a platform-specific image asset file into standard
 // image bytes and a lowercase extension (e.g. jpg, png, gif, webp).
+// Implementations must be safe for concurrent use.
 type AssetDecoder interface {
-	DecodeImage(srcPath string) (data []byte, ext string, err error)
+	DecodeImage(ctx context.Context, srcPath string) (data []byte, ext string, err error)
 }
 
 type hardlinkEntry struct {
@@ -242,8 +248,11 @@ func (m *MediaIndex) Resolve(ctx context.Context, v *vault.Vault, cand vault.Med
 		}
 		return []vault.Attachment{att}, nil
 	case "image":
-		att, err := m.resolveImage(v, cand, dec)
+		att, err := m.resolveImage(ctx, v, cand, dec)
 		if err != nil {
+			if att.Status != "" {
+				return []vault.Attachment{att}, err
+			}
 			return nil, err
 		}
 		return []vault.Attachment{att}, nil
@@ -457,7 +466,7 @@ func (m *MediaIndex) resolveVoice(ctx context.Context, v *vault.Vault, cand vaul
 	return att, nil
 }
 
-func (m *MediaIndex) resolveImage(v *vault.Vault, cand vault.MediaCandidate, dec AssetDecoder) (vault.Attachment, error) {
+func (m *MediaIndex) resolveImage(ctx context.Context, v *vault.Vault, cand vault.MediaCandidate, dec AssetDecoder) (vault.Attachment, error) {
 	var meta struct {
 		MD5 string `json:"md5"`
 	}
@@ -472,33 +481,30 @@ func (m *MediaIndex) resolveImage(v *vault.Vault, cand vault.MediaCandidate, dec
 		variant string
 	}
 	var cands []candidateFile
+	seenRel := map[string]bool{}
+	addCand := func(rel, variant string) {
+		if seenRel[rel] {
+			return
+		}
+		seenRel[rel] = true
+		cands = append(cands, candidateFile{rel: rel, variant: variant})
+	}
 	if stem != "" {
 		for _, mo := range months {
 			base := "msg/attach/" + chatHash + "/" + mo + "/Img/" + stem
-			cands = append(cands,
-				candidateFile{base + "_h.dat", "hd"},
-				candidateFile{base + ".dat", "std"},
-				candidateFile{base + "_t.dat", "thumb"},
-			)
+			addCand(base+"_h.dat", "hd")
+			addCand(base+".dat", "std")
+			addCand(base+"_t.dat", "thumb")
 		}
 	}
 	if meta.MD5 != "" {
 		for _, h := range m.imageByMD5[strings.ToLower(meta.MD5)] {
 			if h.dir1 != "" && h.dir2 != "" {
-				cands = append(cands, candidateFile{
-					rel:     "msg/attach/" + h.dir1 + "/" + h.dir2 + "/Img/" + h.fileName,
-					variant: imageVariant(h.fileName),
-				})
+				addCand(
+					"msg/attach/"+h.dir1+"/"+h.dir2+"/Img/"+h.fileName,
+					imageVariant(h.fileName),
+				)
 			}
-		}
-	}
-
-	var foundAbs, foundRel, variant string
-	for _, c := range cands {
-		abs := filepath.Join(m.acct.Dir, filepath.FromSlash(c.rel))
-		if isRegularFile(abs) {
-			foundAbs, foundRel, variant = abs, c.rel, c.variant
-			break
 		}
 	}
 
@@ -507,33 +513,58 @@ func (m *MediaIndex) resolveImage(v *vault.Vault, cand vault.MediaCandidate, dec
 		SourceID:  cand.SourceID,
 		Role:      "image",
 	}
-	if foundAbs == "" {
-		att.Status = vault.MediaMissing
-		return att, nil
-	}
-	att.Variant = variant
-	att.SourcePath = foundRel
-	if dec == nil {
-		att.Status = vault.MediaPending
-		return att, nil
-	}
-	data, ext, err := dec.DecodeImage(foundAbs)
-	if err != nil {
-		att.Status = vault.MediaPending
-		if errors.Is(err, ErrAssetPending) {
+
+	var firstErr error
+	var firstErrCand candidateFile
+	for _, c := range cands {
+		abs := filepath.Join(m.acct.Dir, filepath.FromSlash(c.rel))
+		if !isRegularFile(abs) {
+			continue
+		}
+		if dec == nil {
+			att.Variant = c.variant
+			att.SourcePath = c.rel
+			att.Status = vault.MediaPending
 			return att, nil
 		}
-		return att, err
+		data, ext, err := dec.DecodeImage(ctx, abs)
+		if err != nil {
+			if errors.Is(err, ErrAssetEmpty) {
+				continue // placeholder file; fall through to std/thumb candidate
+			}
+			if errors.Is(err, ErrAssetPending) {
+				att.Variant = c.variant
+				att.SourcePath = c.rel
+				att.Status = vault.MediaPending
+				return att, nil
+			}
+			if firstErr == nil {
+				firstErr = err
+				firstErrCand = c
+			}
+			continue
+		}
+		shaHex, relPath, size, err := v.StoreMediaBytes(data, ext)
+		if err != nil {
+			return att, err
+		}
+		att.Variant = c.variant
+		att.SourcePath = c.rel
+		att.Status = vault.MediaStored
+		att.SHA256 = shaHex
+		att.Ext = vault.CleanExt(ext)
+		att.Size = size
+		att.RelPath = relPath
+		return att, nil
 	}
-	shaHex, relPath, size, err := v.StoreMediaBytes(data, ext)
-	if err != nil {
-		return att, err
+
+	if firstErr != nil {
+		att.Variant = firstErrCand.variant
+		att.SourcePath = firstErrCand.rel
+		att.Status = vault.MediaPending
+		return att, firstErr
 	}
-	att.Status = vault.MediaStored
-	att.SHA256 = shaHex
-	att.Ext = vault.CleanExt(ext)
-	att.Size = size
-	att.RelPath = relPath
+	att.Status = vault.MediaMissing
 	return att, nil
 }
 

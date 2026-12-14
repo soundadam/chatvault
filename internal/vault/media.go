@@ -209,8 +209,11 @@ func plainCopyFile(src, dst string) error {
 // newly downloaded files, videos and voices are picked up automatically.
 func (v *Vault) PendingMedia(ctx context.Context, sourceID int64, rescan, includePendingImages bool) ([]MediaCandidate, error) {
 	imageCond := "a.message_id IS NULL"
-	if rescan || includePendingImages {
+	switch {
+	case rescan:
 		imageCond = "(a.message_id IS NULL OR a.status != 'stored')"
+	case includePendingImages:
+		imageCond = "(a.message_id IS NULL OR a.status = 'pending')"
 	}
 	q := fmt.Sprintf(`
 		SELECT m.id, m.source_id, m.chat, m.time, coalesce(m.server_id, 0), coalesce(m.local_id, 0),
