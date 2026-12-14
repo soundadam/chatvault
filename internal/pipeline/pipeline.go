@@ -1,6 +1,6 @@
 // Package pipeline runs a sync: copy and decrypt the platform's databases,
 // merge what changed into the vault, parse new messages, and bring every
-// export target up to date. Each stage skips work an earlier sync already
+// export and backup target up to date. Each stage skips work an earlier sync already
 // did, so a sync with nothing new takes moments.
 package pipeline
 
@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/vault"
 	"github.com/soundadam/chatvault/internal/wechat"
@@ -24,12 +25,13 @@ const (
 	StageMerge   = "merge"
 	StageParse   = "parse"
 	StageExport  = "export"
+	StageBackup  = "backup"
 )
 
 // Event is progress within a stage.
 type Event struct {
 	Stage string
-	Item  string // database, chat or export target
+	Item  string // database, chat, export or backup target
 	Done  int
 	Total int
 	Err   error
@@ -43,6 +45,8 @@ type Options struct {
 	ToolVersion string
 	// NoExport skips the export stage.
 	NoExport bool
+	// NoBackup skips the backup stage.
+	NoBackup bool
 }
 
 // Report is the outcome of a sync.
@@ -54,6 +58,7 @@ type Report struct {
 	Revised   int
 	Parsed    int
 	Exports   []export.Result
+	Backups   []backup.Result
 	Durations map[string]time.Duration
 }
 
@@ -138,12 +143,20 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 		return rep, err
 	}
 
-	if opt.NoExport {
+	if !opt.NoExport {
+		t = time.Now()
+		rep.Exports, err = Export(ctx, v, progress)
+		rep.Durations[StageExport] = time.Since(t)
+		if err != nil {
+			return rep, err
+		}
+	}
+	if opt.NoBackup {
 		return rep, nil
 	}
 	t = time.Now()
-	rep.Exports, err = Export(ctx, v, progress)
-	rep.Durations[StageExport] = time.Since(t)
+	rep.Backups, err = Backup(ctx, v, false, progress)
+	rep.Durations[StageBackup] = time.Since(t)
 	return rep, err
 }
 
@@ -249,6 +262,30 @@ func Export(ctx context.Context, v *vault.Vault, progress func(Event)) ([]export
 		}
 	}
 	return out, nil
+}
+
+// Backup runs every backup target. A target that fails (its drive not
+// mounted, say) does not stop the others; every failure is returned.
+func Backup(ctx context.Context, v *vault.Vault, force bool, progress func(Event)) ([]backup.Result, error) {
+	ts, err := backup.Targets(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	var out []backup.Result
+	var errs []error
+	for _, t := range ts {
+		r, err := backup.Run(ctx, v, t, force, func(name string, done, total int64) {
+			if progress != nil {
+				progress(Event{Stage: StageBackup, Item: name, Done: int(done >> 20), Total: int(total >> 20)})
+			}
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("backup %s: %w", t.Name, err))
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, errors.Join(errs...)
 }
 
 // ImportKeys copies a keys file into the account's source directory, readable

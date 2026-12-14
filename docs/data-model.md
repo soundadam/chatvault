@@ -7,7 +7,7 @@ writer, so any layer above the first can be thrown away and rebuilt.
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history` | `sync` (merge) | never: only added to |
 | 2 derived | `chats`, `parsed` | `sync` (parse) | yes, from layer 1 |
-| 3 user | `chat_prefs`, `exports`, `export_files` | `chat set`, `export add`, export runs | no |
+| 3 user | `chat_prefs`, `exports`, `export_files`, `backups` | `chat set`, `export add`, `backup add`, export and backup runs | no |
 
 The tables and their columns are commented in
 [internal/vault/schema.go](../internal/vault/schema.go).
@@ -60,6 +60,27 @@ An export run:
 
 Files are written to a temporary name and renamed, so a reader never sees half
 a file.
+
+## Backups
+
+A backup target is a row in `backups`: a directory and a config (age
+recipients, how many copies to keep). A run, after every sync or on
+`chatvault backup`:
+
+1. does nothing if the vault has not changed since the target's last copy
+   (schema version, newest run, newest pref change, export and backup
+   targets) and that copy is still there;
+2. snapshots the vault with `VACUUM INTO`, compresses it with zstd and, if the
+   target has recipients, encrypts it with age, to
+   `vault-<UTC time>.sqlite.zst[.age]` beside a `.sha256` in `sha256sum`
+   format, written to a temporary name and renamed;
+3. removes the oldest copies past `keep`; only names it could have written
+   are touched.
+
+A missing directory is an error, not created, so a backup never lands on the
+local disk under an unmounted drive's path. Layer 1 is the only thing a copy
+must hold: `chatvault backup restore` checks the sha256 and SQLite's
+`quick_check`, and any derived data can be rebuilt from it.
 
 ## Changing the schema
 
