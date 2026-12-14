@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -365,5 +367,86 @@ func TestUIMediaRescan(t *testing.T) {
 	pump(m, cmd)
 	if !m.statusErr || m.status != "media rescan: no WeChat account" {
 		t.Fatalf("rescan error status %q", m.status)
+	}
+}
+
+func TestUIOpenVoiceTranscodesOnDemand(t *testing.T) {
+	t.Setenv("CHATVAULT_SILK_DECODER", "")
+	m := testModel(t)
+	ctx := context.Background()
+	src, err := m.v.EnsureSource(ctx, "wechat", "acct", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.v.BeginRun(ctx, src, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Date(2026, 10, 2, 10, 0, 0, 0, time.Local).Unix()
+	if err := run.Messages(ctx, "alice", []vault.Message{
+		{ServerID: 6001, LocalType: 34, Time: ts, Sender: "alice",
+			Content: []byte(`<msg><voicemsg voicelength="2000"/></msg>`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.v.Reparse(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	cands, err := m.v.PendingMedia(ctx, src.ID, false, false)
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("pending = %d, %v", len(cands), err)
+	}
+	silkBytes, err := hex.DecodeString("02232153494c4b5f5633" +
+		"0c00a72b74f7843694059c2addc7" +
+		"0c00a72b74f7843694059c2addc7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, rel, size, err := m.v.StoreMediaBytes(silkBytes, "silk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.v.UpsertAttachments(ctx, []vault.Attachment{
+		{MessageID: cands[0].MessageID, SourceID: src.ID, Role: "voice", Variant: "orig",
+			Status: vault.MediaStored, SHA256: sha, Ext: "silk", Size: size, RelPath: rel},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var opened, revealed string
+	oldOpen, oldReveal := openPath, revealPath
+	t.Cleanup(func() { openPath, revealPath = oldOpen, oldReveal })
+	openPath = func(p string) error { opened = p; return nil }
+	revealPath = func(p string) error { revealed = p; return nil }
+
+	pump(m, m.load())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	_, cmd := m.Update(key("enter"))
+	pump(m, cmd)
+	if m.mode != modeChat || len(m.marks) != 1 {
+		t.Fatalf("chat not open with 1 attachment: mode %d, %d", m.mode, len(m.marks))
+	}
+	m.Update(key("tab"))
+	_, cmd = m.Update(key("enter"))
+	pump(m, cmd)
+	if m.statusErr {
+		t.Fatalf("open voice error: %s", m.status)
+	}
+	if !strings.Contains(filepath.ToSlash(opened), "/cache/audio/") || (!strings.HasSuffix(opened, ".m4a") && !strings.HasSuffix(opened, ".wav")) {
+		t.Fatalf("opened %q, want playable m4a/wav under cache/audio", opened)
+	}
+	if st, err := os.Stat(opened); err != nil || st.Size() == 0 {
+		t.Fatalf("opened playable file invalid: err=%v size=%d", err, st.Size())
+	}
+
+	// Reveal (O) still points at the original archived .silk recording in media/.
+	_, cmd = m.Update(key("O"))
+	pump(m, cmd)
+	wantOrig := filepath.Join(m.v.Dir, filepath.FromSlash(rel))
+	if revealed != wantOrig {
+		t.Fatalf("revealed %q, want %q", revealed, wantOrig)
 	}
 }

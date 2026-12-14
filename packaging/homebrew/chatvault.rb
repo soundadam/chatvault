@@ -30,6 +30,7 @@ cask "chatvault" do
   end
 
   depends_on macos: :monterey
+  depends_on formula: "ffmpeg"
 
   # Ad-hoc signed and not notarized: clear the quarantine bit so Gatekeeper
   # treats it like a file that chatvault update put in place.

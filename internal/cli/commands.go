@@ -167,7 +167,7 @@ func printExports(w io.Writer, rs []export.Result) {
 			fmt.Fprintf(w, "          %d attachments not linked, their archived file is unreadable (first: %v)\n", e.Unavailable, e.AssetErr)
 		}
 		if e.VoiceFallback > 0 {
-			fmt.Fprintf(w, "          %d voice notes linked as recorded: a playable copy needs silk_v3_decoder (SILK) and ffmpeg (`brew install ffmpeg`); once installed, `chatvault export run %s --rebuild`\n",
+			fmt.Fprintf(w, "          %d voice notes linked as recorded: install ffmpeg (`brew install ffmpeg`) for full format support, then `chatvault export run %s --rebuild`\n",
 				e.VoiceFallback, e.Target)
 		}
 	}
@@ -543,7 +543,7 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 	add.Flags().StringVar(&cfg.MediaMode, "media-mode", export.MediaRelative, "how files link attachments: relative (into the vault's media/), "+
 		"clone (copies under <dir>/_assets/, named after the original files; for Obsidian and other folders outside the vault), none (no links)")
 	add.Flags().StringVar(&cfg.Voice, "voice", "orig", "link voice notes as: "+strings.Join(export.VoiceFormats, ", ")+
-		" (anything but orig makes a playable copy with silk_v3_decoder / ffmpeg, falling back to the recording)")
+		" (SILK decoding is built in; mp3/opus/amr use ffmpeg, falling back to the recording)")
 	var files bool
 	rm := &cobra.Command{
 		Use:   "rm <name>",

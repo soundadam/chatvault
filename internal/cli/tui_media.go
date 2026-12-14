@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
 )
@@ -146,6 +147,9 @@ func (m *uiModel) openAtt(reveal bool) tea.Cmd {
 		return nil
 	}
 	p := filepath.Join(m.v.Dir, filepath.FromSlash(a.RelPath))
+	att := *a
+	vaultDir := m.v.Dir
+	ctx := m.ctx
 	return func() tea.Msg {
 		if _, err := os.Stat(p); err != nil {
 			return revealMsg{path: p, err: err}
@@ -153,7 +157,15 @@ func (m *uiModel) openAtt(reveal bool) tea.Cmd {
 		if reveal {
 			return revealMsg{path: p, err: revealPath(p)}
 		}
-		return revealMsg{path: p, opened: true, err: openPath(p)}
+		target := p
+		if att.Role == "voice" {
+			playable, err := export.EnsurePlayableVoice(ctx, vaultDir, att, "m4a", "wav")
+			if err != nil {
+				return revealMsg{path: p, opened: true, err: err}
+			}
+			target = playable
+		}
+		return revealMsg{path: target, opened: true, err: openPath(target)}
 	}
 }
 

@@ -105,7 +105,7 @@ chatvault alias import aliases.csv
 chatvault export list
 chatvault export add groups --format md --kind group --dir ~/Documents/群聊
 chatvault export add plain --format txt  # 格式：md、txt（纯文本）、jsonl、json（每月一个数组）
-chatvault export add md --format md --voice m4a  # 语音链接到可播放的 m4a/mp3/wav 副本（需要 silk_v3_decoder，m4a/mp3 还需 ffmpeg）
+chatvault export add md --format md --voice m4a  # 语音链接到可播放的 m4a/mp3/wav 副本（内置纯 Go SILK 解码，mp3/opus/amr 需 ffmpeg）
 chatvault export run md --rebuild        # 全部重写一个目标（比如装好转码工具之后）
 ```
 
