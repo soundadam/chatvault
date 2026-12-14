@@ -1,4 +1,15 @@
-# Platform-specific key extraction and media container codecs,
-# isolated from the core vault, export, backup, and CLI layers.
+# Platform-specific key handling, database decryption, and media container codecs,
+# isolated from the core vault, parser, export, MCP, backup, and TUI layers.
+internal/sqlcipher/
 internal/wechat/keyextract/
 internal/wechat/datcodec/
+internal/wechat/keys.go
+internal/wechat/keys_test.go
+internal/wechat/snapshot.go
+internal/wechat/driver.go
+internal/qq/keys.go
+internal/qq/snapshot.go
+internal/qq/qq_test.go
+internal/qq/driver.go
+internal/cli/extract.go
+internal/cli/extract_test.go
