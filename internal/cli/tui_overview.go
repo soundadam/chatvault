@@ -29,6 +29,7 @@ type overview struct {
 	exports []export.Target
 	backups []backup.Target
 	runs    []vault.RunSummary
+	accts   []vault.SourceStat
 }
 
 type overviewMsg struct {
@@ -59,6 +60,9 @@ func (s *overviewScreen) open(m *uiModel) tea.Cmd {
 			return overviewMsg{seq: seq, err: err}
 		}
 		if d.backups, err = backup.Targets(ctx, v); err != nil {
+			return overviewMsg{seq: seq, err: err}
+		}
+		if d.accts, err = v.SourceStats(ctx); err != nil {
 			return overviewMsg{seq: seq, err: err}
 		}
 		d.runs, err = v.RecentRuns(ctx, 8)
@@ -138,6 +142,7 @@ func (s *overviewScreen) vaultLines(m *uiModel, w int) []string {
 	} else {
 		lines = append(lines, " "+muted.Render("never synced: press s"))
 	}
+	lines = append(lines, accountLines(th, s.d.accts, w)...)
 	barW := min(20, max(6, w-36))
 	bar := func(label string, n, total int, c color.Color, tail string) string {
 		return " " + tui.Fit(label, 9) + tui.Bar(th, n, total, barW, c) + " " + tail

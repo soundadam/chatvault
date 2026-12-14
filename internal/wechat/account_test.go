@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func touch(t *testing.T, path string) {
@@ -83,5 +84,53 @@ func TestLoadKeysErrors(t *testing.T) {
 	keys, err := LoadKeys(p)
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("duplicate keys: %d, %v", len(keys), err)
+	}
+}
+
+func TestByRecentActivity(t *testing.T) {
+	root := t.TempDir()
+	old, mid, now := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour), time.Now()
+	mk := func(id string, msg, storage time.Time) Account {
+		a := Account{Dir: filepath.Join(root, id)}
+		if !msg.IsZero() {
+			touch(t, filepath.Join(a.DBDir(), "message", "message_0.db"))
+			if err := os.Chtimes(filepath.Join(a.DBDir(), "message"), msg, msg); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			touch(t, filepath.Join(a.DBDir(), "contact", "contact.db"))
+		}
+		if err := os.Chtimes(a.DBDir(), storage, storage); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := mk("wxid_a_0001", old, now) // db_storage touched, but messages are old
+	b := mk("wxid_b_0002", now, old)
+	c := mk("wxid_c_0003", time.Time{}, mid) // no message dir: db_storage counts
+	got := ByRecentActivity([]Account{a, b, c})
+	var ids []string
+	for _, x := range got {
+		ids = append(ids, x.ID())
+	}
+	if strings.Join(ids, " ") != "wxid_b_0002 wxid_c_0003 wxid_a_0001" {
+		t.Fatalf("order: %v", ids)
+	}
+	if b.LastActive().Before(mid) {
+		t.Fatalf("LastActive(b) = %v", b.LastActive())
+	}
+	if (Account{Dir: filepath.Join(root, "gone")}).LastActive() != (time.Time{}) {
+		t.Fatal("missing account has a LastActive")
+	}
+
+	// FindAccount still resolves explicit names, and lists the most recent first.
+	for _, name := range []string{"wxid_a_0001", "wxid_a", filepath.Join(root, "wxid_c_0003")} {
+		if _, err := FindAccount(root, name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	_, err := FindAccount(root, "")
+	if err == nil || !strings.Contains(err.Error(), "(wxid_b_0002, wxid_c_0003, wxid_a_0001)") {
+		t.Fatalf("several accounts: %v", err)
 	}
 }

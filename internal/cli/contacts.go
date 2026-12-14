@@ -32,6 +32,7 @@ recognise someone; 'set' names, files, tags and annotates them.`,
 func (app *App) newContactsAuditCommand() *cobra.Command {
 	var format string
 	var o vault.AuditOptions
+	var scope accountScope
 	cmd := &cobra.Command{
 		Use:   "audit",
 		Short: "List unaliased chats, upstream name drift, name collisions and unaliased group speakers",
@@ -50,6 +51,10 @@ func (app *App) newContactsAuditCommand() *cobra.Command {
 				return err
 			}
 			defer v.Close()
+			if err := scope.load(cmd.Context(), v); err != nil {
+				return err
+			}
+			o.Sources = scope.ids()
 			a, err := v.ContactAudit(cmd.Context(), o)
 			if err != nil {
 				return err
@@ -66,6 +71,7 @@ func (app *App) newContactsAuditCommand() *cobra.Command {
 	cmd.Flags().IntVar(&o.Top, "top", 20, "at most N entries per section (0 = all)")
 	cmd.Flags().BoolVar(&o.IncludeGroupMembers, "include-group-members", false,
 		"check every group-only speaker for name collisions, not only aliased ones")
+	scope.flag(cmd)
 	return cmd
 }
 
@@ -116,7 +122,8 @@ func printAudit(w io.Writer, a *vault.Audit) error {
 }
 
 func (app *App) newContactsShowCommand() *cobra.Command {
-	return &cobra.Command{
+	var scope accountScope
+	cmd := &cobra.Command{
 		Use:   "show <chat-or-username>",
 		Short: "Show a contact's upstream names, your settings, name history, groups and recent messages",
 		Example: `  chatvault contacts show wxid_abc123
@@ -129,7 +136,7 @@ func (app *App) newContactsShowCommand() *cobra.Command {
 				return err
 			}
 			defer v.Close()
-			src, user, err := v.ResolveContact(ctx, args[0])
+			src, user, err := scope.resolveContact(ctx, v, args[0])
 			if err != nil {
 				return err
 			}
@@ -141,6 +148,8 @@ func (app *App) newContactsShowCommand() *cobra.Command {
 			return nil
 		},
 	}
+	scope.flag(cmd)
+	return cmd
 }
 
 func printContact(w io.Writer, d *vault.ContactDetail) {
@@ -207,6 +216,7 @@ func printContact(w io.Writer, d *vault.ContactDetail) {
 func (app *App) newContactsSetCommand() *cobra.Command {
 	var alias, folder, tags, note string
 	var hide, unhide, reviewed bool
+	var scope accountScope
 	cmd := &cobra.Command{
 		Use:   "set <chat-or-username>",
 		Short: "Set a contact's alias, folder, tags, note or visibility, or mark its name reviewed",
@@ -257,7 +267,7 @@ Setting --alias, or --reviewed, records the current upstream name, so
 				return err
 			}
 			defer v.Close()
-			src, user, err := v.ResolveContact(ctx, args[0])
+			src, user, err := scope.resolveContact(ctx, v, args[0])
 			if err != nil {
 				return err
 			}
@@ -279,6 +289,7 @@ Setting --alias, or --reviewed, records the current upstream name, so
 	cmd.Flags().BoolVar(&unhide, "unhide", false, "undo --hide")
 	cmd.Flags().BoolVar(&reviewed, "reviewed", false, "acknowledge the current upstream name (clears drift)")
 	cmd.MarkFlagsMutuallyExclusive("hide", "unhide")
+	scope.flag(cmd)
 	return cmd
 }
 

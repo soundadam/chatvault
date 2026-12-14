@@ -47,7 +47,7 @@ func (s *mediaScreen) open(m *uiModel) tea.Cmd { return s.reload(m) }
 func (s *mediaScreen) reload(m *uiModel) tea.Cmd {
 	s.seq++
 	seq, v, ctx := s.seq, m.v, m.ctx
-	q := vault.MediaQuery{Status: mediaStatuses[s.status], Role: mediaRoles[s.role], Limit: mediaLimit}
+	q := vault.MediaQuery{Status: mediaStatuses[s.status], Role: mediaRoles[s.role], Limit: mediaLimit, SourceID: m.acct.only}
 	return func() tea.Msg {
 		items, err := v.MediaItems(ctx, q)
 		return mediaLoadedMsg{seq: seq, items: items, err: err}
@@ -206,13 +206,13 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 			date = time.Unix(it.Time, 0).Format("01-02")
 		}
 		left := date + "  " + attachmentLabel(it.Attachment, "") + "  " + it.ChatName
-		lines = append(lines, tui.Row(th, left, attachmentState(it.Attachment)+" ", in, i == s.cursor, th.Status(it.Status)))
+		lines = append(lines, tui.Row(th, left, m.acct.tag(it.SourceID)+attachmentState(it.Attachment)+" ", in, i == s.cursor, th.Status(it.Status)))
 	}
 	info := ""
 	if len(s.items) > s.rows(m) {
 		info = fmt.Sprintf("%d/%d", s.cursor+1, len(s.items))
 	}
-	return tui.Panel{Title: "Media", Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrMedia)}.Render(th, w, h)
+	return tui.Panel{Title: "Media" + m.acct.title(), Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrMedia)}.Render(th, w, h)
 }
 
 func (s *mediaScreen) detailPanel(m *uiModel, w, h int, focused bool) string {

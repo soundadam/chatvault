@@ -13,10 +13,11 @@ import (
 )
 
 type loadedMsg struct {
-	chats []vault.Chat
-	stats vault.Stats
-	setup setup
-	err   error
+	chats   []vault.Chat
+	sources []vault.Source
+	stats   vault.Stats
+	setup   setup
+	err     error
 }
 
 func (m *uiModel) load() tea.Cmd {
@@ -26,12 +27,16 @@ func (m *uiModel) load() tea.Cmd {
 		if err != nil {
 			return loadedMsg{err: err}
 		}
+		srcs, err := v.Sources(ctx)
+		if err != nil {
+			return loadedMsg{err: err}
+		}
 		st, err := v.Stats(ctx)
 		var su setup
 		if len(chats) == 0 {
 			su = diagnose(ctx, v)
 		}
-		return loadedMsg{chats: chats, stats: st, setup: su, err: err}
+		return loadedMsg{chats: chats, sources: srcs, stats: st, setup: su, err: err}
 	}
 }
 
@@ -41,14 +46,15 @@ func (m *uiModel) loaded(msg loadedMsg) tea.Cmd {
 		return nil
 	}
 	m.chats, m.stats, m.setup = msg.chats, msg.stats, msg.setup
+	m.acct.set(msg.sources)
 	m.applyFilter()
 	return m.preview()
 }
 
 func (m *uiModel) applyFilter() {
-	keep := ""
+	keep, keepSrc := "", int64(0)
 	if c := m.selected(); c != nil {
-		keep = c.Chat
+		keep, keepSrc = c.Chat, c.SourceID
 	}
 	if m.selectID != "" {
 		keep, m.selectID = m.selectID, ""
@@ -58,10 +64,10 @@ func (m *uiModel) applyFilter() {
 	m.cursor = 0
 	for i := range m.chats {
 		c := &m.chats[i]
-		if (c.Hidden && !m.all) || !matches(c, q) {
+		if (c.Hidden && !m.all) || !matches(c, q) || !m.acct.has(c.SourceID) {
 			continue
 		}
-		if c.Chat == keep {
+		if c.Chat == keep && (keepSrc == 0 || c.SourceID == keepSrc) {
 			m.cursor = len(m.shown)
 		}
 		m.shown = append(m.shown, i)
@@ -339,13 +345,13 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 				right = fmt.Sprintf("%7d ", c.Count)
 			}
 		}
-		lines = append(lines, tui.Row(th, name, right, in, i == m.cursor, kind))
+		lines = append(lines, tui.Row(th, name, m.acct.tag(c.SourceID)+right, in, i == m.cursor, kind))
 	}
 	info := ""
 	if n := len(m.shown); n > rows {
 		info = fmt.Sprintf("%d/%d", m.cursor+1, n)
 	}
-	return tui.Panel{Title: "Chats", Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrChats)}.Render(th, w, h)
+	return tui.Panel{Title: "Chats" + m.acct.title(), Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrChats)}.Render(th, w, h)
 }
 
 // emptyLines say what to do when the vault has no chats yet, wrapped to w.

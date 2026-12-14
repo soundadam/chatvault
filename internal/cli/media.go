@@ -29,7 +29,7 @@ Running "chatvault media" without a subcommand shows the media status summary.`,
 		GroupID: groupSync,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.mediaStatus(cmd.Context(), "", 15)
+			return app.mediaStatus(cmd.Context(), "", 15, &accountScope{})
 		},
 	}
 	cmd.AddCommand(
@@ -43,27 +43,32 @@ Running "chatvault media" without a subcommand shows the media status summary.`,
 func (app *App) newMediaStatusCommand() *cobra.Command {
 	var role string
 	var top int
+	var scope accountScope
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show stored, pending and missing attachment counts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.mediaStatus(cmd.Context(), strings.ToLower(strings.TrimSpace(role)), top)
+			return app.mediaStatus(cmd.Context(), strings.ToLower(strings.TrimSpace(role)), top, &scope)
 		},
 	}
 	cmd.Flags().StringVar(&role, "role", "", "filter per-chat missing breakdown by role: file, video, thumb, voice, image")
 	cmd.Flags().IntVar(&top, "top", 15, "number of chats with the most missing items to show (0 to hide)")
+	scope.flag(cmd)
 	return cmd
 }
 
-func (app *App) mediaStatus(ctx context.Context, role string, top int) error {
+func (app *App) mediaStatus(ctx context.Context, role string, top int, scope *accountScope) error {
 	v, err := app.open(false)
 	if err != nil {
 		return err
 	}
 	defer v.Close()
+	if err := scope.load(ctx, v); err != nil {
+		return err
+	}
 
-	roles, uniqueBytes, err := v.MediaSummary(ctx)
+	roles, uniqueBytes, err := v.MediaSummaryOf(ctx, scope.only)
 	if err != nil {
 		return err
 	}
@@ -96,7 +101,7 @@ func (app *App) mediaStatus(ctx context.Context, role string, top int) error {
 	if top <= 0 {
 		return nil
 	}
-	chats, err := v.MissingMediaByChat(ctx, role, top)
+	chats, err := v.MissingMediaByChatOf(ctx, scope.only, role, top)
 	if err != nil {
 		return err
 	}
@@ -106,9 +111,17 @@ func (app *App) mediaStatus(ctx context.Context, role string, top int) error {
 	fmt.Fprintln(app.Out)
 	fmt.Fprintln(app.Out, "Top chats with missing attachments:")
 	ctw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(ctw, "NAME\tKIND\tMISSING\tPENDING\tSTORED\tCHAT")
+	head := "NAME\tKIND\tMISSING\tPENDING\tSTORED\tCHAT"
+	if scope.multi() {
+		head += "\tACCOUNT"
+	}
+	fmt.Fprintln(ctw, head)
 	for _, c := range chats {
-		fmt.Fprintf(ctw, "%s\t%s\t%d\t%d\t%d\t%s\n", c.Name, c.Kind, c.Missing, c.Pending, c.Stored, c.Chat)
+		fmt.Fprintf(ctw, "%s\t%s\t%d\t%d\t%d\t%s", c.Name, c.Kind, c.Missing, c.Pending, c.Stored, c.Chat)
+		if scope.multi() {
+			fmt.Fprintf(ctw, "\t%s", scope.label(c.SourceID))
+		}
+		fmt.Fprintln(ctw)
 	}
 	return ctw.Flush()
 }
@@ -118,6 +131,7 @@ func (app *App) newMediaMissingCommand() *cobra.Command {
 		f            vault.MissingFilter
 		since, until string
 		asCSV        bool
+		scope        accountScope
 	)
 	cmd := &cobra.Command{
 		Use:   "missing",
@@ -160,6 +174,10 @@ opening them in WeChat so it downloads them, run
 				return err
 			}
 			defer v.Close()
+			if err := scope.load(cmd.Context(), v); err != nil {
+				return err
+			}
+			f.SourceID = scope.only
 			rows, err := v.MissingAttachments(cmd.Context(), f)
 			if err != nil {
 				return err
@@ -229,6 +247,7 @@ opening them in WeChat so it downloads them, run
 	cmd.Flags().BoolVar(&f.IncludePending, "pending", false, "also include pending attachments waiting for a decoder")
 	cmd.Flags().IntVar(&f.Limit, "top", 50, "maximum rows to print (0 for all)")
 	cmd.Flags().BoolVar(&asCSV, "csv", false, "output as CSV (the summary goes to stderr)")
+	scope.flag(cmd)
 	return cmd
 }
 
@@ -273,10 +292,15 @@ and the thumbnail stays in media/.`,
 			t := time.Now()
 			rep, err := pipeline.SyncMedia(cmd.Context(), v, opt, p.event)
 			p.clear()
+			if len(rep.Accounts) > 1 {
+				printMediaSync(app.Out, rep, time.Since(t)) // what the other accounts did
+			}
 			if err != nil {
 				return err
 			}
-			printMediaReport(app.Out, rep, time.Since(t))
+			if len(rep.Accounts) <= 1 {
+				printMediaSync(app.Out, rep, time.Since(t))
+			}
 			if runExp {
 				es, err := pipeline.Export(cmd.Context(), v, p.event)
 				p.clear()
@@ -288,7 +312,7 @@ and the thumbnail stays in media/.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username")
+	cmd.Flags().StringVar(&opt.Account, "account", "", "only this WeChat account: directory, username or path (default: every account with keys)")
 	cmd.Flags().BoolVar(&opt.RescanMedia, "rescan", false, "re-check previously audited missing and pending attachments")
 	cmd.Flags().BoolVar(&opt.UpgradeThumbs, "upgrade-thumbs", false, "replace images archived only as a thumbnail with the standard or HD original when it is now on disk")
 	cmd.Flags().BoolVar(&runExp, "export", false, "update export targets after archiving media")
@@ -298,12 +322,7 @@ and the thumbnail stays in media/.`,
 // printMediaReport prints the media stage's counts and, when attachments
 // were left pending, why and what to do about it.
 func printMediaReport(w io.Writer, rep pipeline.MediaReport, took time.Duration) {
-	upgraded := ""
-	if rep.Upgraded > 0 {
-		upgraded = fmt.Sprintf(", %d upgraded", rep.Upgraded)
-	}
-	fmt.Fprintf(w, "media     %d stored%s, %d pending, %d missing (%d checked, %s)\n",
-		rep.Stored, upgraded, rep.Pending, rep.Missing, rep.Checked, took.Round(time.Millisecond))
+	fmt.Fprintln(w, mediaLine(rep, took.Round(time.Millisecond).String()))
 	if rep.Errors > 0 {
 		fmt.Fprintf(w, "          %d could not be read (left pending; the errors are above)\n", rep.Errors)
 	}

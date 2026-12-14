@@ -10,6 +10,8 @@ type MediaQuery struct {
 	Status string // stored, pending, missing
 	Role   string // image, video, file, voice, thumb
 	Limit  int    // newest first; 0: 1000
+	// SourceID keeps one source's (account's) attachments; 0 keeps all.
+	SourceID int64
 }
 
 // MediaItem is one attachment with the message and chat it belongs to.
@@ -31,6 +33,9 @@ func (v *Vault) MediaItems(ctx context.Context, q MediaQuery) ([]MediaItem, erro
 	}
 	if q.Role != "" {
 		where, args = append(where, "a.role = ?"), append(args, q.Role)
+	}
+	if q.SourceID != 0 {
+		where, args = append(where, "a.source_id = ?"), append(args, q.SourceID)
 	}
 	cond := ""
 	if len(where) > 0 {

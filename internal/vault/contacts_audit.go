@@ -40,6 +40,8 @@ type AuditOptions struct {
 	// collisions; without it only chats and aliased members do. Drift and
 	// Speakers always cover group-only speakers.
 	IncludeGroupMembers bool
+	// Sources keeps these sources (accounts); empty keeps all.
+	Sources []int64
 }
 
 // ContactAudit finds unaliased active chats, upstream name drift, display
@@ -53,6 +55,9 @@ func (v *Vault) ContactAudit(ctx context.Context, o AuditOptions) (*Audit, error
 	byName := map[PrefID][]Contact{}
 	var order []PrefID
 	for _, c := range all {
+		if len(o.Sources) > 0 && !slices.Contains(o.Sources, c.SourceID) {
+			continue
+		}
 		switch {
 		case !c.GroupOnly && !c.Hidden && c.Alias == "" && (c.Kind == "direct" || c.Kind == "group"):
 			a.Unaliased = append(a.Unaliased, c)

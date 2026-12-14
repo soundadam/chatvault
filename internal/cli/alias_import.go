@@ -15,8 +15,10 @@ import (
 )
 
 // aliasImport applies the alias, folder, hidden, tags and note columns of a
-// CSV; columns that are missing leave their prefs alone.
-func (app *App) aliasImport(ctx context.Context, path string, dryRun bool) error {
+// CSV; columns that are missing leave their prefs alone. With an account
+// (scope), rows without a source are that account's and rows of other
+// accounts are skipped.
+func (app *App) aliasImport(ctx context.Context, path string, dryRun bool, scope *accountScope) error {
 	var data []byte
 	var err error
 	if path == "-" {
@@ -76,10 +78,10 @@ func (app *App) aliasImport(ctx context.Context, path string, dryRun bool) error
 	}
 	defer v.Close()
 
-	sources, err := v.Sources(ctx)
-	if err != nil {
+	if err := scope.load(ctx, v); err != nil {
 		return err
 	}
+	sources := scope.sources
 	if len(sources) == 0 {
 		return errors.New("vault has no sources yet; run `chatvault sync` first")
 	}
@@ -96,7 +98,7 @@ func (app *App) aliasImport(ctx context.Context, path string, dryRun bool) error
 	seen := map[vault.PrefID]int{}
 	var updates []vault.PrefUpdate
 	var diffs []string
-	unchanged, exportsChange := 0, false
+	unchanged, skipped, exportsChange := 0, 0, false
 
 	for i, rec := range records[1:] {
 		lineNo := i + 2
@@ -111,10 +113,16 @@ func (app *App) aliasImport(ctx context.Context, path string, dryRun bool) error
 				return fmt.Errorf("line %d: unknown source %q", lineNo, src)
 			}
 			sourceID = id
+		} else if scope.only != 0 {
+			sourceID = scope.only
 		} else if len(sources) == 1 {
 			sourceID = sources[0].ID
 		} else {
-			return fmt.Errorf("line %d: vault has %d sources; 'source' column is required", lineNo, len(sources))
+			return fmt.Errorf("line %d: vault has %d sources; 'source' column (or --account) is required", lineNo, len(sources))
+		}
+		if !scope.has(sourceID) {
+			skipped++
+			continue
 		}
 
 		pid := vault.PrefID{SourceID: sourceID, Chat: chat}
@@ -166,6 +174,9 @@ func (app *App) aliasImport(ctx context.Context, path string, dryRun bool) error
 		diffs = append(diffs, fmt.Sprintf("  %s: %s", chat, strings.Join(changes, ", ")))
 	}
 
+	if skipped > 0 {
+		fmt.Fprintf(app.Out, "skipped %d rows of other accounts than %s\n", skipped, scope.label(scope.only))
+	}
 	if dryRun {
 		for _, d := range diffs {
 			fmt.Fprintln(app.Out, d)

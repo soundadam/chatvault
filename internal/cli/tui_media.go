@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -36,9 +35,7 @@ var openPath = func(p string) error {
 // rescanMedia re-checks missing and pending attachments, then brings the
 // exports up to date; a variable so tests do not read WeChat's files.
 var rescanMedia = func(ctx context.Context, v *vault.Vault, version string, progress func(pipeline.Event)) (*pipeline.Report, error) {
-	t := time.Now()
-	mr, err := pipeline.SyncMedia(ctx, v, pipeline.Options{ToolVersion: version, RescanMedia: true}, progress)
-	rep := &pipeline.Report{Media: mr, Durations: map[string]time.Duration{pipeline.StageMedia: time.Since(t)}}
+	rep, err := pipeline.SyncMedia(ctx, v, pipeline.Options{ToolVersion: version, RescanMedia: true}, progress)
 	if err != nil {
 		return rep, err
 	}

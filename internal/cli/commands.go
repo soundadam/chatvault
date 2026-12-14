@@ -50,7 +50,7 @@ works on the copies.`,
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username (default: the most recently used)")
+	cmd.Flags().StringVar(&opt.Account, "account", "", "sync only this WeChat account: directory, username or path (default: every account with keys)")
 	cmd.Flags().BoolVar(&opt.NoMedia, "no-media", false, "skip archiving local media attachments")
 	cmd.Flags().BoolVar(&opt.NoExport, "no-export", false, "stop after parsing; leave exports as they are")
 	cmd.Flags().BoolVar(&opt.NoBackup, "no-backup", false, "do not run the backup targets")
@@ -90,23 +90,12 @@ func printReport(w io.Writer, r *pipeline.Report) {
 		return
 	}
 	d := func(s string) string { return r.Durations[s].Round(time.Millisecond).String() }
+	if len(r.Accounts) > 1 {
+		printMultiReport(w, r)
+		return
+	}
 	fmt.Fprintf(w, "account   %s\n", r.Account)
-	essential, aux := r.FailedEssential(), r.FailedAuxiliary()
-	failed := ""
-	if len(essential) > 0 {
-		failed = fmt.Sprintf(", %d failed", len(essential))
-	}
-	fmt.Fprintf(w, "decrypt   %d changed%s (%s)\n", len(r.Changed), failed, d(pipeline.StageDecrypt))
-	for _, f := range essential {
-		fmt.Fprintf(w, "          no key for %s\n", f)
-	}
-	if len(essential) > 0 {
-		fmt.Fprintln(w, "          the rest synced; for these, import a fresh keys.json (`chatvault keys import`)")
-	}
-	if len(aux) > 0 {
-		fmt.Fprintf(w, "          skipped %d unused database%s no key opens (%s); nothing synced is missing\n",
-			len(aux), plural(len(aux)), strings.Join(aux, ", "))
-	}
+	printDecrypt(w, r.Changed, r.FailedEssential(), r.FailedAuxiliary(), d(pipeline.StageDecrypt))
 	fmt.Fprintf(w, "merge     %d new, %d revised (%s)\n", r.Added, r.Revised, d(pipeline.StageMerge))
 	fmt.Fprintf(w, "parse     %d (%s)\n", r.Parsed, d(pipeline.StageParse))
 	if md, ok := r.Durations[pipeline.StageMedia]; ok {
@@ -234,6 +223,7 @@ func (app *App) status(ctx context.Context) error {
 func (app *App) newChatsCommand() *cobra.Command {
 	var all bool
 	var kind string
+	var scope accountScope
 	cmd := &cobra.Command{
 		Use:     "chats [filter]",
 		Short:   "List chats, newest first",
@@ -245,26 +235,39 @@ func (app *App) newChatsCommand() *cobra.Command {
 				return err
 			}
 			defer v.Close()
+			if err := scope.load(cmd.Context(), v); err != nil {
+				return err
+			}
 			chats, err := v.Chats(cmd.Context())
 			if err != nil {
 				return err
 			}
+			chats = scope.chats(chats)
 			q := ""
 			if len(args) > 0 {
 				q = args[0]
 			}
 			tw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "#\tNAME\tKIND\tMESSAGES\tLAST\tFOLDER\tCHAT")
+			head := "#\tNAME\tKIND\tMESSAGES\tLAST\tFOLDER\tCHAT"
+			if scope.multi() {
+				head += "\tACCOUNT"
+			}
+			fmt.Fprintln(tw, head)
 			for i, c := range chats {
 				if (c.Hidden && !all) || (kind != "" && c.Kind != kind) || !matches(&c, q) {
 					continue
 				}
-				fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\t%s\n", i+1, c.Name(), c.Kind, c.Count,
+				fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\t%s", i+1, c.Name(), c.Kind, c.Count,
 					time.Unix(c.Last, 0).Format("2006-01-02"), c.Folder, c.Chat)
+				if scope.multi() {
+					fmt.Fprintf(tw, "\t%s", scope.label(c.SourceID))
+				}
+				fmt.Fprintln(tw)
 			}
 			return tw.Flush()
 		},
 	}
+	scope.flag(cmd)
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "include hidden chats")
 	cmd.Flags().StringVar(&kind, "kind", "", "only chats of this kind: direct, group, official, openim")
 	return cmd
@@ -284,8 +287,9 @@ func matches(c *vault.Chat, q string) bool {
 }
 
 // findChat resolves a chat by its number in `chats`, its username, or a
-// name that only one chat has or contains.
-func findChat(chats []vault.Chat, q string) (*vault.Chat, error) {
+// name that only one chat has or contains; scope names the accounts of
+// chats that match in several.
+func findChat(chats []vault.Chat, q string, scope *accountScope) (*vault.Chat, error) {
 	if n, err := strconv.Atoi(q); err == nil && n >= 1 && n <= len(chats) {
 		return &chats[n-1], nil
 	}
@@ -302,6 +306,9 @@ func findChat(chats []vault.Chat, q string) (*vault.Chat, error) {
 		if len(hit) == 1 {
 			return hit[0], nil
 		}
+		if len(hit) > 1 {
+			return nil, ambiguousChat(hit, q, scope)
+		}
 	}
 	var hit []*vault.Chat
 	for i := range chats {
@@ -315,15 +322,12 @@ func findChat(chats []vault.Chat, q string) (*vault.Chat, error) {
 	case 0:
 		return nil, fmt.Errorf("no chat matches %q", q)
 	}
-	var names []string
-	for _, c := range hit[:min(len(hit), 8)] {
-		names = append(names, c.Name()+" ("+c.Chat+")")
-	}
-	return nil, fmt.Errorf("%d chats match %q: %s", len(hit), q, strings.Join(names, ", "))
+	return nil, ambiguousChat(hit, q, scope)
 }
 
 func (app *App) newShowCommand() *cobra.Command {
 	var month string
+	var scope accountScope
 	cmd := &cobra.Command{
 		Use:     "show <chat>",
 		Short:   "Print a chat's messages (one month, the latest by default)",
@@ -336,11 +340,7 @@ func (app *App) newShowCommand() *cobra.Command {
 				return err
 			}
 			defer v.Close()
-			chats, err := v.Chats(ctx)
-			if err != nil {
-				return err
-			}
-			c, err := findChat(chats, args[0])
+			c, err := scope.findChat(ctx, v, args[0])
 			if err != nil {
 				return err
 			}
@@ -368,6 +368,7 @@ func (app *App) newShowCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&month, "month", "", "month to show, YYYY-MM")
+	scope.flag(cmd)
 	return cmd
 }
 
@@ -407,6 +408,7 @@ func (app *App) newChatCommand() *cobra.Command {
 	}
 	var alias, folder string
 	var hide, show bool
+	var scope accountScope
 	set := &cobra.Command{
 		Use:   "set <chat>",
 		Short: "Set a chat's alias, export folder, or visibility",
@@ -421,11 +423,7 @@ func (app *App) newChatCommand() *cobra.Command {
 				return err
 			}
 			defer v.Close()
-			chats, err := v.Chats(ctx)
-			if err != nil {
-				return err
-			}
-			c, err := findChat(chats, args[0])
+			c, err := scope.findChat(ctx, v, args[0])
 			if err != nil {
 				return err
 			}
@@ -455,6 +453,7 @@ func (app *App) newChatCommand() *cobra.Command {
 	set.Flags().BoolVar(&hide, "hide", false, "leave out of lists and exports")
 	set.Flags().BoolVar(&show, "show", false, "undo --hide")
 	set.MarkFlagsMutuallyExclusive("hide", "show")
+	scope.flag(set)
 	cmd.AddCommand(set)
 	return cmd
 }
@@ -490,25 +489,28 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 				return err
 			}
 			tw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tFORMAT\tMEDIA\tVOICE\tUPDATED\tDIR")
+			fmt.Fprintln(tw, "NAME\tFORMAT\tMEDIA\tVOICE\tACCOUNTS\tUPDATED\tDIR")
 			for _, t := range ts {
 				up := "never"
 				if t.Updated > 0 {
 					up = time.Unix(t.Updated, 0).Format("2006-01-02 15:04")
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.Config.Format,
-					cmp.Or(t.Config.MediaMode, export.MediaRelative), cmp.Or(t.Config.Voice, "orig"), up, t.Dir)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.Config.Format,
+					cmp.Or(t.Config.MediaMode, export.MediaRelative), cmp.Or(t.Config.Voice, "orig"),
+					cmp.Or(strings.Join(t.Config.Accounts, ","), "all"), up, t.Dir)
 			}
 			return tw.Flush()
 		},
 	}
 	var cfg export.Config
 	var dir string
+	var accounts []string
 	add := &cobra.Command{
 		Use:   "add <name>",
 		Short: "Add or change an export target",
 		Example: `  chatvault export add groups-md --format md --kind group --dir ~/Documents/群聊
   chatvault export add everything --format jsonl --hidden
+  chatvault export add work --format md --account wxid_work_1a2b
 
   # into an Obsidian vault: attachments copied (APFS clones) under _assets/,
   # files under their own names, voice notes playable
@@ -523,6 +525,9 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 			if strings.HasPrefix(dir, "~/") {
 				home, _ := os.UserHomeDir()
 				dir = home + dir[1:]
+			}
+			if cfg.Accounts, err = exportAccounts(cmd.Context(), v, accounts); err != nil {
+				return err
 			}
 			if err := export.Save(cmd.Context(), v, args[0], dir, cfg); err != nil {
 				return err
@@ -540,6 +545,7 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 	add.Flags().StringVar(&dir, "dir", "", "where to write (default <vault>/export/<name>)")
 	add.Flags().BoolVar(&cfg.Hidden, "hidden", false, "include hidden chats")
 	add.Flags().StringSliceVar(&cfg.Kinds, "kind", nil, "only these chat kinds: direct, group, official, openim")
+	add.Flags().StringArrayVar(&accounts, "account", nil, "only this WeChat account (directory ID, username or source number); repeat for several (default: every account)")
 	add.Flags().StringVar(&cfg.MediaMode, "media-mode", export.MediaRelative, "how files link attachments: relative (into the vault's media/), "+
 		"clone (copies under <dir>/_assets/, named after the original files; for Obsidian and other folders outside the vault), none (no links)")
 	add.Flags().StringVar(&cfg.Voice, "voice", "orig", "link voice notes as: "+strings.Join(export.VoiceFormats, ", ")+
@@ -713,83 +719,6 @@ Accepted forms: ` + wechat.KeyForms + `.`,
 	imp.Flags().StringVar(&account, "account", "", "WeChat account directory or username")
 	cmd.AddCommand(app.newKeysExtractCommand(), imp)
 	return cmd
-}
-
-func (app *App) newCheckCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "check",
-		Short:   "Check that WeChat, the keys and the vault are in order, and say what to fix",
-		GroupID: groupSetup,
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ok := true
-			// say prints a check; a failed one is followed by what to do.
-			say := func(good bool, fix, format string, a ...any) {
-				mark := "ok  "
-				if !good {
-					mark, ok = "FAIL", false
-				}
-				fmt.Fprintf(app.Out, "%s  %s\n", mark, fmt.Sprintf(format, a...))
-				if !good && fix != "" {
-					fmt.Fprintf(app.Out, "      → %s\n", fix)
-				}
-			}
-			accts, err := wechat.Accounts(wechat.Root())
-			if err != nil {
-				say(false, "", "%v", err)
-			} else {
-				say(true, "", "WeChat 4.x accounts under %s: %d", wechat.Root(), len(accts))
-			}
-			for _, a := range accts {
-				err := a.CheckLayout()
-				say(err == nil, "log in to this account in WeChat 4.x and let it load your chats", "account %s: %v", a.ID(), errOrOK(err))
-			}
-			if !vault.Exists(app.VaultDir) {
-				fmt.Fprintf(app.Out, "      vault %s does not exist yet; `keys import` or `sync` creates it\n", app.VaultDir)
-			} else {
-				v, err := vault.Open(app.VaultDir)
-				say(err == nil, "", "vault %s (schema %d): %v", app.VaultDir, vault.SchemaVersion(), errOrOK(err))
-				if err == nil {
-					for _, a := range accts {
-						app.checkKeys(say, v, a)
-					}
-					v.Close()
-				}
-			}
-			if !ok {
-				return errors.New("some checks failed; fix the first → above and run `chatvault check` again")
-			}
-			if h := app.diagnose(cmd.Context()).hint(); h != "" {
-				fmt.Fprintf(app.Out, "next: %s\n", h)
-			}
-			return nil
-		},
-	}
-}
-
-// checkKeys reports whether an account's keys are imported and which of its
-// databases they open.
-func (app *App) checkKeys(say func(bool, string, string, ...any), v *vault.Vault, a wechat.Account) {
-	keys, err := wechat.LoadKeys(pipeline.KeysPath(v, a))
-	if errors.Is(err, os.ErrNotExist) {
-		say(false, "prepare a keys.json and run `chatvault keys import keys.json`", "keys for %s: not imported", a.ID())
-		return
-	}
-	if err != nil {
-		say(false, "import a fresh keys.json with `chatvault keys import`", "keys for %s: %v", a.ID(), err)
-		return
-	}
-	opened, missing, err := wechat.KeyCoverage(a, keys)
-	if err != nil {
-		say(false, "", "keys for %s: %v", a.ID(), err)
-		return
-	}
-	none := ""
-	if len(missing) > 0 {
-		none = "; no key for " + strings.Join(missing, ", ")
-	}
-	say(len(missing) == 0, "sync skips these; if they matter, import a fresh keys.json with `chatvault keys import`",
-		"keys for %s: %d keys open %d of %d databases%s", a.ID(), len(keys), len(opened), len(opened)+len(missing), none)
 }
 
 func errOrOK(err error) string {
