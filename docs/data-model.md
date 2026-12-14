@@ -56,15 +56,17 @@ row alone when none is on disk. An upgrade points the row at the new blob and
 bumps `updated_at`, so the next export rewrites that month alone; the
 thumbnail's blob stays in `media/`, which is never rewritten.
 
-Voice notes are archived as WeChat stored them (SILK, AMR), which few players
-open. An export target with `voice` set (`export add --voice m4a|mp3|wav`)
-links a playable copy made with local tools (`silk_v3_decoder` for SILK,
-`ffmpeg` or, for m4a on macOS, `afconvert`) and kept in
+Voice notes are archived as WeChat stored them (SILK, raw Opus, AMR), which few
+players open. An export target with `voice` set (`export add --voice m4a|mp3|wav`)
+links a playable copy kept in
 `cache/audio/<sha256[:2]>/<sha256 of the recording>.<format>`: derived data,
-made once, safe to delete. Without the tools the export links the recording
-and says so; `chatvault export run <name> --rebuild` picks the copies up once
-they are installed. JSONL keeps `path` for the recording and adds
-`playable_path`.
+made once, safe to delete. SILK v3 decoding and `#!OPUS_RAW_V1` Ogg remuxing are
+built into chatvault in pure Go (overrideable with `$CHATVAULT_SILK_DECODER`);
+`wav` from SILK needs no external tools, `m4a` uses `ffmpeg` or macOS's built-in
+`afconvert`, and `mp3`/Opus/AMR transcoding uses `ffmpeg`. Without required
+tools the export links the recording and says so;
+`chatvault export run <name> --rebuild` picks the copies up once they are
+installed. JSONL keeps `path` for the recording and adds `playable_path`.
 
 ## Exports
 

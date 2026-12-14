@@ -1,6 +1,7 @@
 package export
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -15,8 +16,8 @@ import (
 )
 
 // VoiceFormats are what a target can link voice notes as: orig, the archived
-// recording as WeChat stored it (SILK, AMR), which few players open; or a
-// playable copy made with local tools: m4a, mp3 or wav.
+// recording as WeChat stored it (SILK, raw Opus, AMR), which few players open;
+// or a playable copy: m4a, mp3 or wav.
 var VoiceFormats = []string{"orig", "m4a", "mp3", "wav"}
 
 // ErrNoTranscoder means the tools to make a playable copy are not installed;
@@ -24,12 +25,12 @@ var VoiceFormats = []string{"orig", "m4a", "mp3", "wav"}
 var ErrNoTranscoder = errors.New("no voice transcoder")
 
 // Transcoder makes a playable audio file at dst, in format, from an archived
-// voice note at src with extension ext (silk, amr, ...).
+// voice note at src with extension ext (silk, opus, amr, ...).
 type Transcoder interface {
 	Transcode(ctx context.Context, src, ext, dst, format string) error
 }
 
-// transcoder is what exports use; tests replace it.
+// transcoder is what exports and on-demand playback use; tests replace it.
 var transcoder Transcoder = toolTranscoder{look: exec.LookPath}
 
 // voiceCacheRel is where the playable copy of an archived voice note lives,
@@ -38,6 +39,69 @@ var transcoder Transcoder = toolTranscoder{look: exec.LookPath}
 // is never touched.
 func voiceCacheRel(sha, format string) string {
 	return "cache/audio/" + sha[:2] + "/" + sha + "." + format
+}
+
+// EnsurePlayableVoice returns the absolute path to a playable copy of voice
+// attachment a under vaultDir/cache/audio, creating it on demand. It tries
+// formats in order (defaulting to m4a, then wav) when a format returns
+// ErrNoTranscoder. Already-playable extensions (m4a, mp3, wav) return the
+// archived file directly.
+func EnsurePlayableVoice(ctx context.Context, vaultDir string, a vault.Attachment, formats ...string) (string, error) {
+	if a.RelPath == "" {
+		return "", errors.New("attachment has no archived path")
+	}
+	orig := filepath.Join(vaultDir, filepath.FromSlash(a.RelPath))
+	if a.Role != "voice" || len(a.SHA256) < 2 {
+		return orig, nil
+	}
+	switch a.Ext {
+	case "m4a", "mp3", "wav":
+		return orig, nil
+	}
+	if len(formats) == 0 {
+		formats = []string{"m4a", "wav"}
+	}
+	var lastErr error
+	for _, format := range formats {
+		if a.Ext == format {
+			return orig, nil
+		}
+		rel := voiceCacheRel(a.SHA256, format)
+		dst := filepath.Join(vaultDir, filepath.FromSlash(rel))
+		if st, err := os.Stat(dst); err == nil && st.Size() > 0 {
+			return dst, nil
+		}
+		if err := transcodeToCache(ctx, orig, a.Ext, dst, format); err != nil {
+			lastErr = err
+			if errors.Is(err, ErrNoTranscoder) {
+				continue
+			}
+			return "", err
+		}
+		return dst, nil
+	}
+	if lastErr != nil {
+		return "", lastErr
+	}
+	return orig, nil
+}
+
+func transcodeToCache(ctx context.Context, src, ext, dst, format string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	tmp := dst + ".tmp." + format
+	tctx, cancel := context.WithTimeout(ctx, time.Minute)
+	err := transcoder.Transcode(tctx, src, ext, tmp, format)
+	cancel()
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // playableVoice returns the vault-relative path of a playable copy of a, in
@@ -58,20 +122,8 @@ func (s *assets) playableVoice(a vault.Attachment) string {
 		s.VoiceFallback++
 		return ""
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		s.voiceErr = err
-		s.VoiceFallback++
-		return ""
-	}
-	tmp := dst + ".tmp." + s.voice
-	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
-	err := transcoder.Transcode(ctx, filepath.Join(s.vaultDir, filepath.FromSlash(a.RelPath)), a.Ext, tmp, s.voice)
-	cancel()
-	if err == nil {
-		err = os.Rename(tmp, dst)
-	}
+	err := transcodeToCache(s.ctx, filepath.Join(s.vaultDir, filepath.FromSlash(a.RelPath)), a.Ext, dst, s.voice)
 	if err != nil {
-		os.Remove(tmp)
 		s.VoiceFallback++
 		if errors.Is(err, ErrNoTranscoder) {
 			// Missing tools stay missing for this run: do not try again
@@ -84,10 +136,10 @@ func (s *assets) playableVoice(a vault.Attachment) string {
 	return rel
 }
 
-// toolTranscoder uses tools found on PATH: silk_v3_decoder (or
-// $CHATVAULT_SILK_DECODER) to decode SILK, ffmpeg to decode AMR and to
-// encode m4a and mp3, and on macOS afconvert for m4a when ffmpeg is absent.
-// wav needs nothing beyond the decoder.
+// toolTranscoder decodes SILK v3 natively in pure Go (unless overridden with
+// $CHATVAULT_SILK_DECODER), remuxes WeChat's #!OPUS_RAW_V1 voice containers to
+// standard Ogg Opus in pure Go, writes wav directly for SILK, and uses ffmpeg
+// (or macOS afconvert for m4a) for compressed output and non-SILK codecs.
 type toolTranscoder struct {
 	look func(string) (string, error)
 }
@@ -102,20 +154,28 @@ func (t toolTranscoder) Transcode(ctx context.Context, src, ext, dst, format str
 	ffmpeg, _ := t.look("ffmpeg")
 	switch ext {
 	case "silk":
-		dec := os.Getenv("CHATVAULT_SILK_DECODER")
-		if dec == "" {
-			dec, _ = t.look("silk_v3_decoder")
+		pcmBytes, err := decodeSILKFile(ctx, src)
+		if err != nil {
+			return err
 		}
-		if dec == "" {
-			return fmt.Errorf("%w: SILK needs silk_v3_decoder", ErrNoTranscoder)
+		return t.encodePCMBytes(ctx, pcmBytes, dst, format, ffmpeg)
+	case "opus":
+		if ffmpeg == "" {
+			return fmt.Errorf("%w: opus needs ffmpeg", ErrNoTranscoder)
 		}
-		pcm := dst + ".pcm"
-		defer os.Remove(pcm)
-		if err := run(ctx, dec, src, pcm, "-Fs_API", fmt.Sprint(silkRate), "-quiet"); err != nil {
-			return fmt.Errorf("silk_v3_decoder: %w", err)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return err
 		}
-		return t.encodePCM(ctx, pcm, dst, format, ffmpeg)
-	case "amr", "mp3", "m4a", "wav", "opus":
+		if hasOpusRawV1(data) {
+			ogg, err := remuxOpusRawV1ToOgg(data)
+			if err != nil {
+				return fmt.Errorf("opus_raw_v1: %w", err)
+			}
+			return runWithStdin(ctx, ogg, ffmpeg, append([]string{"-loglevel", "error", "-y", "-f", "ogg", "-i", "pipe:0"}, encodeArgs(format, dst)...)...)
+		}
+		return run(ctx, ffmpeg, append([]string{"-nostdin", "-loglevel", "error", "-y", "-i", src}, encodeArgs(format, dst)...)...)
+	case "amr", "mp3", "m4a", "wav":
 		if ffmpeg == "" {
 			return fmt.Errorf("%w: %s needs ffmpeg", ErrNoTranscoder, ext)
 		}
@@ -124,19 +184,52 @@ func (t toolTranscoder) Transcode(ctx context.Context, src, ext, dst, format str
 	return fmt.Errorf("%w for .%s", ErrNoTranscoder, ext)
 }
 
-// encodePCM turns 16-bit mono PCM at silkRate into format.
-func (t toolTranscoder) encodePCM(ctx context.Context, pcm, dst, format, ffmpeg string) error {
+func decodeSILKFile(ctx context.Context, src string) ([]byte, error) {
+	if dec := os.Getenv("CHATVAULT_SILK_DECODER"); dec != "" {
+		pcm := src + ".tmp.pcm"
+		// Keep scratch file in temp dir so media/ stays read-only.
+		f, err := os.CreateTemp("", "chatvault-silk-*.pcm")
+		if err != nil {
+			return nil, err
+		}
+		pcm = f.Name()
+		f.Close()
+		defer os.Remove(pcm)
+		if err := run(ctx, dec, src, pcm, "-Fs_API", fmt.Sprint(silkRate), "-quiet"); err != nil {
+			return nil, fmt.Errorf("silk_v3_decoder: %w", err)
+		}
+		data, err := os.ReadFile(pcm)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 {
+			return nil, errors.New("decoder wrote no audio")
+		}
+		return data, nil
+	}
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return nil, err
+	}
+	return decodeSILKToPCM(raw, silkRate)
+}
+
+// encodePCMBytes turns 16-bit mono PCM at silkRate into format.
+func (t toolTranscoder) encodePCMBytes(ctx context.Context, pcm []byte, dst, format, ffmpeg string) error {
+	if len(pcm) == 0 {
+		return errors.New("decoder wrote no audio")
+	}
 	if format == "wav" {
-		return writeWAV(pcm, dst, silkRate)
+		return writeWAVBytes(pcm, dst, silkRate)
 	}
 	if ffmpeg != "" {
-		args := []string{"-nostdin", "-loglevel", "error", "-y", "-f", "s16le", "-ar", fmt.Sprint(silkRate), "-ac", "1", "-i", pcm}
-		return run(ctx, ffmpeg, append(args, encodeArgs(format, dst)...)...)
+		args := []string{"-loglevel", "error", "-y", "-f", "s16le", "-ar", fmt.Sprint(silkRate), "-ac", "1", "-i", "pipe:0"}
+		return runWithStdin(ctx, pcm, ffmpeg, append(args, encodeArgs(format, dst)...)...)
 	}
 	if afconvert, _ := t.look("afconvert"); afconvert != "" && format == "m4a" {
 		wav := dst + ".wav"
 		defer os.Remove(wav)
-		if err := writeWAV(pcm, wav, silkRate); err != nil {
+		if err := writeWAVBytes(pcm, wav, silkRate); err != nil {
 			return err
 		}
 		return run(ctx, afconvert, "-f", "m4af", "-d", "aac", wav, dst)
@@ -155,7 +248,15 @@ func encodeArgs(format, dst string) []string {
 }
 
 func run(ctx context.Context, name string, args ...string) error {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	return runWithStdin(ctx, nil, name, args...)
+}
+
+func runWithStdin(ctx context.Context, stdin []byte, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil && len(out) > 0 {
 		if len(out) > 300 {
 			out = out[len(out)-300:]
@@ -165,12 +266,8 @@ func run(ctx context.Context, name string, args ...string) error {
 	return err
 }
 
-// writeWAV wraps 16-bit mono little-endian PCM in a WAV header.
-func writeWAV(pcm, dst string, rate int) error {
-	data, err := os.ReadFile(pcm)
-	if err != nil {
-		return err
-	}
+// writeWAVBytes wraps 16-bit mono little-endian PCM in a WAV header.
+func writeWAVBytes(data []byte, dst string, rate int) error {
 	if len(data) == 0 {
 		return errors.New("decoder wrote no audio")
 	}
@@ -187,5 +284,8 @@ func writeWAV(pcm, dst string, rate int) error {
 	binary.LittleEndian.PutUint16(h[34:], 16)
 	copy(h[36:], "data")
 	binary.LittleEndian.PutUint32(h[40:], uint32(len(data)))
-	return os.WriteFile(dst, append(h, data...), 0o600)
+	buf := make([]byte, 0, len(h)+len(data))
+	buf = append(buf, h...)
+	buf = append(buf, data...)
+	return os.WriteFile(dst, buf, 0o600)
 }
