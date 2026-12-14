@@ -48,8 +48,12 @@ func (m *Message) hash() []byte {
 
 // Messages adds one chat's messages to the vault. Messages already there
 // with the same content are skipped; with different content, the new form is
-// kept as a revision.
+// kept as a revision. A chat out of the source's sync scope, or any chat in
+// a CatalogOnly run, is only recorded in chat_catalog.
 func (r *Run) Messages(ctx context.Context, chat string, msgs []Message) error {
+	if skip, err := r.scopeGate(ctx, chat, msgs); err != nil || skip {
+		return err // out of the source's sync scope (scope.go)
+	}
 	if len(msgs) == 0 {
 		return nil
 	}

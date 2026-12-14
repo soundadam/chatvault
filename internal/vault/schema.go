@@ -294,4 +294,65 @@ FROM attachments a
 JOIN sources s ON s.id = a.source_id
 JOIN messages m ON m.id = a.message_id;
 `,
+	// 8: selective sync. sync_scope holds a source's mode ('all', the default
+	// when there is no row, or 'selected', a whitelist) and sync_scope_chats
+	// the per-chat include / exclude marks: user settings (layer 3), keyed by
+	// source_id, which `sync --catalog` creates before any message is taken.
+	// chat_catalog is sync bookkeeping: every chat a source offered to the
+	// vault, with skipped = 1 once some of its messages were left out by the
+	// scope, so re-including it can make the next sync re-read the source.
+	// v_chat_scope is the read-only contract view over the three.
+	`
+CREATE TABLE sync_scope (
+    source_id  INTEGER PRIMARY KEY REFERENCES sources(id),
+    mode       TEXT NOT NULL DEFAULT 'all' CHECK (mode IN ('all', 'selected')),
+    updated_at INTEGER NOT NULL      -- unix seconds of the last change
+);
+CREATE TABLE sync_scope_chats (
+    source_id  INTEGER NOT NULL REFERENCES sources(id),
+    chat       TEXT NOT NULL,
+    mark       TEXT NOT NULL CHECK (mark IN ('include', 'exclude')),
+    updated_at INTEGER NOT NULL,     -- unix seconds
+    PRIMARY KEY (source_id, chat)
+);
+CREATE TABLE chat_catalog (
+    source_id  INTEGER NOT NULL REFERENCES sources(id),
+    chat       TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    seen       INTEGER NOT NULL DEFAULT 0, -- most messages one run was offered
+    first_time INTEGER,
+    last_time  INTEGER,
+    skipped    INTEGER NOT NULL DEFAULT 0, -- 1: messages were left out since the last full read
+    run_id     INTEGER NOT NULL,           -- the last run that was offered the chat
+    PRIMARY KEY (source_id, chat)
+);
+
+CREATE VIEW v_chat_scope AS
+WITH ids AS (
+    SELECT source_id, chat FROM chats
+    UNION SELECT source_id, chat FROM chat_catalog
+    UNION SELECT source_id, chat FROM sync_scope_chats
+)
+SELECT ids.source_id,
+       s.platform,
+       s.account,
+       ids.chat,
+       coalesce(c.kind, cc.kind, '') AS kind,
+       coalesce(sc.mode, 'all') AS mode,
+       coalesce(x.mark, '') AS mark,
+       CASE WHEN x.mark = 'exclude' THEN 0
+            WHEN coalesce(sc.mode, 'all') = 'all' THEN 1
+            WHEN x.mark = 'include' THEN 1
+            ELSE 0 END AS in_scope,
+       coalesce(c.message_count, 0) AS message_count,
+       coalesce(cc.seen, 0) AS seen,
+       coalesce(cc.skipped, 0) AS skipped,
+       max(coalesce(c.last_time, 0), coalesce(cc.last_time, 0)) AS last_time
+FROM ids
+JOIN sources s ON s.id = ids.source_id
+LEFT JOIN chats c ON c.source_id = ids.source_id AND c.chat = ids.chat
+LEFT JOIN chat_catalog cc ON cc.source_id = ids.source_id AND cc.chat = ids.chat
+LEFT JOIN sync_scope sc ON sc.source_id = ids.source_id
+LEFT JOIN sync_scope_chats x ON x.source_id = ids.source_id AND x.chat = ids.chat;
+`,
 }
