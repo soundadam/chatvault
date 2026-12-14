@@ -52,6 +52,7 @@ func NewTheme(dark bool) Theme {
 			c("#BF3989", "#F778BA"), // Contacts
 			c("#BC4C00", "#F0883E"), // Media
 			c("#0969DA", "#58A6FF"), // Overview
+			c("#7D4E00", "#E3B341"), // Search
 		},
 		ModalBorder: teal,
 	}

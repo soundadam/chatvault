@@ -150,6 +150,12 @@ func TestSearchTermsAndFilters(t *testing.T) {
 		h.SenderName != "Bobby" || h.MsgKind != "text" || h.Account != "acct" || h.Self || h.Snippet == "" {
 		t.Fatalf("hit %+v", h)
 	}
+	if h.Hidden {
+		t.Fatalf("hit in a shown chat marked hidden: %+v", h)
+	}
+	if hid, _ := v.Search(ctx, SearchQuery{Query: "budget", ChatKinds: []string{"official"}, IncludeHidden: true}); len(hid) != 1 || !hid[0].Hidden {
+		t.Fatalf("hit in a hidden chat: %+v", hid)
+	}
 	if mine, _ := v.Search(ctx, SearchQuery{Query: "foo"}); len(mine) != 1 || !mine[0].Self {
 		t.Fatalf("own message %+v", mine)
 	}

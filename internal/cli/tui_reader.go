@@ -28,6 +28,7 @@ type (
 		files  []export.File
 		marks  []attMark
 		at     monthAt
+		hit    int // 1 + the line of the message jumped to; 0: none
 		err    error
 	}
 	revealMsg struct {
@@ -49,6 +50,12 @@ const (
 // loadMonth reads month i of chat c (i < 0: the latest) as display lines,
 // to be shown from where at says.
 func (m *uiModel) loadMonth(c vault.Chat, i int, at monthAt) tea.Cmd {
+	return m.loadMonthHit(c, i, at, nil)
+}
+
+// loadMonthHit is loadMonth; given a search hit, it loads the hit's month
+// instead and shows it from the hit's message.
+func (m *uiModel) loadMonthHit(c vault.Chat, i int, at monthAt, hit *vault.SearchHit) tea.Cmd {
 	v, ctx, th := m.v, m.ctx, m.theme
 	badge := func(b string, stored bool) string {
 		b = strings.ReplaceAll(b, " ", " ") // so a badge wraps whole
@@ -62,6 +69,14 @@ func (m *uiModel) loadMonth(c vault.Chat, i int, at monthAt) tea.Cmd {
 		months, err := v.Months(ctx, c.SourceID, c.Chat)
 		if err != nil || len(months) == 0 {
 			return fail(err)
+		}
+		if hit != nil {
+			i = -1
+			for j := range months {
+				if months[j].Month.Equal(vault.Month(hit.Time)) {
+					i = j
+				}
+			}
 		}
 		if i < 0 || i >= len(months) {
 			i = len(months) - 1
@@ -81,7 +96,7 @@ func (m *uiModel) loadMonth(c vault.Chat, i int, at monthAt) tea.Cmd {
 		from := months[i].Month
 		var lines []string
 		var marks []attMark
-		day := ""
+		day, hitLine := "", 0
 		err = v.EntriesWithMedia(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
 			if d := time.Unix(e.Time, 0).Format("2006-01-02 Mon"); d != day {
 				day = d
@@ -90,10 +105,13 @@ func (m *uiModel) loadMonth(c vault.Chat, i int, at monthAt) tea.Cmd {
 			if len(e.Attachments) > 0 {
 				marks = append(marks, attMark{line: len(lines), id: e.ID, text: e.Text, atts: e.Attachments})
 			}
+			if hit != nil && e.ID == hit.MessageID {
+				hitLine = len(lines) + 1
+			}
 			lines = append(lines, formatEntry(e, &c, names, src.Self, badge)[6:])
 			return nil
 		})
-		return monthMsg{source: c.SourceID, chat: c.Chat, months: months, month: i, lines: lines, files: files, marks: marks, at: at, err: err}
+		return monthMsg{source: c.SourceID, chat: c.Chat, months: months, month: i, lines: lines, files: files, marks: marks, at: at, hit: hitLine, err: err}
 	}
 }
 
@@ -110,7 +128,11 @@ func (m *uiModel) monthLoaded(msg monthMsg) {
 		sel = m.marks[m.attCur].id
 	}
 	m.months, m.month, m.lines, m.files, m.rows = msg.months, msg.month, msg.lines, msg.files, nil
-	m.marks, m.attCur = msg.marks, -1
+	m.marks, m.attCur, m.hit = msg.marks, -1, msg.hit
+	if m.hit > 0 {
+		m.scrollToHit()
+		return
+	}
 	switch msg.at {
 	case atTop:
 		m.scroll = 0
@@ -340,10 +362,14 @@ func (m *uiModel) readerPanel(w, h int, focused bool) string {
 	if m.selecting() {
 		selFrom, selTo = m.markRows(m.attCur)
 	}
+	hitFrom, hitTo := m.hitRows()
 	for i, end := m.scroll, m.scroll+m.bodyRows(); i < len(all) && i < end; i++ {
 		row := " " + ansi.Truncate(all[i], in-1, "…")
-		if i >= selFrom && i < selTo {
+		switch {
+		case i >= selFrom && i < selTo:
 			row = th.Selected().Render(tui.Fit(ansi.Strip(row), in))
+		case i >= hitFrom && i < hitTo:
+			row = th.Selected().Foreground(th.Accent(scrSearch)).Render(tui.Fit(ansi.Strip(row), in))
 		}
 		p.Lines = append(p.Lines, row)
 	}

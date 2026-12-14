@@ -159,6 +159,7 @@ type SearchHit struct {
 	Snippet             string   `json:"snippet"`
 	AttachmentFilenames []string `json:"attachment_filenames,omitempty"`
 	AttachmentRoles     []string `json:"attachment_roles,omitempty"`
+	Hidden              bool     `json:"hidden,omitempty"` // the chat is hidden
 }
 
 // ErrEmptySearch is a search with neither terms nor a filter that narrows
@@ -249,7 +250,7 @@ func (v *Vault) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 		       coalesce(nullif(p.alias, ''), nullif(ct.name, ''), m.chat), coalesce(c.kind, ''),
 		       m.time, coalesce(m.sender, pa.sender, ''),
 		       coalesce(nullif(sp.alias, ''), nullif(sct.name, ''), ''),
-		       coalesce(pa.kind, 'pending'), coalesce(pa.text, '')
+		       coalesce(pa.kind, 'pending'), coalesce(pa.text, ''), coalesce(p.hidden, 0)
 		FROM `+from+`
 		JOIN sources s ON s.id = m.source_id
 		LEFT JOIN parsed pa ON pa.message_id = m.id
@@ -271,7 +272,7 @@ func (v *Vault) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 		var h SearchHit
 		var self string
 		if err := rows.Scan(&h.MessageID, &h.SourceID, &h.Account, &self, &h.Chat, &h.ChatName, &h.ChatKind,
-			&h.Time, &h.Sender, &h.SenderName, &h.MsgKind, &h.Text); err != nil {
+			&h.Time, &h.Sender, &h.SenderName, &h.MsgKind, &h.Text, &h.Hidden); err != nil {
 			return nil, err
 		}
 		if h.ChatKind == "" {

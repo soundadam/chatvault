@@ -47,7 +47,7 @@ func newUIModel(ctx context.Context, app *App, v *vault.Vault) *uiModel {
 	m := &uiModel{app: app, ctx: ctx, v: v, updater: tuiv2.New(app.Identity), theme: tui.NewTheme(true)}
 	m.filter = newInput("/ ", "name, username or folder")
 	m.input = newInput("", "")
-	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, &overviewScreen{}}
+	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, &overviewScreen{}, newSearchScreen()}
 	return m
 }
 
@@ -57,6 +57,7 @@ const (
 	scrContacts
 	scrMedia
 	scrOverview
+	scrSearch
 )
 
 type uiMode int
@@ -104,6 +105,7 @@ type uiModel struct {
 	files   []export.File // what the export targets wrote for the chat
 	marks   []attMark     // messages with attachments, in order
 	attCur  int           // index into marks; -1: none selected
+	hit     int           // 1 + the line of a search hit jumped to; 0: none
 
 	// edit prompt
 	input   textinput.Model
@@ -117,7 +119,7 @@ type uiModel struct {
 }
 
 func (m *uiModel) Init() tea.Cmd {
-	return tea.Batch(m.load(), m.updater.Init(), tea.RequestBackgroundColor)
+	return tea.Batch(m.load(), m.updater.Init(), tea.RequestBackgroundColor, m.indexSearch())
 }
 
 func (m *uiModel) setStatus(s string, isErr bool) { m.status, m.statusErr = s, isErr }
@@ -186,13 +188,16 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if len(k) == 5 && strings.HasPrefix(k, "alt+") && k[4] >= '1' && k[4] <= '4' {
+	if len(k) == 5 && strings.HasPrefix(k, "alt+") && k[4] >= '1' && k[4] <= '9' {
 		return m.switchTo(int(k[4] - '1'))
 	}
 	if !m.typing() {
-		switch k {
-		case "1", "2", "3", "4":
+		if len(k) == 1 && k[0] >= '1' && int(k[0]-'1') < len(m.screens) {
 			return m.switchTo(int(k[0] - '1'))
+		}
+		switch k {
+		case "ctrl+k":
+			return m.openSearch()
 		case "?", "f1":
 			m.guide = true
 			return nil
@@ -276,7 +281,7 @@ func (m *uiModel) View() tea.View {
 	w, h := m.size()
 	s := m.screens[m.active]
 	nav, _ := m.nav()
-	help := append(s.help(m), tui.Hint{Text: "? keys", Rank: 1}, tui.Hint{Text: "1-4 screens", Rank: 6})
+	help := append(s.help(m), tui.Hint{Text: "? keys", Rank: 1}, tui.Hint{Text: fmt.Sprintf("1-%d screens", len(m.screens)), Rank: 6})
 	if m.typing() {
 		help = s.help(m)
 	}
@@ -293,7 +298,8 @@ func (m *uiModel) View() tea.View {
 // guideSections are the global keys and then the shown screen's.
 func (m *uiModel) guideSections() []tui.Section {
 	global := tui.Section{Title: "Everywhere", Keys: []tui.Key{
-		{Keys: "1 2 3 4", What: "Chats, Contacts, Media, Overview (alt+1-4 while typing)"},
+		{Keys: "1 2 3 4 5", What: "Chats, Contacts, Media, Overview, Search (alt+1-5 while typing)"},
+		{Keys: "ctrl+k", What: "search messages"},
 		{Keys: "click", What: "a tab, a row or a pane; the wheel scrolls"},
 		{Keys: "s", What: "sync now"},
 		{Keys: "M", What: "rescan missing and pending media"},
