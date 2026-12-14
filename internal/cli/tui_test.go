@@ -8,12 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	appkit "github.com/soundadam/appkit/go"
-	"github.com/soundadam/appkit/go/tuiv2"
 
+	"github.com/soundadam/chatvault/internal/cli/tui"
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/vault"
 )
@@ -48,9 +47,7 @@ func testModel(t *testing.T) *uiModel {
 		t.Fatal(err)
 	}
 	app := &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}
-	m := &uiModel{app: app, ctx: ctx, v: v, updater: tuiv2.New(app.Identity)}
-	m.filter = textinput.New()
-	m.input = textinput.New()
+	m := newUIModel(ctx, app, v)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	m.Update(m.load()())
 	return m
@@ -261,9 +258,10 @@ func TestUIChatFillsAndScrollsAcrossMonths(t *testing.T) {
 		t.Fatalf("after up: month %v scroll %d/%d", m.months[m.month].Month, m.scroll, m.maxScroll())
 	}
 	got := strings.Split(strings.TrimSuffix(view(m), "\n"), "\n")
-	body := got[2 : 2+m.bodyRows()]
+	// Below the navigation bar, the reader's border and its export line.
+	body := got[tui.NavHeight+2 : tui.NavHeight+2+m.bodyRows()]
 	for i, l := range body {
-		if strings.TrimSpace(ansi.Strip(l)) == "" && i > 0 && i < len(body)-1 && !strings.Contains(body[i+1], "──") {
+		if strings.Trim(ansi.Strip(l), "│ ") == "" && i > 0 && i < len(body)-1 && !strings.Contains(body[i+1], "──") {
 			t.Fatalf("blank row %d in a full month:\n%s", i, view(m))
 		}
 		if ansi.StringWidth(l) > 80 {

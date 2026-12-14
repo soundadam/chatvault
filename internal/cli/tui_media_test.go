@@ -188,7 +188,7 @@ func TestUIAttachmentBadgesFit(t *testing.T) {
 	checkFits(t, m)
 	openAlice(t, m)
 	got := plain(m)
-	for _, want := range []string{"[file · missing]", "[HD · pending]", "[std · 17 B]", "4 with media", "tab media", "o export"} {
+	for _, want := range []string{"[file · missing]", "[HD · pending]", "[std · 17 B]", "4 with media", "tab media", "? keys"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("chat view has no %q:\n%s", want, got)
 		}
@@ -234,7 +234,7 @@ func TestUIOpenAndRevealAttachments(t *testing.T) {
 	if m.attCur != 3 || !strings.Contains(m.status, "attachment 4/4 [std · 17 B]") {
 		t.Fatalf("shift+tab selected %d: %q", m.attCur, m.status)
 	}
-	if !strings.Contains(view(m), "\x1b[7m") {
+	if !strings.Contains(view(m), "48;2;") { // the selection's tinted background
 		t.Fatalf("selected message not highlighted:\n%q", view(m))
 	}
 	press("enter")

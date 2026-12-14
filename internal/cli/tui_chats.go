@@ -1,0 +1,358 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/soundadam/chatvault/internal/cli/tui"
+	"github.com/soundadam/chatvault/internal/vault"
+)
+
+type loadedMsg struct {
+	chats []vault.Chat
+	stats vault.Stats
+	setup setup
+	err   error
+}
+
+func (m *uiModel) load() tea.Cmd {
+	v, ctx := m.v, m.ctx
+	return func() tea.Msg {
+		chats, err := v.Chats(ctx)
+		if err != nil {
+			return loadedMsg{err: err}
+		}
+		st, err := v.Stats(ctx)
+		var su setup
+		if len(chats) == 0 {
+			su = diagnose(ctx, v)
+		}
+		return loadedMsg{chats: chats, stats: st, setup: su, err: err}
+	}
+}
+
+func (m *uiModel) loaded(msg loadedMsg) tea.Cmd {
+	m.loadErr = msg.err
+	if msg.err != nil {
+		return nil
+	}
+	m.chats, m.stats, m.setup = msg.chats, msg.stats, msg.setup
+	m.applyFilter()
+	return m.preview()
+}
+
+func (m *uiModel) applyFilter() {
+	keep := ""
+	if c := m.selected(); c != nil {
+		keep = c.Chat
+	}
+	if m.selectID != "" {
+		keep, m.selectID = m.selectID, ""
+	}
+	q := strings.TrimSpace(m.filter.Value())
+	m.shown = m.shown[:0]
+	m.cursor = 0
+	for i := range m.chats {
+		c := &m.chats[i]
+		if (c.Hidden && !m.all) || !matches(c, q) {
+			continue
+		}
+		if c.Chat == keep {
+			m.cursor = len(m.shown)
+		}
+		m.shown = append(m.shown, i)
+	}
+}
+
+func (m *uiModel) selected() *vault.Chat {
+	if m.cursor < 0 || m.cursor >= len(m.shown) {
+		return nil
+	}
+	return &m.chats[m.shown[m.cursor]]
+}
+
+// chatsSplit is the Chats body's panes: the list and the reader.
+func (m *uiModel) chatsSplit() split {
+	w, _ := m.size()
+	return splitBody(w, 34, 56)
+}
+
+// preview shows the selected chat's latest month beside the list on a
+// wide screen, loading it if it is not the one shown.
+func (m *uiModel) preview() tea.Cmd {
+	if !m.chatsSplit().wide || m.mode == modeChat {
+		return nil
+	}
+	c := m.selected()
+	if c == nil || (m.chat != nil && m.chat.SourceID == c.SourceID && m.chat.Chat == c.Chat) {
+		return nil
+	}
+	return m.openChat(*c)
+}
+
+// openChat starts showing c in the reader from its latest month.
+func (m *uiModel) openChat(c vault.Chat) tea.Cmd {
+	m.chat, m.lines, m.rows, m.months, m.files = &c, nil, nil, nil, nil
+	m.marks, m.attCur, m.scroll = nil, -1, 0
+	return m.loadMonth(c, -1, atEnd)
+}
+
+// backToList gives the keys back to the list; a narrow screen stops
+// showing the chat.
+func (m *uiModel) backToList() {
+	m.mode = modeList
+	if !m.chatsSplit().wide {
+		m.chat = nil
+	}
+}
+
+func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
+	page := max(1, m.listRows()-1)
+	switch msg.String() {
+	case "q", "esc":
+		if m.filter.Value() != "" && msg.String() == "esc" {
+			m.filter.SetValue("")
+			m.applyFilter()
+			return m.preview()
+		}
+		return tea.Quit
+	case "up", "k":
+		m.cursor = max(0, m.cursor-1)
+	case "down", "j":
+		m.cursor = min(len(m.shown)-1, m.cursor+1)
+	case "pgup", "ctrl+b":
+		m.cursor = max(0, m.cursor-page)
+	case "pgdown", "ctrl+f", "space":
+		m.cursor = max(0, min(len(m.shown)-1, m.cursor+page))
+	case "home", "g":
+		m.cursor = 0
+	case "end", "G":
+		m.cursor = max(0, len(m.shown)-1)
+	case "/":
+		m.mode = modeFilter
+		return m.filter.Focus()
+	case "H":
+		m.all = !m.all
+		m.applyFilter()
+	case "tab":
+		if !m.chatsSplit().wide {
+			return nil
+		}
+		fallthrough
+	case "enter", "right", "l":
+		c := m.selected()
+		if c == nil {
+			return nil
+		}
+		m.mode = modeChat
+		if m.chat != nil && m.chat.SourceID == c.SourceID && m.chat.Chat == c.Chat && m.lines != nil {
+			return nil // already shown beside the list
+		}
+		return m.openChat(*c)
+	case "o":
+		if c := m.selected(); c != nil {
+			return m.reveal(*c, "")
+		}
+	case "a", "f":
+		if c := m.selected(); c != nil {
+			m.editFor = map[string]string{"a": "alias", "f": "folder"}[msg.String()]
+			m.input.Prompt = m.editFor + ": "
+			m.input.SetValue(map[string]string{"alias": c.Alias, "folder": c.Folder}[m.editFor])
+			m.input.CursorEnd()
+			m.mode = modeEdit
+			return m.input.Focus()
+		}
+	case "h":
+		if c := m.selected(); c != nil {
+			hide := !c.Hidden
+			if err := m.v.SetPref(m.ctx, c.SourceID, c.Chat, vault.Pref{Hidden: &hide}); err != nil {
+				m.setStatus(err.Error(), true)
+			} else {
+				m.setStatus(map[bool]string{true: "hidden: ", false: "shown: "}[hide]+c.Name(), false)
+			}
+			return m.load()
+		}
+	case "r":
+		return m.load()
+	}
+	return m.preview()
+}
+
+func (m *uiModel) updateFilter(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "enter", "esc", "down", "up":
+		if msg.String() == "esc" {
+			m.filter.SetValue("")
+			m.applyFilter()
+		}
+		m.filter.Blur()
+		m.mode = modeList
+		return m.preview()
+	}
+	var cmd tea.Cmd
+	m.filter, cmd = m.filter.Update(msg)
+	m.applyFilter()
+	return tea.Batch(cmd, m.preview())
+}
+
+func (m *uiModel) updateEdit(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		m.input.Blur()
+		m.mode = modeList
+		return nil
+	case "enter":
+		m.input.Blur()
+		m.mode = modeList
+		c := m.selected()
+		if c == nil {
+			return nil
+		}
+		val := strings.TrimSpace(m.input.Value())
+		var p vault.Pref
+		if m.editFor == "alias" {
+			p.Alias = &val
+		} else {
+			val = strings.Trim(val, "/")
+			p.Folder = &val
+		}
+		if err := m.v.SetPref(m.ctx, c.SourceID, c.Chat, p); err != nil {
+			m.setStatus(err.Error(), true)
+		} else {
+			m.setStatus(m.editFor+" saved for "+c.Chat+"; exports follow on the next sync", false)
+		}
+		m.selectID = c.Chat
+		return m.load()
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return cmd
+}
+
+// listHead is how many lines the list pane shows above the chats.
+const listHead = 2
+
+// listRows is how many chats the list pane shows.
+func (m *uiModel) listRows() int {
+	return max(1, tui.InnerRows(m.bodyHeight())-listHead)
+}
+
+// listOff is the first chat shown, keeping the cursor in view.
+func (m *uiModel) listOff() int {
+	return max(0, m.cursor-m.listRows()+1)
+}
+
+func (m *uiModel) chatsMouse(e mouseEvent) tea.Cmd {
+	if m.typing() {
+		return nil
+	}
+	sp := m.chatsSplit()
+	inList := (sp.wide && e.x < sp.leftW) || (!sp.wide && m.mode != modeChat)
+	if !inList {
+		if e.wheel != 0 {
+			return m.scrollBy(e.wheel * 3)
+		}
+		if m.chat != nil {
+			m.mode = modeChat
+		}
+		return nil
+	}
+	if e.wheel != 0 {
+		m.cursor = max(0, min(len(m.shown)-1, m.cursor+e.wheel*3))
+		return m.preview()
+	}
+	m.mode = modeList
+	i := m.listOff() + e.y - 1 - listHead
+	if e.y-1-listHead < 0 || i >= len(m.shown) {
+		return m.preview()
+	}
+	if i == m.cursor && sp.wide {
+		// A second click on the selected chat opens it.
+		return m.updateList(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	m.cursor = i
+	return m.preview()
+}
+
+func (m *uiModel) viewChats(w, h int) string {
+	sp := m.chatsSplit()
+	if !sp.wide {
+		if m.mode == modeChat && m.chat != nil {
+			return m.readerPanel(w, h, true)
+		}
+		return m.listPanel(w, h, true)
+	}
+	return joinPanes(m.listPanel(sp.leftW, h, m.mode != modeChat), m.readerPanel(sp.right, h, m.mode == modeChat))
+}
+
+func (m *uiModel) listPanel(w, h int, focused bool) string {
+	th := m.theme
+	in := tui.Inner(w)
+	head := fmt.Sprintf("%d messages · %d chats", m.stats.Messages, m.stats.Chats)
+	if m.stats.LastRun > 0 {
+		head += " · synced " + time.Unix(m.stats.LastRun, 0).Format("01-02 15:04")
+	}
+	if m.all {
+		head += " · showing hidden"
+	}
+	lines := []string{" " + tui.Fg(th.Text).Render(head)}
+	switch {
+	case m.mode == modeEdit:
+		lines = append(lines, " "+m.input.View())
+	case m.mode == modeFilter || m.filter.Value() != "":
+		lines = append(lines, " "+m.filter.View())
+	default:
+		line := fmt.Sprintf("%d shown", len(m.shown))
+		if ms := mediaSummary(m.stats); ms != "" {
+			line += " · " + ms
+		}
+		lines = append(lines, " "+th.MutedStyle().Render(line))
+	}
+
+	rows := m.listRows()
+	switch {
+	case m.loadErr != nil:
+		lines = append(lines, " "+th.ErrStyle().Render(m.loadErr.Error()))
+	case len(m.chats) == 0 && !m.syncing:
+		for _, l := range m.emptyLines(in - 2) {
+			lines = append(lines, " "+l)
+		}
+	}
+	kind := th.MutedStyle()
+	for i, end := m.listOff(), m.listOff()+rows; i < len(m.shown) && i < end; i++ {
+		c := &m.chats[m.shown[i]]
+		name := c.Name()
+		if c.Folder != "" {
+			name = c.Folder + "/" + name
+		}
+		if c.Hidden {
+			name += " (hidden)"
+		}
+		right := fmt.Sprintf("%-8s %7d  %s ", c.Kind, c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
+		if in < 46 { // narrow: leave out the kind, then the date
+			right = fmt.Sprintf("%7d  %s ", c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
+			if in < 34 {
+				right = fmt.Sprintf("%7d ", c.Count)
+			}
+		}
+		lines = append(lines, tui.Row(th, name, right, in, i == m.cursor, kind))
+	}
+	info := ""
+	if n := len(m.shown); n > rows {
+		info = fmt.Sprintf("%d/%d", m.cursor+1, n)
+	}
+	return tui.Panel{Title: "Chats", Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrChats)}.Render(th, w, h)
+}
+
+// emptyLines say what to do when the vault has no chats yet, wrapped to w.
+func (m *uiModel) emptyLines(w int) []string {
+	text := "The vault is empty. " + m.setup.uiHint()
+	if m.stats.Runs > 0 {
+		text = "No chats yet: the last sync found no messages. Press s to sync again, or run `chatvault check`."
+	}
+	return strings.Split(ansi.Wrap(text, max(10, w), ""), "\n")
+}

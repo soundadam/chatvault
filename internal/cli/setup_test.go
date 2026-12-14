@@ -8,11 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	appkit "github.com/soundadam/appkit/go"
-	"github.com/soundadam/appkit/go/tuiv2"
 
 	"github.com/soundadam/chatvault/internal/vault"
 )
@@ -61,9 +59,7 @@ func TestUIEmptyVaultSaysWhatToDo(t *testing.T) {
 	}
 	t.Cleanup(func() { v.Close() })
 	app := &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}
-	m := &uiModel{app: app, ctx: ctx, v: v, updater: tuiv2.New(app.Identity)}
-	m.filter = textinput.New()
-	m.input = textinput.New()
+	m := newUIModel(ctx, app, v)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m.Update(loadedMsg{setup: setup{step: stepKeys}})
 	got := view(m)
