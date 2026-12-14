@@ -6,6 +6,7 @@ package all
 import (
 	"sync"
 
+	_ "github.com/soundadam/chatvault/internal/parse/qq"
 	"github.com/soundadam/chatvault/internal/qq"
 	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/wechat"
