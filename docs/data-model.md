@@ -6,8 +6,8 @@ writer, so any layer above the first can be thrown away and rebuilt.
 | layer | tables | written by | may be rebuilt |
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media) | never: only added to |
-| 2 derived | `chats`, `parsed`, `messages_fts`, `search_state` | `sync` (parse, media) | yes, from layer 1 |
-| 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, the TUI's saved views, export and backup runs | no |
+| 2 derived | `chats`, `parsed`, `messages_fts`, `search_state`, `chat_catalog` | `sync` (merge, parse, media) | yes, from layer 1 (`chat_catalog`: see [Selective sync](#selective-sync)) |
+| 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_chats` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, `scope`, the TUI's saved views and Scope screen, export and backup runs | no |
 
 The tables and their columns are commented in
 [internal/vault/schema.go](../internal/vault/schema.go).
@@ -52,7 +52,8 @@ images shown inline in Markdown. `other` is anything the parser does not
 recognise or is empty.
 
 Read-only SQL contract views (`v_sources`, `v_chats`, `v_messages`,
-`v_attachments`) are documented in [docs/vault-contract.md](vault-contract.md).
+`v_attachments`, `v_chat_scope`) are documented in
+[docs/vault-contract.md](vault-contract.md).
 
 ## Search
 
@@ -142,6 +143,53 @@ reviewed:
 chats, names shared by several usernames of a source (alias, else contact
 name, else username, compared ignoring case) and unaliased group speakers;
 `contacts set --reviewed` (or setting an alias) takes a new snapshot.
+
+## Selective sync
+
+Schema version 8 adds a per-source sync scope: which chats `sync` stores
+messages of. It is set with `chatvault scope` or the TUI's Scope screen (6),
+and works the same for every platform, because the vault enforces it in
+`Run.Messages` rather than in the drivers.
+
+| table | what |
+|---|---|
+| `sync_scope` | one row per source that has a mode: `all` (the default, also when there is no row) or `selected` |
+| `sync_scope_chats` | per-chat marks, `include` or `exclude`, keyed by `(source_id, chat)` |
+| `chat_catalog` | every chat a source offered the vault: kind, the most messages one run offered (`seen`), first and last time, the last run, and `skipped = 1` once some of its messages were left out |
+
+A chat is in scope unless it is excluded, and, in mode `selected`, only if it
+is included; an `exclude` mark wins in both modes. The default (`all`, no
+marks) stores everything, as before. Contacts and `contact_history` are
+always stored, whatever the scope. Out-of-scope messages are not written to
+`messages` or `revisions`, the `chats` row is not touched, and their media is
+not fetched (`PendingMedia` and `UpgradableImages` follow the scope).
+
+The scope is keyed by `source_id`, so it can be chosen before the first
+message is synced: `chatvault sync --catalog` creates the source, stores its
+contacts and fills `chat_catalog` for every chat, and stores no message;
+media, export and backup are skipped. `scope` then names chats by number,
+username or name.
+
+**Excluding is append-only.** Like everything in layer 1, messages already in
+the vault stay when their chat goes out of scope: excluding only stops new
+ones. `scope` and the Scope screen show such chats as `out·kept` with the
+number of messages kept.
+
+**Backfill.** Drivers sync incrementally per source database (a database
+already read is not read again until it changes), so the messages of a chat
+left out while it was out of scope would not come back by themselves. When
+`Run.Messages` leaves messages out it sets `chat_catalog.skipped`. Before a
+source's merge, the pipeline checks for chats that are in scope again (an
+`include`, a cleared `exclude`, or `selected` → `all`) and still `skipped`;
+if there are any, it marks every database in the source's `state.json` as
+unmerged, so the merge reads the source in full once. Messages are keyed by
+`(source_id, chat, msg_key)`, so nothing already there is added twice. After
+the merge succeeds, `skipped` is cleared. A catalog-only sync never
+backfills.
+
+`chat_catalog` is derived from what sync saw, but `skipped` cannot be
+rebuilt from layer 1. If the table is lost, re-including a chat would not
+backfill it until its database changes.
 
 ## View preferences
 
