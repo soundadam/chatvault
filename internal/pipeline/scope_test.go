@@ -21,7 +21,8 @@ import (
 // real drivers it merges incrementally: state.json marks each database
 // merged once read, and Merge reads only the unmerged ones.
 type scopeDriver struct {
-	dbs map[string]map[string][]vault.Message // database → chat → messages
+	dbs    map[string]map[string][]vault.Message // database → chat → messages
+	failed map[string]bool                       // databases no key opens
 }
 
 type scopeState struct {
@@ -93,12 +94,19 @@ func (d *scopeDriver) save(path string, st *scopeState) error {
 func (d *scopeDriver) Prepare(_ context.Context, v *vault.Vault, a source.Account, _ func(source.Event)) (source.PrepareResult, error) {
 	path := d.statePath(v, a)
 	st := d.load(panicker{}, path)
-	var changed []string
+	var changed, failed []string
 	for name, db := range d.dbs {
+		if d.failed[name] {
+			if s := st.DBs[name]; s != nil {
+				s.Plain = false
+			}
+			failed = append(failed, name)
+			continue
+		}
 		b, _ := json.Marshal(db)
 		sig := fmt.Sprintf("%x", sha256.Sum256(b))
 		s := st.DBs[name]
-		if s == nil || s.Sig != sig {
+		if s == nil || s.Sig != sig || !s.Plain {
 			st.DBs[name] = &struct {
 				Sig    string `json:"sig"`
 				Plain  bool   `json:"plain"`
@@ -107,7 +115,7 @@ func (d *scopeDriver) Prepare(_ context.Context, v *vault.Vault, a source.Accoun
 			changed = append(changed, name)
 		}
 	}
-	return source.PrepareResult{Changed: changed, PlainDir: filepath.Dir(path)}, d.save(path, st)
+	return source.PrepareResult{Changed: changed, Failed: failed, PlainDir: filepath.Dir(path)}, d.save(path, st)
 }
 
 func (d *scopeDriver) Merge(ctx context.Context, v *vault.Vault, src vault.Source, a source.Account, _, tv string, _ func(source.Event)) (source.MergeResult, error) {
@@ -305,5 +313,62 @@ func TestUnmergeDriverStates(t *testing.T) {
 
 	if n, err := unmergeState(filepath.Join(dir, "missing.json")); err != nil || n != 0 {
 		t.Fatalf("missing: %d, %v", n, err)
+	}
+}
+
+// A database no key opened in the backfill run was not re-read, so the
+// backfill stays pending until a sync reads every database again.
+func TestSyncScopeBackfillWaitsForFailedDB(t *testing.T) {
+	d := &scopeDriver{dbs: map[string]map[string][]vault.Message{
+		"a.db": {"alice": {msg(1, "a1")}, "team@chatroom": {msg(2, "t1")}},
+		"b.db": {"team@chatroom": {msg(3, "t2")}},
+	}}
+	source.Register(d)
+	ctx := context.Background()
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	opt := Options{Platform: scopePlatform, Account: "acct1", NoMedia: true, NoExport: true, NoBackup: true}
+	src, err := v.EnsureSource(ctx, scopePlatform, "acct1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetScopeMode(ctx, src.ID, vault.ScopeSelected); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.MarkChats(ctx, src.ID, vault.MarkInclude, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Sync(ctx, v, opt, nil); err != nil || scopeCount(t, v, "team@chatroom") != 0 {
+		t.Fatalf("selected sync: %v", err)
+	}
+
+	// The group comes back while b.db cannot be opened: only a.db is read.
+	if err := v.MarkChats(ctx, src.ID, vault.MarkInclude, []string{"team@chatroom"}); err != nil {
+		t.Fatal(err)
+	}
+	d.failed = map[string]bool{"b.db": true}
+	if _, err := Sync(ctx, v, opt, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := scopeCount(t, v, "team@chatroom"); got != 1 {
+		t.Fatalf("team after partial backfill = %d", got)
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 1 {
+		t.Fatalf("pending after partial backfill = %d, want 1", n)
+	}
+
+	// Once b.db opens again, the next sync finishes the backfill.
+	d.failed = nil
+	if _, err := Sync(ctx, v, opt, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := scopeCount(t, v, "team@chatroom"); got != 2 {
+		t.Fatalf("team after backfill = %d", got)
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 0 {
+		t.Fatalf("pending after backfill = %d", n)
 	}
 }

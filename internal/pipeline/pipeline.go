@@ -223,7 +223,9 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 			}
 			rep.Accounts[i].Added = mres.Added
 			rep.Accounts[i].Revised = mres.Revised
-			if err == nil {
+			// A database no key opened was not re-read: keep the backfill
+			// pending so the next sync reads the source in full again.
+			if err == nil && len(prep.Failed) == 0 {
 				err = backfilled()
 			}
 		}
