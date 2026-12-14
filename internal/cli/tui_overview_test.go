@@ -417,3 +417,77 @@ func TestUIAccountHintNoun(t *testing.T) {
 		t.Fatalf("guide:\n%s", plain(m))
 	}
 }
+
+// With an export linking playable voice copies, X prunes like `cache prune`
+// instead of emptying the cache, and says which targets keep the rest.
+func TestTUICleanCacheKeepsExportLinks(t *testing.T) {
+	ctx := context.Background()
+	dir, keepRel := seedCacheVault(t)
+	mustRun(t, dir, "", "export", "add", "md", "--format", "md", "--voice", "m4a")
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { v.Close() })
+
+	msg := tuiCleanCache(ctx, v)
+	if msg.err != nil || msg.files != 2 || msg.kept != 3 || strings.Join(msg.targets, ",") != "md" {
+		t.Fatalf("clean = %+v; want 2 pruned, 3 kept, targets [md]", msg)
+	}
+	for rel, want := range map[string]bool{
+		keepRel:                            true,  // an export may link it
+		"cache/audio/ab":                   false, // orphan and old temp file, then the empty folder
+		"cache/audio/cd/fresh.m4a.tmp.m4a": true,  // may be being written
+		"cache/notes.txt":                  true,  // not ours to judge
+		"vault.sqlite":                     true,
+		"media":                            true,
+	} {
+		if exists(dir, rel) != want {
+			t.Errorf("%s exists = %v, want %v", rel, !want, want)
+		}
+	}
+
+	m := newUIModel(ctx, &App{}, v)
+	m.cacheCleared(msg)
+	for _, want := range []string{"freed 8 B in 2 files", "kept 3 files linked by export targets md",
+		"chatvault cache prune --all", "chatvault export run --rebuild"} {
+		if m.statusErr || !strings.Contains(m.status, want) {
+			t.Fatalf("status %q lacks %q", m.status, want)
+		}
+	}
+
+	// Nothing left to prune: still names the targets.
+	m.cacheCleared(tuiCleanCache(ctx, v))
+	if !strings.Contains(m.status, "nothing unused to clear; kept 3 files") {
+		t.Fatalf("second X status %q", m.status)
+	}
+
+	// Without such targets, X empties the cache.
+	mustRun(t, dir, "", "export", "rm", "md")
+	msg = tuiCleanCache(ctx, v)
+	if msg.err != nil || msg.files != 3 || msg.kept != 0 || len(msg.targets) != 0 {
+		t.Fatalf("clean without linking targets = %+v", msg)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, "cache")); err != nil || len(entries) != 0 {
+		t.Fatalf("cache after clean: %v, %v", entries, err)
+	}
+}
+
+// If the export targets cannot be read, X refuses rather than guess.
+func TestTUICleanCacheRefusesUnreadableTargets(t *testing.T) {
+	ctx := context.Background()
+	dir, keepRel := seedCacheVault(t)
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { v.Close() })
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if msg := tuiCleanCache(cctx, v); msg.err == nil {
+		t.Fatalf("cleaned with unreadable targets: %+v", msg)
+	}
+	if !exists(dir, keepRel) || !exists(dir, "cache/notes.txt") {
+		t.Fatal("refused clean still deleted files")
+	}
+}

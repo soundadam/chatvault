@@ -174,16 +174,44 @@ func (app *App) cachePrune(ctx context.Context, all, dryRun bool) error {
 	}
 	defer v.Close()
 
-	var keep map[string]bool // hashes of stored voice notes
-	if !all {
-		if keep, err = storedVoice(ctx, v); err != nil {
-			return err
+	removed, err := pruneCache(ctx, v, dir, all, dryRun, func(p string) {
+		fmt.Fprintf(app.Out, "would delete %s\n", p)
+	})
+	if err != nil {
+		return err
+	}
+	verb := "deleted"
+	if dryRun {
+		verb = "would delete"
+	}
+	fmt.Fprintf(app.Out, "cache    %s %d files, %s\n", verb, removed.files, humanSize(removed.bytes))
+	if all && removed.files > 0 {
+		if names, _ := voiceLinkingTargets(ctx, v); len(names) > 0 {
+			fmt.Fprintf(app.Out, "export targets %s link playable voice copies in the cache; make them again with `chatvault export run --rebuild`\n",
+				strings.Join(names, ", "))
 		}
 	}
+	return nil
+}
+
+// pruneCache deletes from the cache folder dir what nothing needs: with all,
+// every file; otherwise unfinished transcodes older than cacheTempAge and
+// playable copies of voice notes v no longer holds, leaving files it does
+// not recognise alone. Folders left empty go too. With dryRun nothing is
+// deleted and would is told each file instead. Links are never followed:
+// WalkDir does not descend into them and os.Remove unlinks.
+func pruneCache(ctx context.Context, v *vault.Vault, dir string, all, dryRun bool, would func(path string)) (cacheUsage, error) {
 	var removed cacheUsage
+	var keep map[string]bool // hashes of stored voice notes
+	if !all {
+		var err error
+		if keep, err = storedVoice(ctx, v); err != nil {
+			return removed, err
+		}
+	}
 	var dirs []string
 	now := time.Now()
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -219,13 +247,15 @@ func (app *App) cachePrune(ctx context.Context, all, dryRun bool) error {
 		removed.files++
 		removed.bytes += info.Size()
 		if dryRun {
-			fmt.Fprintf(app.Out, "would delete %s\n", p)
+			if would != nil {
+				would(p)
+			}
 			return nil
 		}
 		return os.Remove(p)
 	})
 	if err != nil {
-		return err
+		return removed, err
 	}
 	if !dryRun {
 		// Deepest first, so a folder emptied by its children goes too;
@@ -235,18 +265,7 @@ func (app *App) cachePrune(ctx context.Context, all, dryRun bool) error {
 			os.Remove(d)
 		}
 	}
-	verb := "deleted"
-	if dryRun {
-		verb = "would delete"
-	}
-	fmt.Fprintf(app.Out, "cache    %s %d files, %s\n", verb, removed.files, humanSize(removed.bytes))
-	if all && removed.files > 0 {
-		if names := voiceLinkingTargets(ctx, v); len(names) > 0 {
-			fmt.Fprintf(app.Out, "export targets %s link playable voice copies in the cache; make them again with `chatvault export run --rebuild`\n",
-				strings.Join(names, ", "))
-		}
-	}
-	return nil
+	return removed, nil
 }
 
 // storedVoice returns the hashes of the voice notes the vault holds.
@@ -270,10 +289,10 @@ func storedVoice(ctx context.Context, v *vault.Vault) (map[string]bool, error) {
 
 // voiceLinkingTargets are the export targets whose files link into
 // <vault>/cache: relative media links with voice notes made playable.
-func voiceLinkingTargets(ctx context.Context, v *vault.Vault) []string {
+func voiceLinkingTargets(ctx context.Context, v *vault.Vault) ([]string, error) {
 	ts, err := export.Targets(ctx, v)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	for _, t := range ts {
@@ -282,5 +301,5 @@ func voiceLinkingTargets(ctx context.Context, v *vault.Vault) []string {
 			out = append(out, t.Name)
 		}
 	}
-	return out
+	return out, nil
 }
