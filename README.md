@@ -17,7 +17,11 @@ brew trust --tap soundadam/tap
 brew install --cask soundadam/tap/chatvault
 ```
 
-之后用 `chatvault update`（或 `brew upgrade`）更新。从源码构建：`make build`，生成 `bin/chatvault`。
+之后用 `chatvault update`（或 `brew upgrade`）更新。从源码构建：`make build`，生成 `bin/chatvault`；
+`make install` 再把它装到 `~/.local/bin`（`PREFIX=` 可改），并在 `PATH` 里有另一个 chatvault（比如 Homebrew 装的）排在前面时提醒。
+
+新版本可能升级 vault 的库结构。之后再用旧版本打开会被拒绝（vault 不会被改动），错误里会提示：
+用 `which -a chatvault` 和 `chatvault version` 看实际运行的是哪一个，升级它或直接调用新版本。
 
 ## 第一次使用
 
@@ -67,11 +71,23 @@ chatvault sync
 # 单独归档本地媒体与审计缺失附件（文件、视频、语音、图片）
 chatvault media status
 chatvault media missing --role file --top 50
+# 按日期（本地时间，含首尾两天）、聊天类型（direct/group）筛选，按聊天分组排序；末尾有总数和下一步命令
+chatvault media missing --kind group --since 2026-10-01 --until 2026-10-31 --sort chat
+chatvault media missing --role file --top 0 --csv > missing.csv   # stdout 只有 CSV，汇总写到 stderr
 chatvault media sync --rescan --export
+chatvault media sync --upgrade-thumbs --export   # 在微信里点开过原图后，把只存了缩略图的图片升级为原图/高清图（只升不降）
 
-# 交互界面：浏览、过滤、改别名/文件夹、隐藏、同步
+# 交互界面：浏览、过滤、改别名/文件夹、隐藏、同步、打开附件
 chatvault            # 在终端里直接运行即可，等同 chatvault ui
 ```
+
+交互界面里，列表第二行是媒体概况（已归档多少、多大，几个待解码、几个缺失）；同步时进度行会显示
+`media 1200/5000 (24%)` 这样的媒体进度，完成后的状态行附上本次归档、待解码与缺失的数目。
+聊天页和 `chatvault show` 在带附件的消息后面加一个标记：已归档的写格式或文件名与大小（图片写 HD / std / thumb），
+如 `[pdf · 1.2 MB]`；还没归档的写 `pending`（在磁盘上但还没解码）或 `missing`（微信本地没有），界面里显示为灰色。
+聊天页按 `tab` / `shift+tab` 在本月带附件的消息间移动并高亮，`enter` 用默认应用打开附件（macOS 上是 `open`），
+`O` 在 Finder 里显示它，`esc` 取消选择；缺失或待解码的附件会提示怎么补。任一页按 `M` 相当于
+`chatvault media sync --rescan --export`：在微信里下载了旧文件、图片后用它补归档。窄终端下帮助栏只留最要紧的几个键。
 
 整理与导出：
 
@@ -89,6 +105,18 @@ chatvault alias import aliases.csv
 chatvault export list
 chatvault export add groups --format md --kind group --dir ~/Documents/群聊
 chatvault export add plain --format txt  # 格式：md、txt（纯文本）、jsonl、json（每月一个数组）
+chatvault export add md --format md --voice m4a  # 语音链接到可播放的 m4a/mp3/wav 副本（需要 silk_v3_decoder，m4a/mp3 还需 ffmpeg）
+chatvault export run md --rebuild        # 全部重写一个目标（比如装好转码工具之后）
+```
+
+导出到 Obsidian 等 vault 之外的目录时，附件默认用相对路径链回 `ChatVault/media/`，
+这种跳出目录的链接 Obsidian 不认。用 `--media-mode clone`，把用到的附件复制（APFS 上是不占空间的克隆）
+到导出目录的 `_assets/` 下，文件用原名（如 `_assets/1a2b3c4d-季度报告.pdf`），预览、Finder 里看到的都是原名；
+聊天被隐藏或移出这个目标时，不再用到的附件会被清理。`--media-mode none` 则不写附件链接。
+
+```bash
+chatvault export add obsidian --format md --dir ~/Obsidian/微信 --media-mode clone --voice m4a
+chatvault export list                    # MEDIA、VOICE 两列是每个目标的附件方式
 chatvault export                         # 只重写有变化的文件
 ```
 
@@ -97,10 +125,11 @@ chatvault export                         # 只重写有变化的文件
 ```
 ~/Documents/ChatVault/
   vault.sqlite                  # 唯一的真相
-  media/<sha256前2位>/...       # 按内容哈希去重归档的文件、视频、语音与图片
+  media/<sha256前2位>/...       # 按内容哈希去重归档的文件、视频、语音与图片（只增不改）
+  cache/audio/...               # 语音的可播放副本（派生数据，可删，会重新生成）
   sources/wechat/<账号>/        # 快照、解密副本、state.json、keys.json（0600）
   export/md/<文件夹>/<聊天 ID>/2026-10.md
-  export/jsonl/...              # 每个导出目标还有 chats.json 索引
+  export/jsonl/...              # 每个导出目标还有 chats.json 索引（clone 模式另有 _assets/）
 ```
 
 `<聊天 ID>` 是微信的用户名，如 `12345678901@chatroom`、`wxid_…`，永远不变：群改名、改别名都不会挪动文件，
@@ -123,15 +152,31 @@ chatvault backup add gdrive \
   --dir "~/Library/CloudStorage/GoogleDrive-<账号>/My Drive/ChatVault" \
   --recipients-file ~/.config/chatvault/backup.key --keep 10
 chatvault backup add nas --dir /Volumes/backup/ChatVault --plain   # 不加密要显式写 --plain
+chatvault backup add usb --dir /Volumes/USB/ChatVault --plain --include-media   # 连同 media/ 一起备份
 
 chatvault backup              # 立即备份所有目标；之后每次 sync 也会备份（--no-backup 跳过）
 chatvault backup list
+chatvault backup verify gdrive --identity ~/.config/chatvault/backup.key   # 逐个文件校验
 chatvault backup restore vault-20261214T101130Z.sqlite.zst.age \
   --to ~/restore --identity ~/.config/chatvault/backup.key
 ```
 
 每份是 vault 的完整快照（`VACUUM INTO`，zstd 压缩，可选 age 加密），旁边有一个 `.sha256`。vault 没变就不写新的一份，
 超过 `--keep` 份时删掉最旧的。目标目录不存在（比如移动硬盘没插）时报错，不会写到本地同名路径。
+
+加了 `--include-media` 的目标还会备份 `media/` 里归档的文件。这些文件按内容命名、不会改变，所以备份是增量的：
+每个文件只写一次，之后的备份只看目录列表，不重读已有的文件；没有新文件时几乎不产生读写。
+即使 vault 没变、跳过了快照，也会补上目标里缺的媒体文件。
+
+- 不加密的目标：`media/<哈希前2位>/<sha256>.<扩展名>`，与 vault 里一样，旁边的 `media/MANIFEST.sha256`
+  可以直接用 `cd media && shasum -a 256 -c MANIFEST.sha256` 校验。
+- 加密的目标：每个文件单独用 age 加密为 `media-age/<xx>/<标签>.age`。标签是用该目标专属密钥（存在 vault 里）
+  对文件名算的 HMAC，看不出内容的哈希，也看不出文件类型；文件名写在密文里，恢复时不需要另外的清单。
+  已加密的文件不会重新加密，所以换了收件人（公钥）之后，旧的私钥也要留着。
+
+`chatvault backup verify <目标名或目录>` 逐个校验快照的 `.sha256` 与每个媒体文件的 sha256（加密的媒体需要
+`--identity`）。`restore` 会把快照旁边的媒体一并恢复到 `<--to>/media`，同样逐个校验，损坏的不恢复，
+已存在的文件不覆盖（`--no-media` 只恢复 vault.sqlite）。目标上损坏或丢失的媒体文件，删掉后下一次备份会重新写入。
 
 ## 安全
 

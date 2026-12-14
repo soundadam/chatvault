@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,18 +91,26 @@ func printReport(w io.Writer, r *pipeline.Report) {
 	}
 	d := func(s string) string { return r.Durations[s].Round(time.Millisecond).String() }
 	fmt.Fprintf(w, "account   %s\n", r.Account)
-	fmt.Fprintf(w, "decrypt   %d changed, %d failed (%s)\n", len(r.Changed), len(r.Failed), d(pipeline.StageDecrypt))
-	for _, f := range r.Failed {
+	essential, aux := r.FailedEssential(), r.FailedAuxiliary()
+	failed := ""
+	if len(essential) > 0 {
+		failed = fmt.Sprintf(", %d failed", len(essential))
+	}
+	fmt.Fprintf(w, "decrypt   %d changed%s (%s)\n", len(r.Changed), failed, d(pipeline.StageDecrypt))
+	for _, f := range essential {
 		fmt.Fprintf(w, "          no key for %s\n", f)
 	}
-	if len(r.Failed) > 0 {
+	if len(essential) > 0 {
 		fmt.Fprintln(w, "          the rest synced; for these, import a fresh keys.json (`chatvault keys import`)")
+	}
+	if len(aux) > 0 {
+		fmt.Fprintf(w, "          skipped %d unused database%s no key opens (%s); nothing synced is missing\n",
+			len(aux), plural(len(aux)), strings.Join(aux, ", "))
 	}
 	fmt.Fprintf(w, "merge     %d new, %d revised (%s)\n", r.Added, r.Revised, d(pipeline.StageMerge))
 	fmt.Fprintf(w, "parse     %d (%s)\n", r.Parsed, d(pipeline.StageParse))
 	if md, ok := r.Durations[pipeline.StageMedia]; ok {
-		fmt.Fprintf(w, "media     %d stored, %d pending, %d missing (%s)\n",
-			r.Media.Stored, r.Media.Pending, r.Media.Missing, md.Round(time.Millisecond))
+		printMediaReport(w, r.Media, md)
 	}
 	printExports(w, r.Exports)
 	printBackups(w, r.Backups)
@@ -115,6 +124,12 @@ func printBackups(w io.Writer, rs []backup.Result) {
 			if b.Pruned > 0 {
 				what += fmt.Sprintf(", %d older removed", b.Pruned)
 			}
+		}
+		switch {
+		case b.MediaAdded > 0:
+			what += fmt.Sprintf("; media +%d files, %s", b.MediaAdded, humanSize(b.MediaBytes))
+		case b.Media:
+			what += "; media up to date"
 		}
 		fmt.Fprintf(w, "backup    %s: %s (%s)\n", b.Target, what, b.Took.Round(time.Millisecond))
 	}
@@ -141,7 +156,20 @@ func printExports(w io.Writer, rs []export.Result) {
 				what += ", full rebuild"
 			}
 		}
+		if e.Transcoded > 0 {
+			what += fmt.Sprintf(", %d voice notes made playable", e.Transcoded)
+		}
+		if e.AssetsCloned > 0 || e.AssetsRemoved > 0 {
+			what += fmt.Sprintf(", _assets: %d added, %d removed", e.AssetsCloned, e.AssetsRemoved)
+		}
 		fmt.Fprintf(w, "export    %s: %s (%s)\n", e.Target, what, e.Took.Round(time.Millisecond))
+		if e.Unavailable > 0 {
+			fmt.Fprintf(w, "          %d attachments not linked, their archived file is unreadable (first: %v)\n", e.Unavailable, e.AssetErr)
+		}
+		if e.VoiceFallback > 0 {
+			fmt.Fprintf(w, "          %d voice notes linked as recorded: a playable copy needs silk_v3_decoder (SILK) and ffmpeg (`brew install ffmpeg`); once installed, `chatvault export run %s --rebuild`\n",
+				e.VoiceFallback, e.Target)
+		}
 	}
 }
 
@@ -333,8 +361,8 @@ func (app *App) newShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return v.Entries(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
-				_, err := fmt.Fprintln(app.Out, formatEntry(e, c, names, src.Self))
+			return v.EntriesWithMedia(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
+				_, err := fmt.Fprintln(app.Out, formatEntry(e, c, names, src.Self, nil))
 				return err
 			})
 		},
@@ -343,7 +371,9 @@ func (app *App) newShowCommand() *cobra.Command {
 	return cmd
 }
 
-func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self string) string {
+// formatEntry is one message on one line, as "01-02 15:04  who: text",
+// followed by a badge per attachment drawn with style (nil: plain text).
+func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self string, style badgeStyle) string {
 	who := e.Sender
 	switch {
 	case e.Sender == "":
@@ -359,6 +389,9 @@ func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self st
 	text := strings.ReplaceAll(e.Text, "\n", " ⏎ ")
 	if e.Kind == "system" || e.Kind == "recall" {
 		return fmt.Sprintf("%s  · %s", t, text)
+	}
+	if b := attachmentBadges(e.Attachments, e.Text, style); b != "" {
+		text += " " + b
 	}
 	if e.Recalled {
 		text += " [已撤回]"
@@ -457,13 +490,14 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 				return err
 			}
 			tw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tFORMAT\tUPDATED\tDIR")
+			fmt.Fprintln(tw, "NAME\tFORMAT\tMEDIA\tVOICE\tUPDATED\tDIR")
 			for _, t := range ts {
 				up := "never"
 				if t.Updated > 0 {
 					up = time.Unix(t.Updated, 0).Format("2006-01-02 15:04")
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.Name, t.Config.Format, up, t.Dir)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.Config.Format,
+					cmp.Or(t.Config.MediaMode, export.MediaRelative), cmp.Or(t.Config.Voice, "orig"), up, t.Dir)
 			}
 			return tw.Flush()
 		},
@@ -474,7 +508,11 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 		Use:   "add <name>",
 		Short: "Add or change an export target",
 		Example: `  chatvault export add groups-md --format md --kind group --dir ~/Documents/群聊
-  chatvault export add everything --format jsonl --hidden`,
+  chatvault export add everything --format jsonl --hidden
+
+  # into an Obsidian vault: attachments copied (APFS clones) under _assets/,
+  # files under their own names, voice notes playable
+  chatvault export add obsidian --format md --dir ~/Obsidian/WeChat --media-mode clone --voice m4a`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			v, err := app.open(true)
@@ -490,6 +528,11 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 				return err
 			}
 			fmt.Fprintf(app.Out, "export %s saved; `chatvault export` writes it\n", args[0])
+			if abs, err := filepath.Abs(cmp.Or(dir, v.Dir)); err == nil && cmp.Or(cfg.MediaMode, export.MediaRelative) == export.MediaRelative {
+				if rel, err := filepath.Rel(v.Dir, abs); err != nil || !filepath.IsLocal(rel) {
+					fmt.Fprintln(app.Out, "its attachment links point into the vault, outside this folder; for a self-contained folder (Obsidian) add --media-mode clone")
+				}
+			}
 			return nil
 		},
 	}
@@ -497,6 +540,10 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 	add.Flags().StringVar(&dir, "dir", "", "where to write (default <vault>/export/<name>)")
 	add.Flags().BoolVar(&cfg.Hidden, "hidden", false, "include hidden chats")
 	add.Flags().StringSliceVar(&cfg.Kinds, "kind", nil, "only these chat kinds: direct, group, official, openim")
+	add.Flags().StringVar(&cfg.MediaMode, "media-mode", export.MediaRelative, "how files link attachments: relative (into the vault's media/), "+
+		"clone (copies under <dir>/_assets/, named after the original files; for Obsidian and other folders outside the vault), none (no links)")
+	add.Flags().StringVar(&cfg.Voice, "voice", "orig", "link voice notes as: "+strings.Join(export.VoiceFormats, ", ")+
+		" (anything but orig makes a playable copy with silk_v3_decoder / ffmpeg, falling back to the recording)")
 	var files bool
 	rm := &cobra.Command{
 		Use:   "rm <name>",
@@ -512,6 +559,7 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 		},
 	}
 	rm.Flags().BoolVar(&files, "files", false, "also delete the files it wrote")
+	var rebuild bool
 	run := &cobra.Command{
 		Use:   "run [name]",
 		Short: "Update one target, or all",
@@ -521,11 +569,38 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 			if len(args) > 0 {
 				name = args[0]
 			}
+			if rebuild {
+				if err := app.rebuildExports(cmd.Context(), name); err != nil {
+					return err
+				}
+			}
 			return app.runExports(cmd.Context(), name)
 		},
 	}
+	run.Flags().BoolVar(&rebuild, "rebuild", false, "rewrite every file, not only what changed")
 	cmd.AddCommand(list, add, rm, run)
 	return cmd
+}
+
+// rebuildExports marks target name (empty: all) to be rewritten whole.
+func (app *App) rebuildExports(ctx context.Context, name string) error {
+	v, err := app.open(false)
+	if err != nil {
+		return err
+	}
+	defer v.Close()
+	ts, err := export.Targets(ctx, v)
+	if err != nil {
+		return err
+	}
+	for _, t := range ts {
+		if name == "" || t.Name == name {
+			if err := export.Rebuild(ctx, v, t.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (app *App) runExports(ctx context.Context, name string) error {
@@ -722,4 +797,11 @@ func errOrOK(err error) string {
 		return err.Error()
 	}
 	return "ok"
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

@@ -30,6 +30,12 @@ type Config struct {
 	Hidden bool `json:"hidden,omitempty"`
 	// Kinds limits chats to these kinds (direct, group, ...); empty is all.
 	Kinds []string `json:"kinds,omitempty"`
+	// Voice is what voice notes link to: empty or orig for the archived
+	// recording, else a playable copy in that format (see VoiceFormats).
+	Voice string `json:"voice,omitempty"`
+	// MediaMode is how files link attachments: relative (empty), clone or
+	// none; see MediaModes.
+	MediaMode string `json:"media_mode,omitempty"`
 }
 
 // Target is a named export.
@@ -79,6 +85,18 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return fmt.Errorf("bad export name %q", name)
 	}
+	if cfg.Voice == "orig" {
+		cfg.Voice = ""
+	}
+	if cfg.Voice != "" && !slices.Contains(VoiceFormats, cfg.Voice) {
+		return fmt.Errorf("unknown voice format %q (have %s)", cfg.Voice, strings.Join(VoiceFormats, ", "))
+	}
+	if cfg.MediaMode == MediaRelative {
+		cfg.MediaMode = "" // the default, so older configs stay equal
+	}
+	if cfg.MediaMode != "" && !slices.Contains(MediaModes, cfg.MediaMode) {
+		return fmt.Errorf("unknown media mode %q (have %s)", cfg.MediaMode, strings.Join(MediaModes, ", "))
+	}
 	if dir == "" {
 		dir = filepath.Join(v.Dir, "export", name)
 	}
@@ -96,6 +114,19 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 		run_id = CASE WHEN dir = excluded.dir AND config = excluded.config THEN run_id ELSE 0 END`,
 		name, cfg.Format, dir, string(b))
 	return err
+}
+
+// Rebuild makes the next run of target name rewrite every file, as after
+// installing the tools a playable voice copy needs.
+func Rebuild(ctx context.Context, v *vault.Vault, name string) error {
+	res, err := v.DB.ExecContext(ctx, "UPDATE exports SET run_id = 0 WHERE name = ?", name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no export named %q", name)
+	}
+	return nil
 }
 
 // Remove forgets a target, and deletes its files if asked.
@@ -116,6 +147,9 @@ func Remove(ctx context.Context, v *vault.Vault, name string, files bool) error 
 		for p := range paths {
 			os.Remove(filepath.Join(ts[i].Dir, p))
 		}
+		if _, err := pruneAssets(ts[i].Dir, nil); err != nil {
+			return err
+		}
 		removeEmptyDirs(ts[i].Dir)
 	}
 	if _, err := v.DB.ExecContext(ctx, "DELETE FROM export_files WHERE export = ?", name); err != nil {
@@ -132,7 +166,18 @@ type Result struct {
 	Written int // files written
 	Removed int // files removed
 	Chats   int // chats with a written file
-	Took    time.Duration
+	// Transcoded counts playable voice copies made; VoiceFallback, voice
+	// notes linked as recorded because no copy could be made.
+	Transcoded    int
+	VoiceFallback int
+	// AssetsCloned and AssetsRemoved count files materialised under and
+	// pruned from _assets/ (clone mode); Unavailable counts attachments not
+	// linked because their archived file is gone, AssetErr says why.
+	AssetsCloned  int
+	AssetsRemoved int
+	Unavailable   int
+	AssetErr      error
+	Took          time.Duration
 }
 
 // Progress reports files written so far, out of the planned total.
@@ -248,6 +293,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 	names := map[int64]map[string]string{}
 	selves := map[int64]string{}
 	written := map[string]bool{}
+	as := newAssets(ctx, v, t)
 	for i, u := range units {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -264,7 +310,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			selves[c.SourceID] = src.Self
 		}
 		rel := filepath.Join(paths[key(c.SourceID, c.Chat)], u.month.Format("2006-01")+"."+t.Config.Format)
-		n, err := writeFile(ctx, v, filepath.Join(t.Dir, rel), t.Config.Format, c, u.month, names[c.SourceID], selves[c.SourceID])
+		n, err := writeFile(ctx, v, as, filepath.Join(t.Dir, rel), t.Config.Format, c, u.month, names[c.SourceID], selves[c.SourceID])
 		if err != nil {
 			return res, err
 		}
@@ -299,6 +345,17 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		}
 		res.Removed++
 	}
+	// Attachments only ever leave a target with whole chats (hidden,
+	// filtered out) or with a change of config, which rebuilds it.
+	if res.Full || len(dirtyChats) > 0 || res.Removed > 0 {
+		keep, err := keptAssets(ctx, v, t, as, byKey, include)
+		if err != nil {
+			return res, err
+		}
+		if res.AssetsRemoved, err = pruneAssets(t.Dir, keep); err != nil {
+			return res, err
+		}
+	}
 	if res.Removed > 0 {
 		removeEmptyDirs(t.Dir)
 	}
@@ -310,6 +367,8 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		chatsWritten[u.chat] = true
 	}
 	res.Chats = len(chatsWritten)
+	res.Transcoded, res.VoiceFallback = as.Transcoded, as.VoiceFallback
+	res.AssetsCloned, res.Unavailable, res.AssetErr = as.Cloned, as.Unavailable, as.firstErr
 	_, err = v.DB.ExecContext(ctx, "UPDATE exports SET run_id = ?, parser = ?, prefs_at = ?, media_at = ?, updated_at = ? WHERE name = ?",
 		lastRun, parse.Version, prefsAt, mediaAt, time.Now().Unix(), t.Name)
 	res.Took = time.Since(start)
@@ -545,17 +604,17 @@ func chatPaths(chats []vault.Chat) map[string]string {
 }
 
 func chatDir(c *vault.Chat) string {
-	name := Clean(c.Chat)
-	if c.Folder == "" {
-		return name
-	}
 	var parts []string
 	for _, p := range strings.Split(c.Folder, "/") {
 		if p = Clean(p); p != "" && p != "_" {
 			parts = append(parts, p)
 		}
 	}
-	return filepath.Join(append(parts, name)...)
+	parts = append(parts, Clean(c.Chat))
+	if strings.EqualFold(parts[0], AssetsDir) {
+		parts[0] += "_" // _assets/ holds clone mode's attachments
+	}
+	return filepath.Join(parts...)
 }
 
 // Clean makes s safe as one path element.
@@ -593,7 +652,7 @@ func removeEmptyDirs(root string) {
 }
 
 // writeFile writes one chat-month and returns how many messages it holds.
-func writeFile(ctx context.Context, v *vault.Vault, path, format string, c *vault.Chat, month time.Time,
+func writeFile(ctx context.Context, v *vault.Vault, as *assets, path, format string, c *vault.Chat, month time.Time,
 	names map[string]string, self string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, err
@@ -603,7 +662,7 @@ func writeFile(ctx context.Context, v *vault.Vault, path, format string, c *vaul
 	if err != nil {
 		return 0, err
 	}
-	w := newWriter(f, format, c, v.Dir, path)
+	w := newWriter(f, format, c, as, path)
 	n := 0
 	err = v.Entries(ctx, c.SourceID, c.Chat, month.Unix(), month.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
 		n++
@@ -677,4 +736,39 @@ func writeIndex(ctx context.Context, v *vault.Vault, t Target, chats []vault.Cha
 		return err
 	}
 	return os.Rename(p+".tmp", p)
+}
+
+// keptAssets lists what a clone-mode target links under _assets/: every
+// stored attachment of the chats it includes, and their playable voice
+// copies. Any other mode keeps nothing there.
+func keptAssets(ctx context.Context, v *vault.Vault, t Target, as *assets,
+	byKey map[string]*vault.Chat, include func(*vault.Chat) bool) (map[string]bool, error) {
+	keep := map[string]bool{}
+	if as.mode != MediaClone {
+		return keep, nil
+	}
+	rows, err := v.DB.QueryContext(ctx, `
+		SELECT m.source_id, m.chat, a.role, a.sha256, coalesce(a.ext, ''), coalesce(a.filename, '')
+		FROM attachments a JOIN messages m ON m.id = a.message_id
+		WHERE a.status = 'stored' AND a.sha256 IS NOT NULL AND a.rel_path IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var chat string
+		var a vault.Attachment
+		if err := rows.Scan(&id, &chat, &a.Role, &a.SHA256, &a.Ext, &a.Filename); err != nil {
+			return nil, err
+		}
+		if c := byKey[key(id, chat)]; c == nil || !include(c) || len(a.SHA256) < 8 {
+			continue
+		}
+		keep[cloneRel(a)] = true
+		if a.Role == "voice" && as.voice != "" {
+			keep[hashedAssetRel(a.SHA256, as.voice)] = true
+		}
+	}
+	return keep, rows.Err()
 }

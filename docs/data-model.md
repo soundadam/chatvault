@@ -48,6 +48,24 @@ to `missing` even if WeChat clears its local cache. Unchanged attachment rows
 keep their existing `updated_at` timestamp so incremental exports only rewrite
 months that gained newly stored media.
 
+A stored row changes only to a strictly better variant: `thumb < std < hd`
+(`orig`, for files, videos and voice notes, ranks above all). `chatvault media
+sync --upgrade-thumbs` offers the images archived only as a thumbnail again;
+the resolver decodes only candidates better than what is stored and leaves the
+row alone when none is on disk. An upgrade points the row at the new blob and
+bumps `updated_at`, so the next export rewrites that month alone; the
+thumbnail's blob stays in `media/`, which is never rewritten.
+
+Voice notes are archived as WeChat stored them (SILK, AMR), which few players
+open. An export target with `voice` set (`export add --voice m4a|mp3|wav`)
+links a playable copy made with local tools (`silk_v3_decoder` for SILK,
+`ffmpeg` or, for m4a on macOS, `afconvert`) and kept in
+`cache/audio/<sha256[:2]>/<sha256 of the recording>.<format>`: derived data,
+made once, safe to delete. Without the tools the export links the recording
+and says so; `chatvault export run <name> --rebuild` picks the copies up once
+they are installed. JSONL keeps `path` for the recording and adds
+`playable_path`.
+
 ## Exports
 
 An export target is a row in `exports`: a format, a directory and a config
@@ -59,6 +77,24 @@ folder pref, if any, then the chat's username (`…@chatroom`, `wxid_…`), whic
 never changes, so a renamed chat or contact keeps its path. The same username
 in two sources gets ` (<source id>)` added. `chats.json` in the target's
 directory maps each chat's name to its path.
+
+How a target's files link attachments is its `media_mode`:
+
+- `relative` (the default): a relative path into `<vault>/media/`. Nothing is
+  copied, but from a directory outside the vault the links leave it, which
+  Obsidian refuses.
+- `clone`: every linked attachment is materialised under `<dir>/_assets/`
+  (an APFS clone, which costs no space and is copy-on-write, else a copy;
+  never a hard link, which would let an edit reach `media/`) and linked
+  there, so the directory is self-contained. A file with an original name is
+  `_assets/<sha256[:8]>-<name>`, the name stripped of directories, of
+  characters file systems or Markdown readers treat specially and of a
+  leading dot, cut to 150 bytes on a character boundary and given its
+  extension; images, videos and voice notes are `_assets/<sha256[:2]>/<sha256>.<ext>`.
+  A clone already there with the right size is kept as is. When chats leave
+  the target (hidden, filtered out) or it is rebuilt, clones nothing links any
+  more are removed; only names clone mode writes are touched.
+- `none`: no links; messages keep their `[图片]` / `[文件]` text.
 
 An export run:
 
@@ -80,25 +116,62 @@ a file.
 ## Backups
 
 A backup target is a row in `backups`: a directory and a config (age
-recipients, how many copies to keep). A run, after every sync or on
-`chatvault backup`:
+recipients, how many copies to keep, whether media are included and, for an
+encrypted target with media, its media key), JSON in `config`. A run, after
+every sync or on `chatvault backup`:
 
-1. does nothing if the vault has not changed since the target's last copy
-   (schema version, newest run, newest pref change, export and backup
-   targets) and that copy is still there;
-2. snapshots the vault with `VACUUM INTO`, compresses it with zstd and, if the
-   target has recipients, encrypts it with age, to
+1. does nothing to `vault.sqlite` if the vault has not changed since the
+   target's last copy (schema version, newest run, newest stored attachment,
+   newest pref change, export and backup targets) and that copy is still
+   there;
+2. otherwise snapshots the vault with `VACUUM INTO`, compresses it with zstd
+   and, if the target has recipients, encrypts it with age, to
    `vault-<UTC time>.sqlite.zst[.age]` beside a `.sha256` in `sha256sum`
    format, written to a temporary name and renamed;
 3. removes the oldest copies past `keep`; only names it could have written
-   are touched.
+   are touched;
+4. with `include_media`, writes the `media/` files the target does not have
+   yet (below). This step runs even when the copy is skipped: media files are
+   not part of the vault's state, and a target can lose them on its own.
 
 A missing directory is an error, not created, so a backup never lands on the
-local disk under an unmounted drive's path. Layer 1 in `vault.sqlite` is what a
-backup copy holds: `chatvault backup restore` checks the sha256 and SQLite's
-`quick_check`, and any derived data can be rebuilt from it. Archived media
-files under `media/` are stored separately on disk and should be backed up
-alongside the vault (for example via Time Machine or `rsync`).
+local disk under an unmounted drive's path. `chatvault backup restore` checks
+the sha256 and SQLite's `quick_check`, and any derived data can be rebuilt
+from the copy.
+
+### Media
+
+Media files are named by their content and never change, so a target only
+gains files, and each is written once: a run lists the target's directories
+and reads no file it already has. Each file's sha256 is checked against its
+name as it is read; a vault file that does not match is reported and not
+copied. Files are written to a temporary name and renamed.
+
+- **Plain** targets mirror the vault: `media/<xx>/<sha256>.<ext>`, with
+  `media/MANIFEST.sha256` (`sha256sum` format; `cd media && shasum -a 256 -c
+  MANIFEST.sha256` checks it) listing what the target is known to hold. A
+  file in the manifest and on disk is trusted; one on disk but not in the
+  manifest is taken if its size matches the vault's, else written again; one
+  in the manifest but gone is written again.
+- **Encrypted** targets keep each file as `media-age/<xx>/<tag>.age`, where
+  `tag` is HMAC-SHA256 of the file's name (`<sha256>.<ext>`) under the
+  target's `media_key`, made by `backup add` and kept when the target is
+  changed. The names give away neither the content's hash nor its type, only
+  how many files there are and roughly how big; the key is in the vault (and
+  so in its copies), never on the target by itself. A run knows which files
+  the target has from the listing alone, so it needs no identity. Each object
+  decrypts to a line `chatvault-media/1 <sha256>.<ext>` followed by the file,
+  so the objects are their own manifest: restore needs nothing else. Objects
+  are never encrypted again, so after changing a target's recipients keep the
+  old identity for the older objects.
+
+`chatvault backup verify <target or dir>` reads everything: each copy
+against its `.sha256`, each media file against its name, and the plain
+manifest for files that have gone; encrypted media only with `--identity`.
+`chatvault backup restore` puts the media beside a copy into `<to>/media`,
+checking each and leaving out damaged ones; like the copy, it never
+overwrites. A damaged or missing media file on a target is fixed by deleting
+it: the next run writes it again.
 
 ## Changing the schema
 

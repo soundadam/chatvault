@@ -62,9 +62,26 @@ func key(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":
 		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "shift+tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	}
 	r := []rune(s)[0]
 	return tea.KeyPressMsg{Code: r, Text: s}
+}
+
+// selectChat moves the list cursor onto chat, failing if it is not listed.
+func selectChat(t *testing.T, m *uiModel, chat string) {
+	t.Helper()
+	m.Update(key("g"))
+	for range m.shown {
+		if c := m.selected(); c != nil && c.Chat == chat {
+			return
+		}
+		m.Update(key("j"))
+	}
+	t.Fatalf("chat %q not in the list", chat)
 }
 
 func typeText(m *uiModel, s string) {
@@ -170,6 +187,9 @@ func TestUIShowsExportFile(t *testing.T) {
 	revealPath = func(p string) error { revealed = p; return nil }
 	t.Cleanup(func() { revealPath = old })
 
+	// alice and bob were last active at the same second; pick alice by
+	// name rather than by position.
+	selectChat(t, m, "alice")
 	want := filepath.Join(m.v.Dir, "export", "md", "alice", "2026-10.md")
 	_, cmd := m.Update(key("o"))
 	m.Update(cmd())
@@ -222,9 +242,7 @@ func TestUIChatFillsAndScrollsAcrossMonths(t *testing.T) {
 	}
 	m.Update(m.load()())
 	m.applyFilter()
-	for m.selected().Chat != "alice" {
-		m.Update(key("j"))
-	}
+	selectChat(t, m, "alice")
 	open := func(cmd tea.Cmd) {
 		for _, msg := range drain(cmd) {
 			m.Update(msg)

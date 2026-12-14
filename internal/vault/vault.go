@@ -6,6 +6,7 @@
 //
 //	vault.sqlite                      messages, contacts, derived and user tables
 //	media/<sha256[:2]>/<sha256>.<ext> content-addressed archived media assets
+//	cache/                            derived files (playable voice copies); deletable
 //	sources/<platform>/<account>/     keys.json, state.json, snapshot/, plain/
 //	export/<target>/                  default home of export targets
 package vault
@@ -84,7 +85,7 @@ func (v *Vault) migrate() error {
 		return err
 	}
 	if cur > len(migrations) {
-		return fmt.Errorf("vault schema %d is newer than this chatvault knows (%d); update chatvault", cur, len(migrations))
+		return &SchemaTooNewError{Vault: cur, Known: len(migrations)}
 	}
 	for i := cur; i < len(migrations); i++ {
 		tx, err := v.DB.Begin()
@@ -200,6 +201,21 @@ func nullStr(s string) any {
 		return nil
 	}
 	return s
+}
+
+// SchemaTooNewError means the vault was written by a newer chatvault than the
+// one running. The vault is left untouched.
+type SchemaTooNewError struct {
+	Vault int // the vault's user_version
+	Known int // the newest schema this binary knows
+}
+
+func (e *SchemaTooNewError) Error() string {
+	return fmt.Sprintf("vault schema %d is newer than this chatvault knows (%d), so it was not opened.\n"+
+		"An older chatvault is probably earlier in PATH than the one that last synced: run `which -a chatvault` "+
+		"and `chatvault version` to see which one runs, then upgrade it "+
+		"(`chatvault update` or `brew upgrade --cask chatvault`; from source, `make install`) "+
+		"or call the newer binary directly", e.Vault, e.Known)
 }
 
 // ErrNoVault means the directory has no vault yet.

@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 )
 
-func cloneOrCopyFile(src, dst string) error {
+// CloneFile writes a copy of src to dst atomically with the given mode.
+// Never a hard link: a change to one would change the other.
+func CloneFile(src, dst string, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(dst), ".media-*.tmp")
 	if err != nil {
 		return err
@@ -19,7 +21,7 @@ func cloneOrCopyFile(src, dst string) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
+	if err := os.Chmod(tmp, mode); err != nil {
 		os.Remove(tmp)
 		return err
 	}

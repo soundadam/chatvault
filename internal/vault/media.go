@@ -50,6 +50,32 @@ type MediaCandidate struct {
 	PackedInfo []byte
 	Data       json.RawMessage
 	HasThumb   bool
+	// StoredVariant is the variant already archived when the candidate is a
+	// stored image offered for an upgrade (see UpgradableImages); empty
+	// otherwise. Resolution then only stores a strictly better variant.
+	StoredVariant string
+}
+
+// VariantRank orders the resolutions an image can be archived at: thumb <
+// std < hd. orig (files, videos, voice notes as sent) ranks above all; an
+// unknown or empty variant ranks lowest.
+func VariantRank(variant string) int {
+	switch variant {
+	case "thumb":
+		return 1
+	case "std":
+		return 2
+	case "hd":
+		return 3
+	case "orig":
+		return 4
+	}
+	return 0
+}
+
+// variantRankSQL is VariantRank over a column, for use in queries.
+func variantRankSQL(col string) string {
+	return "(CASE " + col + " WHEN 'thumb' THEN 1 WHEN 'std' THEN 2 WHEN 'hd' THEN 3 WHEN 'orig' THEN 4 ELSE 0 END)"
 }
 
 // MediaRoleSummary aggregates attachments for one role.
@@ -113,7 +139,7 @@ func (v *Vault) StoreMediaFile(srcPath, ext string) (shaHex, relPath string, siz
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", "", 0, err
 	}
-	if err := cloneOrCopyFile(srcPath, dst); err != nil {
+	if err := CloneFile(srcPath, dst, 0o600); err != nil {
 		return "", "", 0, err
 	}
 	return shaHex, relPath, n, nil
@@ -249,10 +275,45 @@ func (v *Vault) PendingMedia(ctx context.Context, sourceID int64, rescan, includ
 	return out, rows.Err()
 }
 
+// UpgradableImages lists the stored images of sourceID archived only as a
+// thumbnail, so `media sync --upgrade-thumbs` can look for the standard or
+// HD original the user may have opened in WeChat since.
+func (v *Vault) UpgradableImages(ctx context.Context, sourceID int64) ([]MediaCandidate, error) {
+	rows, err := v.DB.QueryContext(ctx, `
+		SELECT m.id, m.source_id, m.chat, m.time, coalesce(m.server_id, 0), coalesce(m.local_id, 0),
+		       p.kind, m.packed_info, p.data, a.variant
+		FROM attachments a
+		JOIN messages m ON m.id = a.message_id
+		JOIN parsed p ON p.message_id = m.id
+		WHERE m.source_id = ? AND p.kind = 'image' AND a.role = 'image'
+		  AND a.status = 'stored' AND a.variant = 'thumb'
+		ORDER BY m.time, m.id`, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaCandidate
+	for rows.Next() {
+		var c MediaCandidate
+		var data sql.NullString
+		if err := rows.Scan(&c.MessageID, &c.SourceID, &c.Chat, &c.Time, &c.ServerID, &c.LocalID,
+			&c.Kind, &c.PackedInfo, &data, &c.StoredVariant); err != nil {
+			return nil, err
+		}
+		if data.Valid {
+			c.Data = json.RawMessage(data.String)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // UpsertAttachments records resolved attachment rows in one transaction.
 // Stored attachments are never downgraded back to missing or pending, and
-// unchanged rows keep their previous updated_at timestamp so incremental
-// exports do not rewrite untouched months.
+// once stored, a row changes only to a strictly better variant (an image
+// thumb -> std -> hd), never sideways or down. The blob it pointed at stays
+// in media/. Unchanged rows keep their previous updated_at timestamp so
+// incremental exports do not rewrite untouched months.
 func (v *Vault) UpsertAttachments(ctx context.Context, atts []Attachment) (int, error) {
 	if len(atts) == 0 {
 		return 0, nil
@@ -276,17 +337,22 @@ func (v *Vault) UpsertAttachments(ctx context.Context, atts []Attachment) (int, 
 			rel_path    = excluded.rel_path,
 			source_path = excluded.source_path,
 			updated_at  = excluded.updated_at
-		WHERE (attachments.status != 'stored' OR excluded.status = 'stored')
-		  AND (
-		        attachments.variant     IS NOT excluded.variant
-		     OR attachments.status      IS NOT excluded.status
-		     OR attachments.sha256      IS NOT excluded.sha256
-		     OR attachments.ext         IS NOT excluded.ext
-		     OR attachments.filename    IS NOT excluded.filename
-		     OR attachments.size        IS NOT excluded.size
-		     OR attachments.rel_path    IS NOT excluded.rel_path
-		     OR attachments.source_path IS NOT excluded.source_path
-		  )`)
+		WHERE (
+		        attachments.status != 'stored'
+		    AND (
+		          attachments.variant     IS NOT excluded.variant
+		       OR attachments.status      IS NOT excluded.status
+		       OR attachments.sha256      IS NOT excluded.sha256
+		       OR attachments.ext         IS NOT excluded.ext
+		       OR attachments.filename    IS NOT excluded.filename
+		       OR attachments.size        IS NOT excluded.size
+		       OR attachments.rel_path    IS NOT excluded.rel_path
+		       OR attachments.source_path IS NOT excluded.source_path
+		    )
+		) OR (
+		        attachments.status = 'stored' AND excluded.status = 'stored'
+		    AND `+variantRankSQL("excluded.variant")+` > `+variantRankSQL("attachments.variant")+`
+		)`)
 	if err != nil {
 		return 0, err
 	}
@@ -402,42 +468,89 @@ func (v *Vault) MissingMediaByChat(ctx context.Context, role string, limit int) 
 	return out, rows.Err()
 }
 
-// MissingAttachments lists individual missing (or pending when includePending)
-// attachments, newest first.
-func (v *Vault) MissingAttachments(ctx context.Context, role, chatFilter string, includePending bool, limit int) ([]MissingAttachment, error) {
+// MissingFilter says which attachments MissingAttachments lists.
+type MissingFilter struct {
+	Role           string // file, video, thumb, voice, image; empty for all
+	Chat           string // substring of the chat's username, alias or contact name
+	Kind           string // the chat's kind: direct, group, ...; empty for all
+	IncludePending bool   // pending attachments too, not only missing ones
+	Since, Until   int64  // message time, Since <= time < Until (Unix seconds); 0 for no bound
+	Sort           string // "time" (newest first, the default) or "chat" (by chat name, then newest first)
+	Limit          int    // 0 for all
+}
+
+// MissingTotals counts what a MissingFilter matches, whatever its Limit.
+type MissingTotals struct {
+	Items int
+	Chats int
+}
+
+const missingFrom = `
+		FROM attachments a
+		JOIN messages m ON m.id = a.message_id
+		LEFT JOIN chats c ON c.source_id = m.source_id AND c.chat = m.chat
+		LEFT JOIN contacts ct ON ct.source_id = m.source_id AND ct.username = m.chat
+		LEFT JOIN chat_prefs p ON p.source_id = m.source_id AND p.chat = m.chat`
+
+// where is the filter as SQL conditions over missingFrom.
+func (f MissingFilter) where() (string, []any) {
 	var conds []string
 	var args []any
-	if includePending {
+	if f.IncludePending {
 		conds = append(conds, "a.status IN ('missing', 'pending')")
 	} else {
 		conds = append(conds, "a.status = 'missing'")
 	}
-	if role != "" {
+	if f.Role != "" {
 		conds = append(conds, "a.role = ?")
-		args = append(args, role)
+		args = append(args, f.Role)
 	}
-	if chatFilter != "" {
-		like := "%" + strings.ToLower(chatFilter) + "%"
+	if f.Chat != "" {
+		like := "%" + strings.ToLower(f.Chat) + "%"
 		conds = append(conds, "(lower(m.chat) LIKE ? OR lower(coalesce(p.alias, '')) LIKE ? OR lower(coalesce(ct.name, '')) LIKE ?)")
 		args = append(args, like, like, like)
 	}
+	if f.Kind != "" {
+		conds = append(conds, "c.kind = ?")
+		args = append(args, f.Kind)
+	}
+	if f.Since != 0 {
+		conds = append(conds, "m.time >= ?")
+		args = append(args, f.Since)
+	}
+	if f.Until != 0 {
+		conds = append(conds, "m.time < ?")
+		args = append(args, f.Until)
+	}
+	return strings.Join(conds, " AND "), args
+}
+
+// MissingAttachments lists individual missing (and, with IncludePending,
+// pending) attachments.
+func (v *Vault) MissingAttachments(ctx context.Context, f MissingFilter) ([]MissingAttachment, error) {
+	where, args := f.where()
+	var order string
+	switch f.Sort {
+	case "", "time":
+		order = "m.time DESC, m.id DESC"
+	case "chat":
+		order = "lower(chat_name), m.source_id, m.chat, m.time DESC, m.id DESC"
+	default:
+		return nil, fmt.Errorf("unknown sort %q (want time or chat)", f.Sort)
+	}
 	limitSQL := ""
-	if limit > 0 {
+	if f.Limit > 0 {
 		limitSQL = " LIMIT ?"
-		args = append(args, limit)
+		args = append(args, f.Limit)
 	}
 	q := `
 		SELECT m.source_id, m.chat,
 		       coalesce(nullif(p.alias, ''), nullif(ct.name, ''), m.chat) AS chat_name,
 		       m.id, m.time, a.role, a.status,
-		       coalesce(a.filename, ''), coalesce(pa.text, ''), coalesce(a.source_path, '')
-		FROM attachments a
-		JOIN messages m ON m.id = a.message_id
+		       coalesce(a.filename, ''), coalesce(pa.text, ''), coalesce(a.source_path, '')` + missingFrom + `
 		LEFT JOIN parsed pa ON pa.message_id = m.id
-		LEFT JOIN contacts ct ON ct.source_id = m.source_id AND ct.username = m.chat
-		LEFT JOIN chat_prefs p ON p.source_id = m.source_id AND p.chat = m.chat
-		WHERE ` + strings.Join(conds, " AND ") + `
-		ORDER BY m.time DESC, m.id DESC` + limitSQL
+		WHERE ` + where + `
+		ORDER BY ` + order + limitSQL
 	rows, err := v.DB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -453,6 +566,17 @@ func (v *Vault) MissingAttachments(ctx context.Context, role, chatFilter string,
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// CountMissing counts the attachments, and the chats they are in, that
+// MissingAttachments would list without a limit.
+func (v *Vault) CountMissing(ctx context.Context, f MissingFilter) (MissingTotals, error) {
+	where, args := f.where()
+	var t MissingTotals
+	err := v.DB.QueryRowContext(ctx, `
+		SELECT count(*), count(DISTINCT m.source_id || ':' || m.chat)`+missingFrom+`
+		WHERE `+where, args...).Scan(&t.Items, &t.Chats)
+	return t, err
 }
 
 // storedAttachmentsForRange loads all stored attachments for a chat time range,

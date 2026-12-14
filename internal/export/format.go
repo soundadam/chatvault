@@ -13,22 +13,22 @@ import (
 )
 
 type writer struct {
-	w        *bufio.Writer
-	format   string
-	chat     *vault.Chat
-	vaultDir string
-	outDir   string
-	day      string
-	n        int
+	w      *bufio.Writer
+	format string
+	chat   *vault.Chat
+	outDir string
+	assets *assets
+	day    string
+	n      int
 }
 
-func newWriter(w io.Writer, format string, c *vault.Chat, vaultDir, outPath string) *writer {
+func newWriter(w io.Writer, format string, c *vault.Chat, a *assets, outPath string) *writer {
 	return &writer{
-		w:        bufio.NewWriterSize(w, 64<<10),
-		format:   format,
-		chat:     c,
-		vaultDir: vaultDir,
-		outDir:   filepath.Dir(outPath),
+		w:      bufio.NewWriterSize(w, 64<<10),
+		format: format,
+		chat:   c,
+		outDir: filepath.Dir(outPath),
+		assets: a,
 	}
 }
 
@@ -41,6 +41,17 @@ type exportAttachment struct {
 	SHA256    string `json:"sha256,omitempty"`
 	Path      string `json:"path"`
 	VaultPath string `json:"vault_path,omitempty"`
+	// PlayablePath links a playable copy of a voice note, when the target
+	// asks for one (Config.Voice) and it could be made.
+	PlayablePath string `json:"playable_path,omitempty"`
+}
+
+// link is what a person-facing file points at: the playable copy if any.
+func (a exportAttachment) link() string {
+	if a.PlayablePath != "" {
+		return a.PlayablePath
+	}
+	return a.Path
 }
 
 // line is one message in a jsonl or json file.
@@ -69,11 +80,9 @@ func (w *writer) entry(e *vault.Entry, name string, fromMe bool) error {
 	}
 }
 
-func (w *writer) resolveAttachmentPath(relVaultPath string) string {
-	if relVaultPath == "" {
-		return ""
-	}
-	abs := filepath.Join(w.vaultDir, filepath.FromSlash(relVaultPath))
+// linkTo is how the file being written links the file at abs: relative to
+// its own folder.
+func (w *writer) linkTo(abs string) string {
 	if w.outDir != "" {
 		if rel, err := filepath.Rel(w.outDir, abs); err == nil {
 			return filepath.ToSlash(rel)
@@ -91,16 +100,26 @@ func (w *writer) exportAttachments(atts []vault.Attachment) []exportAttachment {
 		if a.RelPath == "" {
 			continue
 		}
-		out = append(out, exportAttachment{
+		abs, ok := w.assets.place(a.RelPath, cloneRel(a))
+		if !ok {
+			continue
+		}
+		ea := exportAttachment{
 			Role:      a.Role,
 			Variant:   a.Variant,
 			Filename:  a.Filename,
 			Ext:       a.Ext,
 			Size:      a.Size,
 			SHA256:    a.SHA256,
-			Path:      w.resolveAttachmentPath(a.RelPath),
+			Path:      w.linkTo(abs),
 			VaultPath: a.RelPath,
-		})
+		}
+		if p := w.assets.playableVoice(a); p != "" {
+			if abs, ok := w.assets.place(p, hashedAssetRel(a.SHA256, w.assets.voice)); ok {
+				ea.PlayablePath = w.linkTo(abs)
+			}
+		}
+		out = append(out, ea)
 	}
 	return out
 }
@@ -200,7 +219,7 @@ func (w *writer) formatTextWithAttachments(e *vault.Entry, md bool) string {
 	if !md {
 		var paths []string
 		for _, a := range atts {
-			paths = append(paths, a.Path)
+			paths = append(paths, a.link())
 		}
 		return e.Text + " (" + strings.Join(paths, ", ") + ")"
 	}
@@ -241,7 +260,7 @@ func (w *writer) formatTextWithAttachments(e *vault.Entry, md bool) string {
 		}
 	case "voice":
 		if a, ok := byRole["voice"]; ok {
-			return fmt.Sprintf("%s ([音频](<%s>))", e.Text, a.Path)
+			return fmt.Sprintf("%s ([音频](<%s>))", e.Text, a.link())
 		}
 	}
 

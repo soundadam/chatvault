@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"io"
+	"os/exec"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/vault"
 )
 
 func (app *App) newMediaCommand() *cobra.Command {
@@ -111,31 +115,64 @@ func (app *App) mediaStatus(ctx context.Context, role string, top int) error {
 
 func (app *App) newMediaMissingCommand() *cobra.Command {
 	var (
-		role    string
-		chat    string
-		pending bool
-		top     int
-		asCSV   bool
+		f            vault.MissingFilter
+		since, until string
+		asCSV        bool
 	)
 	cmd := &cobra.Command{
 		Use:   "missing",
 		Short: "List missing attachments so you know what to re-download or migrate",
+		Long: `missing lists attachments that were not on this Mac when media were last
+synced (never downloaded, or cleared from WeChat's cache), newest first. After
+opening them in WeChat so it downloads them, run
+` + "`chatvault media sync --rescan --export`" + ` to archive them.`,
 		Example: `  # list the newest 50 missing files (PDFs, docs, etc.)
   chatvault media missing --role file --top 50
+
+  # what group chats lost in October 2026, chat by chat
+  chatvault media missing --kind group --since 2026-10-01 --until 2026-10-31 --sort chat
 
   # export all missing files for a specific chat as CSV
   chatvault media missing --role file --chat 家人群 --top 0 --csv > missing.csv`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			f.Role = strings.ToLower(strings.TrimSpace(f.Role))
+			f.Chat = strings.TrimSpace(f.Chat)
+			f.Kind = strings.ToLower(strings.TrimSpace(f.Kind))
+			if f.Kind != "" && !slices.Contains(chatKinds, f.Kind) {
+				return fmt.Errorf("unknown --kind %q (want %s)", f.Kind, strings.Join(chatKinds, ", "))
+			}
+			if f.Sort != "time" && f.Sort != "chat" {
+				return fmt.Errorf("unknown --sort %q (want time or chat)", f.Sort)
+			}
+			var err error
+			if f.Since, err = parseDay("--since", since, 0); err != nil {
+				return err
+			}
+			if f.Until, err = parseDay("--until", until, 1); err != nil {
+				return err
+			}
+			if f.Since != 0 && f.Until != 0 && f.Since >= f.Until {
+				return fmt.Errorf("--since %s is after --until %s", since, until)
+			}
 			v, err := app.open(false)
 			if err != nil {
 				return err
 			}
 			defer v.Close()
-			rows, err := v.MissingAttachments(cmd.Context(), strings.ToLower(strings.TrimSpace(role)), strings.TrimSpace(chat), pending, top)
+			rows, err := v.MissingAttachments(cmd.Context(), f)
 			if err != nil {
 				return err
 			}
+			tot, err := v.CountMissing(cmd.Context(), f)
+			if err != nil {
+				return err
+			}
+			what := "missing"
+			if f.IncludePending {
+				what = "missing or pending"
+			}
+			summary := fmt.Sprintf("%d %s in %d chats", tot.Items, what, tot.Chats)
 			if asCSV {
 				cw := csv.NewWriter(app.Out)
 				_ = cw.Write([]string{"time", "chat_name", "chat", "role", "status", "filename", "text"})
@@ -146,7 +183,12 @@ func (app *App) newMediaMissingCommand() *cobra.Command {
 					})
 				}
 				cw.Flush()
-				return cw.Error()
+				if err := cw.Error(); err != nil {
+					return err
+				}
+				// stdout stays pure CSV.
+				fmt.Fprintf(app.Err, "%s (%d rows written)\n", summary, len(rows))
+				return nil
 			}
 			if len(rows) == 0 {
 				fmt.Fprintln(app.Out, "No matching missing attachments.")
@@ -166,15 +208,44 @@ func (app *App) newMediaMissingCommand() *cobra.Command {
 					time.Unix(r.Time, 0).Format("2006-01-02 15:04"),
 					r.ChatName, r.Role, r.Status, item)
 			}
-			return tw.Flush()
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			fmt.Fprintln(app.Out)
+			if len(rows) < tot.Items {
+				summary += fmt.Sprintf("; showing %d (--top 0 for all)", len(rows))
+			}
+			fmt.Fprintln(app.Out, summary)
+			fmt.Fprintln(app.Out, "open them in WeChat so it downloads them, then `chatvault media sync --rescan --export`")
+			return nil
 		},
 	}
-	cmd.Flags().StringVar(&role, "role", "", "filter by role: file, video, thumb, voice, image")
-	cmd.Flags().StringVar(&chat, "chat", "", "filter by chat name, alias, or username substring")
-	cmd.Flags().BoolVar(&pending, "pending", false, "also include pending attachments waiting for a decoder")
-	cmd.Flags().IntVar(&top, "top", 50, "maximum rows to print (0 for all)")
-	cmd.Flags().BoolVar(&asCSV, "csv", false, "output as CSV")
+	cmd.Flags().StringVar(&f.Role, "role", "", "filter by role: file, video, thumb, voice, image")
+	cmd.Flags().StringVar(&f.Chat, "chat", "", "filter by chat name, alias, or username substring")
+	cmd.Flags().StringVar(&f.Kind, "kind", "", "filter by chat kind: direct, group, official, openim")
+	cmd.Flags().StringVar(&since, "since", "", "only messages on or after this day (YYYY-MM-DD, local time)")
+	cmd.Flags().StringVar(&until, "until", "", "only messages on or before this day (YYYY-MM-DD, local time)")
+	cmd.Flags().StringVar(&f.Sort, "sort", "time", "order: time (newest first) or chat (by chat, newest first within each)")
+	cmd.Flags().BoolVar(&f.IncludePending, "pending", false, "also include pending attachments waiting for a decoder")
+	cmd.Flags().IntVar(&f.Limit, "top", 50, "maximum rows to print (0 for all)")
+	cmd.Flags().BoolVar(&asCSV, "csv", false, "output as CSV (the summary goes to stderr)")
 	return cmd
+}
+
+// chatKinds are the values of chats.kind a filter can ask for.
+var chatKinds = []string{"direct", "group", "official", "openim", "other"}
+
+// parseDay turns a YYYY-MM-DD flag into the Unix time of that day's start,
+// plus days, in local time; empty is 0.
+func parseDay(flag, s string, days int) (int64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(s), time.Local)
+	if err != nil {
+		return 0, fmt.Errorf("%s %q: want a day as YYYY-MM-DD", flag, s)
+	}
+	return d.AddDate(0, 0, days).Unix(), nil
 }
 
 func (app *App) newMediaSyncCommand() *cobra.Command {
@@ -187,7 +258,10 @@ func (app *App) newMediaSyncCommand() *cobra.Command {
 		Short: "Archive local media files, videos, voice and images into the vault",
 		Long: `media sync scans vault messages and copies available local WeChat media
 into the vault's content-addressed media/ directory (instant APFS clones on
-macOS). Use --rescan after downloading older files or images in WeChat.`,
+macOS). Use --rescan after downloading older files or images in WeChat, and
+--upgrade-thumbs after opening images that were archived only as thumbnails:
+an archived image is only ever replaced by a better one (thumb < std < hd),
+and the thumbnail stays in media/.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			v, err := app.open(false)
@@ -202,11 +276,7 @@ macOS). Use --rescan after downloading older files or images in WeChat.`,
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(app.Out, "media     %d stored, %d pending, %d missing (%d checked, %s)\n",
-				rep.Stored, rep.Pending, rep.Missing, rep.Checked, time.Since(t).Round(time.Millisecond))
-			if rep.Errors > 0 {
-				fmt.Fprintf(app.Out, "          %d errors (left pending)\n", rep.Errors)
-			}
+			printMediaReport(app.Out, rep, time.Since(t))
 			if runExp {
 				es, err := pipeline.Export(cmd.Context(), v, p.event)
 				p.clear()
@@ -220,6 +290,42 @@ macOS). Use --rescan after downloading older files or images in WeChat.`,
 	}
 	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username")
 	cmd.Flags().BoolVar(&opt.RescanMedia, "rescan", false, "re-check previously audited missing and pending attachments")
+	cmd.Flags().BoolVar(&opt.UpgradeThumbs, "upgrade-thumbs", false, "replace images archived only as a thumbnail with the standard or HD original when it is now on disk")
 	cmd.Flags().BoolVar(&runExp, "export", false, "update export targets after archiving media")
 	return cmd
+}
+
+// printMediaReport prints the media stage's counts and, when attachments
+// were left pending, why and what to do about it.
+func printMediaReport(w io.Writer, rep pipeline.MediaReport, took time.Duration) {
+	upgraded := ""
+	if rep.Upgraded > 0 {
+		upgraded = fmt.Sprintf(", %d upgraded", rep.Upgraded)
+	}
+	fmt.Fprintf(w, "media     %d stored%s, %d pending, %d missing (%d checked, %s)\n",
+		rep.Stored, upgraded, rep.Pending, rep.Missing, rep.Checked, took.Round(time.Millisecond))
+	if rep.Errors > 0 {
+		fmt.Fprintf(w, "          %d could not be read (left pending; the errors are above)\n", rep.Errors)
+	}
+	if rep.Pending > 0 {
+		for _, l := range pendingMediaHint() {
+			fmt.Fprintf(w, "          %s\n", l)
+		}
+	}
+}
+
+// lookPath finds a program on PATH; a variable so tests choose the answer.
+var lookPath = exec.LookPath
+
+// pendingMediaHint says why images are left pending and how to resolve them.
+// Pending images are on disk but could not be decoded yet: HEVC (WXGF)
+// images need ffmpeg, and newer encrypted images need the image key.
+func pendingMediaHint() []string {
+	var out []string
+	if _, err := lookPath("ffmpeg"); err != nil {
+		out = append(out, "pending images are usually HEVC (WXGF), which needs ffmpeg: `brew install ffmpeg`, then `chatvault media sync`")
+	} else {
+		out = append(out, "pending images could not be decoded yet (newer encrypted images need the image key); open them once in WeChat, then `chatvault media sync --rescan`")
+	}
+	return append(out, "see which: `chatvault media missing --pending`")
 }

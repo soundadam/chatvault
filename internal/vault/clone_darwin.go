@@ -9,9 +9,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// cloneOrCopyFile writes src to dst atomically, preferring an instant APFS
-// clone and falling back to a byte copy on non-APFS volumes.
-func cloneOrCopyFile(src, dst string) error {
+// CloneFile writes src to dst atomically with the given mode, preferring an
+// instant APFS clone (copy-on-write, so changing one never changes the
+// other) and falling back to a byte copy on other volumes.
+func CloneFile(src, dst string, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(dst), ".media-*.tmp")
 	if err != nil {
 		return err
@@ -26,7 +27,7 @@ func cloneOrCopyFile(src, dst string) error {
 			return err
 		}
 	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
+	if err := os.Chmod(tmp, mode); err != nil {
 		os.Remove(tmp)
 		return err
 	}

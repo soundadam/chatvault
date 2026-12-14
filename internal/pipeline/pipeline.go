@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sync"
@@ -51,6 +52,9 @@ type Options struct {
 	NoMedia bool
 	// RescanMedia re-checks previously audited missing/pending media rows.
 	RescanMedia bool
+	// UpgradeThumbs looks again at images archived only as a thumbnail and
+	// archives the standard or HD original instead when it is now on disk.
+	UpgradeThumbs bool
 	// ImageDecoder optionally decodes platform-specific image assets.
 	ImageDecoder wechat.AssetDecoder
 	// NoExport skips the export stage.
@@ -65,8 +69,10 @@ type MediaReport struct {
 	Stored  int
 	Pending int
 	Missing int
-	Changed int
-	Errors  int
+	// Upgraded counts thumbnail images replaced by a better variant.
+	Upgraded int
+	Changed  int
+	Errors   int
 }
 
 // Report is the outcome of a sync.
@@ -81,6 +87,33 @@ type Report struct {
 	Exports   []export.Result
 	Backups   []backup.Result
 	Durations map[string]time.Duration
+}
+
+// EssentialDB reports whether sync reads the database at rel (relative to the
+// account's db_storage): the contacts, the message shards, and the hardlink
+// and media_* databases media archiving looks files and voice notes up in.
+// Any other database is auxiliary: one no key opens costs nothing.
+func EssentialDB(rel string) bool {
+	switch rel = filepath.ToSlash(rel); rel {
+	case "contact/contact.db", "hardlink/hardlink.db":
+		return true
+	}
+	return shardDB.MatchString(rel)
+}
+
+// shardDB matches the numbered message and media shards, not look-alikes
+// such as message/message_resource.db.
+var shardDB = regexp.MustCompile(`^message/(message|media)_\d+\.db$`)
+
+// FailedEssential are the failed databases sync reads from; their data is
+// not in this sync.
+func (r *Report) FailedEssential() []string {
+	return slices.DeleteFunc(slices.Clone(r.Failed), func(s string) bool { return !EssentialDB(s) })
+}
+
+// FailedAuxiliary are the failed databases sync does not read.
+func (r *Report) FailedAuxiliary() []string {
+	return slices.DeleteFunc(slices.Clone(r.Failed), EssentialDB)
 }
 
 // KeysPath is where a source's database keys live.
@@ -126,7 +159,13 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 
 	t := time.Now()
 	rep.Changed, rep.Failed, err = wechat.Prepare(ctx, acct, p, st, keys, func(e wechat.Event) {
-		progress(Event{Stage: StageDecrypt, Item: e.DB, Done: e.Done, Total: e.Total, Err: e.Err})
+		ev := Event{Stage: StageDecrypt, Item: e.DB, Done: e.Done, Total: e.Total, Err: e.Err}
+		if ev.Err != nil && !EssentialDB(e.DB) {
+			// Sync reads nothing from it; the report sums such databases
+			// up on one line instead of warning about each, every sync.
+			ev.Err = nil
+		}
+		progress(ev)
 	})
 	if serr := st.Save(p.State); err == nil {
 		err = serr
@@ -166,7 +205,7 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 
 	if !opt.NoMedia {
 		t = time.Now()
-		rep.Media, err = syncMediaForAccount(ctx, v, src, acct, p.Plain, opt.RescanMedia, opt.ImageDecoder, progress)
+		rep.Media, err = syncMediaForAccount(ctx, v, src, acct, p.Plain, opt, progress)
 		rep.Durations[StageMedia] = time.Since(t)
 		if err != nil {
 			return rep, err
@@ -333,18 +372,26 @@ func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(E
 		return MediaReport{}, err
 	}
 	plainDir := filepath.Join(v.SourceDir("wechat", acct.ID()), "plain")
-	return syncMediaForAccount(ctx, v, src, acct, plainDir, opt.RescanMedia, opt.ImageDecoder, progress)
+	return syncMediaForAccount(ctx, v, src, acct, plainDir, opt, progress)
 }
 
 func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, acct wechat.Account,
-	plainDir string, rescan bool, dec wechat.AssetDecoder, progress func(Event)) (MediaReport, error) {
+	plainDir string, opt Options, progress func(Event)) (MediaReport, error) {
 	var rep MediaReport
+	dec := opt.ImageDecoder
 	if dec == nil {
 		dec = datcodec.New(acct)
 	}
-	cands, err := v.PendingMedia(ctx, src.ID, rescan, dec != nil)
+	cands, err := v.PendingMedia(ctx, src.ID, opt.RescanMedia, dec != nil)
 	if err != nil {
 		return rep, err
+	}
+	if opt.UpgradeThumbs {
+		thumbs, err := v.UpgradableImages(ctx, src.ID)
+		if err != nil {
+			return rep, err
+		}
+		cands = append(cands, thumbs...)
 	}
 	if len(cands) == 0 {
 		return rep, nil
@@ -371,9 +418,10 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 	workers := min(max(runtime.NumCPU(), 1), 8, total)
 
 	type mediaResult struct {
-		kind string
-		atts []vault.Attachment
-		err  error
+		kind    string
+		upgrade bool
+		atts    []vault.Attachment
+		err     error
 	}
 
 	workCtx, cancel := context.WithCancel(ctx)
@@ -391,7 +439,7 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 				}
 				atts, err := idx.Resolve(workCtx, v, c, dec)
 				select {
-				case results <- mediaResult{kind: c.Kind, atts: atts, err: err}:
+				case results <- mediaResult{kind: c.Kind, upgrade: c.StoredVariant != "", atts: atts, err: err}:
 				case <-workCtx.Done():
 					return
 				}
@@ -433,7 +481,11 @@ func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, 
 		for _, a := range r.atts {
 			switch a.Status {
 			case vault.MediaStored:
-				rep.Stored++
+				if r.upgrade {
+					rep.Upgraded++
+				} else {
+					rep.Stored++
+				}
 			case vault.MediaPending:
 				rep.Pending++
 			case vault.MediaMissing:
