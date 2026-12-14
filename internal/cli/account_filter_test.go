@@ -244,3 +244,52 @@ func exportedChats(t *testing.T, dir string) map[string]bool {
 // folded is s with its whitespace, such as the wrapping of an error box,
 // folded to single spaces.
 func folded(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func TestSearchAndBulkHideAccountFilter(t *testing.T) {
+	dir := t.TempDir()
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTwoAccounts(t, v)
+	v.Close()
+
+	// Search across all accounts shows ACCOUNT column and hits from both.
+	out := mustRun(t, dir, "", "search", "hi from")
+	if !strings.Contains(out, "ACCOUNT") || !strings.Contains(out, "wxid_a_1111") || !strings.Contains(out, "wxid_b_2222") {
+		t.Fatalf("multi-account search:\n%s", out)
+	}
+	// Narrowing with --account (by self username) filters hits and drops ACCOUNT column.
+	out = mustRun(t, dir, "", "search", "hi from", "--account", "wxid_a")
+	if strings.Contains(out, "ACCOUNT") || strings.Contains(out, "GroupB") || !strings.Contains(out, "OnlyA") {
+		t.Fatalf("search --account wxid_a:\n%s", out)
+	}
+	// --chat Shared is ambiguous without --account, resolved with it.
+	if code, _, errOut := runCLI(dir, "", "search", "hi from", "--chat", "Shared"); code == 0 || !strings.Contains(errOut, "--account") {
+		t.Fatalf("ambiguous search --chat: code %d err %q", code, errOut)
+	}
+	out = mustRun(t, dir, "", "search", "hi from", "--chat", "Shared", "--account", "wxid_b")
+	if !strings.Contains(out, "hi from wxid_shared") {
+		t.Fatalf("search --chat Shared --account wxid_b:\n%s", out)
+	}
+
+	// Bulk chat hide/unhide respects --account.
+	out = mustRun(t, dir, "", "chat", "hide", "--kind", "direct", "--account", "wxid_a")
+	if !strings.Contains(out, "Hidden 2 chats") {
+		t.Fatalf("chat hide --account wxid_a:\n%s", out)
+	}
+	// Account B's Shared direct chat stays visible.
+	out = mustRun(t, dir, "", "chats", "--account", "wxid_b")
+	if !strings.Contains(out, "Shared") || !strings.Contains(out, "GroupB") {
+		t.Fatalf("account B chats affected by hiding A:\n%s", out)
+	}
+	out = mustRun(t, dir, "", "chats", "--account", "wxid_a")
+	if strings.Contains(out, "OnlyA") || strings.Contains(out, "Shared") {
+		t.Fatalf("account A direct chats should be hidden:\n%s", out)
+	}
+	mustRun(t, dir, "", "chat", "unhide", "--kind", "direct", "--account", "wxid_a")
+	out = mustRun(t, dir, "", "chats", "--account", "wxid_a")
+	if !strings.Contains(out, "OnlyA") {
+		t.Fatalf("chat unhide --account wxid_a:\n%s", out)
+	}
+}

@@ -67,6 +67,7 @@ func (app *App) newChatVisibilityCommand(hide bool) *cobra.Command {
 		verb, undo = "unhide", "hide"
 	}
 	var sel chatSelector
+	var scope accountScope
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   verb + " --kind K | --match WORDS | --max-messages N",
@@ -95,10 +96,14 @@ and --dry-run shows what would change without changing it.`, strings.ToUpper(ver
 				return err
 			}
 			defer v.Close()
+			if err := scope.load(ctx, v); err != nil {
+				return err
+			}
 			chats, err := v.Chats(ctx)
 			if err != nil {
 				return err
 			}
+			chats = scope.chats(chats)
 			var history map[vault.PrefID][]string
 			if strings.TrimSpace(sel.match) != "" {
 				if history, err = v.NameHistory(ctx); err != nil {
@@ -117,9 +122,16 @@ and --dry-run shows what would change without changing it.`, strings.ToUpper(ver
 			}
 			if len(change) > 0 {
 				tw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "NAME\tKIND\tMESSAGES\tCHAT")
-				for _, c := range change {
-					fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", c.Name(), c.Kind, c.Count, c.Chat)
+				if scope.multi() {
+					fmt.Fprintln(tw, "ACCOUNT\tNAME\tKIND\tMESSAGES\tCHAT")
+					for _, c := range change {
+						fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", scope.label(c.SourceID), c.Name(), c.Kind, c.Count, c.Chat)
+					}
+				} else {
+					fmt.Fprintln(tw, "NAME\tKIND\tMESSAGES\tCHAT")
+					for _, c := range change {
+						fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", c.Name(), c.Kind, c.Count, c.Chat)
+					}
 				}
 				if err := tw.Flush(); err != nil {
 					return err
@@ -148,5 +160,6 @@ and --dry-run shows what would change without changing it.`, strings.ToUpper(ver
 	f.StringVar(&sel.match, "match", "", "words that must all appear in the chat's names, folder or username (case-insensitive)")
 	f.IntVar(&sel.maxMessages, "max-messages", 0, "only chats with at most this many messages")
 	f.BoolVarP(&dryRun, "dry-run", "n", false, "show what would change and change nothing")
+	scope.flag(cmd)
 	return cmd
 }

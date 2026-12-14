@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,7 +94,7 @@ func (s *searchScreen) split(m *uiModel) split { w, _ := m.size(); return splitB
 // open runs the search again, as a sync may have added messages; with no
 // query yet, the input takes the keys.
 func (s *searchScreen) open(m *uiModel) tea.Cmd {
-	if strings.TrimSpace(s.input.Value()) == "" {
+	if strings.TrimSpace(s.input.Value()) == "" && s.role == 0 {
 		return s.focusInput()
 	}
 	return s.run(m)
@@ -105,16 +106,16 @@ func (m *uiModel) openSearch() tea.Cmd {
 	return tea.Batch(m.switchTo(scrSearch), s.focusInput())
 }
 
-// request names what the hits are for: the query and the filters.
-func (s *searchScreen) request() string {
-	return fmt.Sprintf("%s|%d|%d|%v", strings.Join(s.terms(), " "), s.kind, s.role, s.hidden)
+// request names what the hits are for: the query, filters and account.
+func (s *searchScreen) request(m *uiModel) string {
+	return fmt.Sprintf("%s|%d|%d|%v|%d", strings.Join(s.terms(), " "), s.kind, s.role, s.hidden, m.acct.only)
 }
 
 // run starts the search now.
 func (s *searchScreen) run(m *uiModel) tea.Cmd {
 	s.seq++
-	s.ran = s.request()
-	q := vault.SearchQuery{Query: s.input.Value(), Role: mediaRoles[s.role], IncludeHidden: s.hidden, Limit: searchLimit}
+	s.ran = s.request(m)
+	q := vault.SearchQuery{Query: s.input.Value(), SourceID: m.acct.only, Role: mediaRoles[s.role], IncludeHidden: s.hidden, Limit: searchLimit}
 	if k := searchKinds[s.kind]; k != "" {
 		q.ChatKinds = []string{k}
 	}
@@ -265,6 +266,19 @@ func (m *uiModel) jumpTo(h vault.SearchHit) tea.Cmd {
 	if c.Hidden {
 		m.view.hidden = true // so the list shows it
 	}
+	if !m.view.allows(c.Kind, c.Hidden, c.Count) {
+		k := c.Kind
+		if !slices.Contains(m.view.kinds, k) {
+			k = "other"
+		}
+		delete(m.view.off, k)
+		if m.view.min > c.Count {
+			m.view.min = 0
+		}
+	}
+	if !m.acct.has(c.SourceID) {
+		m.acct.only = 0
+	}
 	m.filter.Blur()
 	m.input.Blur()
 	m.filter.SetValue("")
@@ -310,7 +324,7 @@ func (s *searchScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		switch k.String() {
 		case "enter", "esc", "tab", "down":
 			s.blurInput()
-			if s.ran != s.request() {
+			if s.ran != s.request(m) {
 				return s.run(m)
 			}
 			return nil
@@ -459,13 +473,13 @@ func (s *searchScreen) listPanel(m *uiModel, w, h int) string {
 		if in < 60 {
 			date = time.Unix(hit.Time, 0).Format("01-02 ")
 		}
-		lines = append(lines, tui.Row(th, left, date, in, sel, th.MutedStyle()))
+		lines = append(lines, tui.Row(th, left, m.acct.tag(hit.SourceID)+date, in, sel, th.MutedStyle()))
 	}
 	info := ""
 	if len(s.hits) > s.rows(m) {
 		info = fmt.Sprintf("%d/%d", s.cursor+1, len(s.hits))
 	}
-	return tui.Panel{Title: "Search", Info: info, Lines: lines, Focused: true, Accent: th.Accent(scrSearch)}.Render(th, w, h)
+	return tui.Panel{Title: "Search" + m.acct.title(), Info: info, Lines: lines, Focused: true, Accent: th.Accent(scrSearch)}.Render(th, w, h)
 }
 
 // previewPanel is the selected hit's day, the hit marked.

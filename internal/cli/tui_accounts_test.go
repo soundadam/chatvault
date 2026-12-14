@@ -33,7 +33,7 @@ func twoAccountModel(t *testing.T, w, h int) (*uiModel, vault.Source, vault.Sour
 
 func TestUISingleAccountHasNoSelector(t *testing.T) {
 	m := testModel(t)
-	for _, scr := range []string{"1", "2", "3", "4"} {
+	for _, scr := range []string{"1", "2", "3", "4", "5"} {
 		press(m, scr)
 		got := plain(m)
 		for _, no := range []string{"all accounts", "A account", "· acct", "Accounts"} {
@@ -126,6 +126,34 @@ func TestUIAccountSelector(t *testing.T) {
 		t.Fatalf("media of all accounts: %d items\n%s", len(ms.items), plain(m))
 	}
 	checkFits(t, m)
+
+	// Search follows the account selector and jumpTo reveals filtered kinds.
+	press(m, "5")
+	ss := m.screens[scrSearch].(*searchScreen)
+	ss.input.SetValue("hi from")
+	press(m, "enter")
+	if len(ss.hits) != 4 || !strings.Contains(plain(m), "Search · all accounts") || !strings.Contains(plain(m), "wxid_a ") {
+		t.Fatalf("search of all accounts: %d hits\n%s", len(ss.hits), plain(m))
+	}
+	checkFits(t, m)
+	press(m, "A")
+	if len(ss.hits) != 2 || !strings.Contains(plain(m), "Search · wxid_a_1111") {
+		t.Fatalf("search of account A: %d hits\n%s", len(ss.hits), plain(m))
+	}
+	for _, h := range ss.hits {
+		if h.SourceID != a.ID {
+			t.Fatalf("search of account A returned source %d", h.SourceID)
+		}
+	}
+	// Turn off direct chats in Chats filter pills, then jump from Search to a direct chat.
+	m.view.off = map[string]bool{"direct": true}
+	press(m, "enter")
+	if m.active != scrChats || m.chat == nil || m.view.off["direct"] {
+		t.Fatalf("jumpTo should clear blocked kind: screen %d chat %+v off %v", m.active, m.chat, m.view.off)
+	}
+	if c := m.selected(); c == nil || c.Chat != m.chat.Chat {
+		t.Fatalf("jumpTo list cursor on %+v, want %s", c, m.chat.Chat)
+	}
 
 	// The guide names A.
 	m.guide = true
