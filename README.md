@@ -64,7 +64,7 @@ chatvault keys extract
 # 复制、解密、合并、解析、归档本地媒体、导出
 chatvault sync
 
-# 单独归档本地媒体与审计缺失附件（文件、视频、语音等）
+# 单独归档本地媒体与审计缺失附件（文件、视频、语音、图片）
 chatvault media status
 chatvault media missing --role file --top 50
 chatvault media sync --rescan --export
@@ -97,7 +97,7 @@ chatvault export                         # 只重写有变化的文件
 ```
 ~/Documents/ChatVault/
   vault.sqlite                  # 唯一的真相
-  media/<sha256前2位>/...       # 按内容哈希去重归档的文件、视频、语音等媒体
+  media/<sha256前2位>/...       # 按内容哈希去重归档的文件、视频、语音与图片
   sources/wechat/<账号>/        # 快照、解密副本、state.json、keys.json（0600）
   export/md/<文件夹>/<聊天 ID>/2026-10.md
   export/jsonl/...              # 每个导出目标还有 chats.json 索引

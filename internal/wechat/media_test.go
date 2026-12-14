@@ -56,11 +56,15 @@ func TestPackedInfoParsers(t *testing.T) {
 }
 
 type stubDecoder struct {
+	fn      func(srcPath string) ([]byte, string, error)
 	payload []byte
 	ext     string
 }
 
-func (s stubDecoder) DecodeImage(_ string) ([]byte, string, error) {
+func (s stubDecoder) DecodeImage(_ context.Context, srcPath string) ([]byte, string, error) {
+	if s.fn != nil {
+		return s.fn(srcPath)
+	}
 	return s.payload, s.ext, nil
 }
 
@@ -99,6 +103,7 @@ func TestMediaIndexResolve(t *testing.T) {
 	iStem := "1111aaaa2222bbbb3333cccc4444dddd"
 	mustWrite("msg/attach/"+md5Hex(chat)+"/"+mo+"/Img/"+iStem+".dat", []byte("std-img"))
 	mustWrite("msg/attach/"+md5Hex(chat)+"/"+mo+"/Img/"+iStem+"_h.dat", []byte("hd-img"))
+	mustWrite("msg/attach/"+md5Hex(chat)+"/"+mo+"/Img/"+iStem+"_t.dat", []byte("thumb-img"))
 
 	// Create hardlink.db.
 	hlPath := filepath.Join(plainDir, "hardlink", "hardlink.db")
@@ -261,5 +266,53 @@ func TestMediaIndexResolve(t *testing.T) {
 	}
 	if imgAtt.Status != vault.MediaStored || imgAtt.Ext != "jpg" || imgAtt.Variant != "hd" {
 		t.Fatalf("decoded image attachment = %+v", imgAtt)
+	}
+
+	// Verify empty HD placeholder falls back to std, and empty HD+std falls back to thumb.
+	for _, c := range cands2 {
+		if c.Kind != "image" {
+			continue
+		}
+		gotStd, err := idx.Resolve(ctx, v, c, stubDecoder{
+			fn: func(srcPath string) ([]byte, string, error) {
+				if filepath.Base(srcPath) == iStem+"_h.dat" {
+					return nil, "", ErrAssetEmpty
+				}
+				return []byte("std-jpg"), "jpg", nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotStd[0].Status != vault.MediaStored || gotStd[0].Variant != "std" {
+			t.Fatalf("fallback attachment = %+v, want stored std", gotStd[0])
+		}
+
+		gotThumb, err := idx.Resolve(ctx, v, c, stubDecoder{
+			fn: func(srcPath string) ([]byte, string, error) {
+				if filepath.Base(srcPath) != iStem+"_t.dat" {
+					return nil, "", ErrAssetEmpty
+				}
+				return []byte("thumb-jpg"), "jpg", nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotThumb[0].Status != vault.MediaStored || gotThumb[0].Variant != "thumb" {
+			t.Fatalf("fallback attachment = %+v, want stored thumb", gotThumb[0])
+		}
+
+		gotMiss, err := idx.Resolve(ctx, v, c, stubDecoder{
+			fn: func(string) ([]byte, string, error) {
+				return nil, "", ErrAssetEmpty
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotMiss[0].Status != vault.MediaMissing {
+			t.Fatalf("all-empty attachment = %+v, want missing", gotMiss[0])
+		}
 	}
 }

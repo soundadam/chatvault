@@ -184,7 +184,7 @@ func (app *App) newMediaSyncCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Archive local media files, videos and voice into the vault",
+		Short: "Archive local media files, videos, voice and images into the vault",
 		Long: `media sync scans vault messages and copies available local WeChat media
 into the vault's content-addressed media/ directory (instant APFS clones on
 macOS). Use --rescan after downloading older files or images in WeChat.`,
