@@ -1,0 +1,78 @@
+# chatvault guide
+
+chatvault keeps the user's WeChat and QQ messages in one append-only SQLite
+vault. This server only reads it: nothing you call can change, delete or
+re-sync anything. It is the user's private correspondence: quote only what the
+question needs.
+
+## Workflow
+
+1. **Who** — when a person is named, call `find_contacts` with the name (or
+   part of it). Check `name`, `alias`, `remark`, `nickname`, `platform_id`,
+   `tags`, `note` and `shared_groups` to be sure it is the right person; one
+   person may appear under several usernames or accounts (`also_as`), or only
+   as a speaker in groups (`kind: member`). If several people fit, say so and
+   ask, or check each.
+2. **Where** — `search_messages` finds anchor messages: every term must occur
+   (substring, case-insensitive; Chinese works with short terms too). Narrow
+   with `sender` (a username from step 1, or `me`), `chat`, `source_id`,
+   `since`/`until`, `msg_kinds`, `role` (image, video, file, voice) or
+   `has_media`. Results are newest first.
+3. **Context** — `get_messages` with `around_message_id` (and `before`/`after`)
+   reads the conversation around an anchor. For a period use `month`
+   (YYYY-MM) or `since`/`until`; with none, it returns the latest messages.
+   Follow `has_earlier`/`has_later`/`next_offset` only as far as needed.
+4. **Files** — a message's `attachments` list ids; `get_attachment` describes
+   one and, if it is archived in the vault, gives `local_path`.
+
+`list_chats` browses conversations (filter by kind, folder, name);
+`list_sources` lists the imported accounts.
+
+## Keeping output small
+
+- Every list is paged: `limit` (max 100) and `offset`; `has_more` and
+  `next_offset` say whether there is more.
+- Message text is cut to `max_chars` (default 500, max 4000) and then marked
+  `truncated: true`; ask again with a larger `max_chars` only for messages you
+  need in full.
+- Prefer several narrow searches to one broad one; never page through a whole
+  chat to answer a question.
+
+## Citing
+
+Cite each message you rely on as platform, chat name, local time and sender,
+for example: `WeChat · 项目群 · 2026-03-10 09:12 · 张三: …`. A message with
+`recalled: true` was recalled (unsent) by its sender; the vault kept it. Mark
+it `[recalled]` whenever you quote or rely on it. `self: true` means the user
+sent it.
+
+## Conventions
+
+- Times in results are local ISO 8601 (`time`) and unix seconds (`ts`).
+  Arguments take ISO 8601 (`2026-03-10`, `2026-03-10T09:00`,
+  `2026-03-10T09:00:00+08:00`, `2026-03`) or unix seconds. `since` is
+  inclusive, `until` exclusive; a date-only `until` includes that whole day.
+- Chat kinds: `direct`, `group`, `official` (official accounts), `openim`,
+  `other`. Message kinds include `text`, `image`, `voice`, `video`, `file`,
+  `link`, `quote`, `system`.
+- `chat` arguments accept the chat's username or its exact display name or
+  alias; an ambiguous name returns the candidates — pass `source_id` and the
+  username.
+- Hidden chats (hidden by the user) are left out unless `include_hidden` is
+  true. Set it only when the user asks about such a chat.
+
+## Read-only SQL views
+
+For questions the tools cannot answer, the vault has stable read-only views
+(open `vault.sqlite` read-only, e.g. `sqlite3 'file:vault.sqlite?mode=ro'`):
+
+- `v_sources(id, platform, account, self, chat_count, message_count, last_run_at)`
+- `v_chats(source_id, platform, account, chat, kind, display_name, alias,
+  contact_name, folder, hidden, tags, note, message_count, first_time, last_time)`
+- `v_messages(id, source_id, platform, account, chat, chat_kind, time, sender,
+  sender_name, kind, text, data, recalled)`
+- `v_attachments(id, message_id, source_id, platform, account, chat, role,
+  variant, status, filename, ext, size, rel_path, sha256)`
+
+Times are unix seconds. Never write to the vault, and never read the
+`sources/` directory (it holds account keys and raw platform data).

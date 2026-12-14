@@ -121,6 +121,7 @@ piped, it prints the vault's status. The vault is ~/Documents/ChatVault unless
 		app.newKeysCommand(),
 		app.newCheckCommand(),
 		app.newCacheCommand(),
+		app.newMCPCommand(),
 	)
 	appcli.AddCommands(root, app.Identity)
 	for _, command := range root.Commands() {
