@@ -439,7 +439,7 @@ func (app *App) newChatCommand() *cobra.Command {
 				p.Hidden = &hide
 			}
 			if p == (vault.Pref{}) {
-				return errors.New("nothing to set: give --alias, --folder, --hide or --show")
+				return errors.New("nothing to set: give --alias, --folder, --hide or --show/--unhide")
 			}
 			if err := v.SetPref(ctx, c.SourceID, c.Chat, p); err != nil {
 				return err
@@ -452,9 +452,11 @@ func (app *App) newChatCommand() *cobra.Command {
 	set.Flags().StringVar(&folder, "folder", "", "folder in exports, e.g. family or work/team")
 	set.Flags().BoolVar(&hide, "hide", false, "leave out of lists and exports")
 	set.Flags().BoolVar(&show, "show", false, "undo --hide")
+	set.Flags().BoolVar(&show, "unhide", false, "same as --show")
 	set.MarkFlagsMutuallyExclusive("hide", "show")
+	set.MarkFlagsMutuallyExclusive("hide", "unhide")
 	scope.flag(set)
-	cmd.AddCommand(set)
+	cmd.AddCommand(set, app.newChatVisibilityCommand(true), app.newChatVisibilityCommand(false))
 	return cmd
 }
 

@@ -263,7 +263,7 @@ func (m *uiModel) jumpTo(h vault.SearchHit) tea.Cmd {
 		}
 	}
 	if c.Hidden {
-		m.all = true // so the list shows it
+		m.view.hidden = true // so the list shows it
 	}
 	m.filter.Blur()
 	m.input.Blur()

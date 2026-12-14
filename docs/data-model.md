@@ -7,7 +7,7 @@ writer, so any layer above the first can be thrown away and rebuilt.
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media) | never: only added to |
 | 2 derived | `chats`, `parsed`, `messages_fts`, `search_state` | `sync` (parse, media) | yes, from layer 1 |
-| 3 user | `chat_prefs`, `exports`, `export_files`, `backups` | `chat set`, `contacts set`, `alias import`, `export add`, `backup add`, export and backup runs | no |
+| 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, the TUI's saved views, export and backup runs | no |
 
 The tables and their columns are commented in
 [internal/vault/schema.go](../internal/vault/schema.go).
@@ -125,6 +125,34 @@ chats, names shared by several usernames of a source (alias, else contact
 name, else username, compared ignoring case) and unaliased group speakers;
 `contacts set --reviewed` (or setting an alias) takes a new snapshot.
 
+## View preferences
+
+`ui_prefs` holds what the TUI should show, keyed by view, with the value as
+JSON and `updated_at` in unix seconds. Two keys are written today, both by
+`d` (save as default) in the filter pills that `F` opens:
+
+| key | screen |
+|---|---|
+| `view.chats` | Chats list |
+| `view.contacts` | Contacts list |
+
+```json
+{"off": ["official", "openim"], "hidden": true, "min_messages": 2}
+```
+
+`off` lists the chat kinds left out (`direct`, `group`, `official`, `openim`,
+`other`, and in Contacts `member`, the group-only speakers), lowercased,
+sorted, without repeats. `hidden` is present only when the user chose to show
+or leave out hidden rows; when absent, Chats leaves them out and Contacts shows
+them. `min_messages` drops chats with fewer messages. A missing row, or JSON
+the reader cannot parse, means "show everything", so a filter can always be
+undone with `a` then `d`, or by deleting the row.
+
+A view only filters what is listed: it never writes to `chat_prefs`, so it does
+not move `updated_at` there and no export is rewritten. Backups hash
+`ui_prefs` into the vault's state, so saving a view makes the next run take a
+new copy.
+
 ## Exports
 
 An export target is a row in `exports`: a format, a directory and a config
@@ -181,7 +209,7 @@ every sync or on `chatvault backup`:
 
 1. does nothing to `vault.sqlite` if the vault has not changed since the
    target's last copy (schema version, newest run, newest stored attachment,
-   newest pref change, export and backup targets) and that copy is still
+   newest pref change, export and backup targets, saved views) and that copy is still
    there;
 2. otherwise snapshots the vault with `VACUUM INTO`, compresses it with zstd
    and, if the target has recipients, encrypts it with age, to

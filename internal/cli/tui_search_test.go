@@ -182,8 +182,8 @@ func TestUISearchJumpsIntoHiddenChatNarrow(t *testing.T) {
 	}
 	checkFits(t, m)
 	press(m, "enter")
-	if m.active != scrChats || m.chat == nil || m.chat.Chat != "carol" || !m.all {
-		t.Fatalf("jump to hidden: screen %d chat %+v all %v", m.active, m.chat, m.all)
+	if m.active != scrChats || m.chat == nil || m.chat.Chat != "carol" || !m.view.hidden {
+		t.Fatalf("jump to hidden: screen %d chat %+v hidden %v", m.active, m.chat, m.view.hidden)
 	}
 	if c := m.selected(); c == nil || c.Chat != "carol" {
 		t.Fatalf("list cursor on %+v", c)

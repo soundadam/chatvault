@@ -17,6 +17,9 @@ type loadedMsg struct {
 	sources []vault.Source
 	stats   vault.Stats
 	setup   setup
+	history map[vault.PrefID][]string // earlier names, for /
+	view    vault.ViewFilter          // the saved filter pills
+	hasView bool
 	err     error
 }
 
@@ -36,7 +39,14 @@ func (m *uiModel) load() tea.Cmd {
 		if len(chats) == 0 {
 			su = diagnose(ctx, v)
 		}
-		return loadedMsg{chats: chats, sources: srcs, stats: st, setup: su, err: err}
+		msg := loadedMsg{chats: chats, sources: srcs, stats: st, setup: su, err: err}
+		if err == nil {
+			msg.history, msg.err = v.NameHistory(ctx)
+		}
+		if msg.err == nil {
+			msg.view, msg.hasView, msg.err = v.ViewFilter(ctx, vault.ViewChats)
+		}
+		return msg
 	}
 }
 
@@ -47,6 +57,12 @@ func (m *uiModel) loaded(msg loadedMsg) tea.Cmd {
 	}
 	m.chats, m.stats, m.setup = msg.chats, msg.stats, msg.setup
 	m.acct.set(msg.sources)
+	m.view.loadedPref(msg.view, msg.hasView)
+	m.view.hay = make([]string, len(m.chats))
+	for i := range m.chats {
+		c := &m.chats[i]
+		m.view.hay[i] = chatHaystack(c, msg.history[vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}])
+	}
 	m.applyFilter()
 	return m.preview()
 }
@@ -59,12 +75,12 @@ func (m *uiModel) applyFilter() {
 	if m.selectID != "" {
 		keep, m.selectID = m.selectID, ""
 	}
-	q := strings.TrimSpace(m.filter.Value())
+	terms := queryTerms(m.filter.Value())
 	m.shown = m.shown[:0]
 	m.cursor = 0
 	for i := range m.chats {
 		c := &m.chats[i]
-		if (c.Hidden && !m.all) || !matches(c, q) || !m.acct.has(c.SourceID) {
+		if !m.acct.has(c.SourceID) || !m.view.allows(c.Kind, c.Hidden, c.Count) || (i < len(m.view.hay) && !termsMatch(m.view.hay[i], terms)) {
 			continue
 		}
 		if c.Chat == keep && (keepSrc == 0 || c.SourceID == keepSrc) {
@@ -142,8 +158,10 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 		m.mode = modeFilter
 		return m.filter.Focus()
 	case "H":
-		m.all = !m.all
+		m.view.hidden = !m.view.hidden
 		m.applyFilter()
+	case "F":
+		m.view.focus = true
 	case "tab":
 		if !m.chatsSplit().wide {
 			return nil
@@ -167,7 +185,8 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 		if c := m.selected(); c != nil {
 			m.editFor = map[string]string{"a": "alias", "f": "folder"}[msg.String()]
 			m.input.Prompt = m.editFor + ": "
-			m.input.SetValue(map[string]string{"alias": c.Alias, "folder": c.Folder}[m.editFor])
+			// An empty alias starts from the upstream name, as in Contacts.
+			m.input.SetValue(map[string]string{"alias": or(c.Alias, c.ContactName), "folder": c.Folder}[m.editFor])
 			m.input.CursorEnd()
 			m.mode = modeEdit
 			return m.input.Focus()
@@ -239,8 +258,17 @@ func (m *uiModel) updateEdit(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// listHead is how many lines the list pane shows above the chats.
-const listHead = 2
+// listHead is how many lines the list pane shows above the chats: the
+// stats, the filter pills and the search or count.
+const listHead = 3
+
+// filterKey handles a key while the filter pills have the keys.
+func (m *uiModel) filterKey(k tea.KeyPressMsg) tea.Cmd {
+	if m.view.handleKey(m, k.String()) {
+		m.applyFilter()
+	}
+	return m.preview()
+}
 
 // listRows is how many chats the list pane shows.
 func (m *uiModel) listRows() int {
@@ -272,6 +300,12 @@ func (m *uiModel) chatsMouse(e mouseEvent) tea.Cmd {
 		return m.preview()
 	}
 	m.mode = modeList
+	if e.y == 2 { // the filter pills
+		if m.view.click(m.theme, tui.Inner(sp.leftW), e.x-1) {
+			m.applyFilter()
+		}
+		return m.preview()
+	}
 	i := m.listOff() + e.y - 1 - listHead
 	if e.y-1-listHead < 0 || i >= len(m.shown) {
 		return m.preview()
@@ -302,10 +336,8 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 	if m.stats.LastRun > 0 {
 		head += " · synced " + time.Unix(m.stats.LastRun, 0).Format("01-02 15:04")
 	}
-	if m.all {
-		head += " · showing hidden"
-	}
-	lines := []string{" " + tui.Fg(th.Text).Render(head)}
+	pills, _ := m.view.render(th, in, th.Accent(scrChats))
+	lines := []string{" " + tui.Fg(th.Text).Render(head), pills}
 	switch {
 	case m.mode == modeEdit:
 		lines = append(lines, " "+m.input.View())
@@ -351,7 +383,21 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 	if n := len(m.shown); n > rows {
 		info = fmt.Sprintf("%d/%d", m.cursor+1, n)
 	}
-	return tui.Panel{Title: "Chats" + m.acct.title(), Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrChats)}.Render(th, w, h)
+	title := "Chats" + m.acct.title()
+	if m.view.active() || m.filter.Value() != "" {
+		total := len(m.chats)
+		if m.acct.only != 0 {
+			total = 0
+			for i := range m.chats {
+				if m.acct.has(m.chats[i].SourceID) {
+					total++
+				}
+			}
+		}
+		// Say why rows are missing: Chats · direct,group · 312/907
+		title = fmt.Sprintf("%s · %s · %d/%d", title, m.view.summary(), len(m.shown), total)
+	}
+	return tui.Panel{Title: title, Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrChats)}.Render(th, w, h)
 }
 
 // emptyLines say what to do when the vault has no chats yet, wrapped to w.

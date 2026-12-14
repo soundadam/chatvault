@@ -45,7 +45,8 @@ func (app *App) runUI(ctx context.Context) error {
 
 func newUIModel(ctx context.Context, app *App, v *vault.Vault) *uiModel {
 	m := &uiModel{app: app, ctx: ctx, v: v, updater: tuiv2.New(app.Identity), theme: tui.NewTheme(true)}
-	m.filter = newInput("/ ", "name, username or folder")
+	m.filter = newInput("/ ", "words in a name, old name, username or folder")
+	m.view.kindFilter = newChatsFilter()
 	m.input = newInput("", "")
 	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, &overviewScreen{}, newSearchScreen()}
 	return m
@@ -87,7 +88,7 @@ type uiModel struct {
 	chats    []vault.Chat
 	shown    []int // indexes into chats after filtering
 	cursor   int
-	all      bool // include hidden chats
+	view     chatView // the filter pills and what / searches
 	filter   textinput.Model
 	stats    vault.Stats
 	setup    setup // with no chats, what to do first

@@ -85,6 +85,9 @@ func (chatsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	case modeChat:
 		return m.updateChat(k)
 	}
+	if m.view.focus {
+		return m.filterKey(k)
+	}
 	return m.updateList(k)
 }
 
@@ -93,7 +96,7 @@ func (chatsScreen) help(m *uiModel) []tui.Hint {
 	case modeEdit:
 		return []tui.Hint{{Text: "enter save", Rank: 0}, {Text: "esc cancel", Rank: 0}, {Text: "empty clears", Rank: 1}}
 	case modeFilter:
-		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}}
+		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}, {Text: "words AND", Rank: 1}}
 	case modeChat:
 		// With an attachment selected, its keys matter more.
 		scroll, tab, open, reveal := 1, 2, 3, 5
@@ -104,8 +107,11 @@ func (chatsScreen) help(m *uiModel) []tui.Hint {
 			{Text: "enter open", Rank: open}, {Text: "O reveal", Rank: reveal}, {Text: "o export", Rank: 6},
 			{Text: "M rescan media", Rank: 7}, {Text: "esc back", Rank: 0}}
 	}
+	if m.view.focus {
+		return m.view.help()
+	}
 	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "enter open", Rank: 0}, {Text: "o files", Rank: 3},
-		{Text: "/ filter", Rank: 4}, {Text: "a alias", Rank: 5}, {Text: "f folder", Rank: 6}, {Text: "h hide", Rank: 7},
+		{Text: "/ filter", Rank: 4}, {Text: "F kinds", Rank: 4}, {Text: "a alias", Rank: 5}, {Text: "f folder", Rank: 6}, {Text: "h hide", Rank: 7},
 		{Text: "H hidden", Rank: 8}, {Text: "s sync", Rank: 2}, {Text: "M media rescan", Rank: 9}, {Text: "q quit", Rank: 0}}
 }
 
@@ -114,8 +120,9 @@ func (chatsScreen) guide() tui.Section {
 		{Keys: "↑↓ j k", What: "move in the list, scroll in the reader"},
 		{Keys: "enter / tab", What: "open the chat (focus the reader)"},
 		{Keys: "esc", What: "back to the list (clears a selected attachment first)"},
-		{Keys: "/", What: "filter by name, username or folder"},
-		{Keys: "a / f", What: "set the alias / folder"},
+		{Keys: "/", What: "filter: every word must match a name, old name, username or folder"},
+		filterGuide[0], filterGuide[1],
+		{Keys: "a / f", What: "set the alias (starts from the upstream name) / folder"},
 		{Keys: "h / H", What: "hide the chat / show hidden chats"},
 		{Keys: "o", What: "reveal the export file"},
 		{Keys: "[ ]", What: "previous / next month"},

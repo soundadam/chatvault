@@ -199,4 +199,14 @@ CREATE TABLE search_state (
 );
 INSERT INTO search_state (id, upto, complete) SELECT 1, 0, NOT EXISTS (SELECT 1 FROM parsed);
 `,
+	// 6: UI view preferences. The user's saved defaults for the interactive
+	// screen's list filters (see uiprefs.go). They change neither exports nor
+	// chat_prefs.updated_at; backups hash them into their state.
+	`
+CREATE TABLE ui_prefs (
+    key        TEXT PRIMARY KEY,      -- e.g. view.chats, view.contacts
+    value      TEXT NOT NULL,         -- JSON
+    updated_at INTEGER NOT NULL       -- unix seconds of the last change
+);
+`,
 }
