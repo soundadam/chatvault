@@ -1,16 +1,21 @@
 // Package export writes the vault out as files people and tools can read:
-// one file per chat and month, under a folder per chat. Each target remembers
-// the newest run it took in and the files it wrote, so a later export
-// rewrites only the months that changed and removes files it no longer makes.
+// one file per chat and month, under a folder per chat, filed by platform,
+// account and chat kind. Each target remembers the newest run it took in, the
+// parser version of each platform and the files it wrote, so a later export
+// rewrites only the months that changed (or one platform's chats, when its
+// parser moved) and removes files it no longer makes.
 package export
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +29,8 @@ import (
 var Formats = []string{"md", "txt", "jsonl", "json"}
 
 // Config is a target's settings; changing any of them rebuilds the target.
+// Layout and MediaMode keep their defaults empty, so a config saved before
+// either existed reads the same.
 type Config struct {
 	Format string `json:"format"`
 	// Hidden includes chats the user hid.
@@ -39,23 +46,55 @@ type Config struct {
 	// Accounts limits chats to these accounts, each a source's account
 	// directory ID or self username; empty is every account.
 	Accounts []string `json:"accounts,omitempty"`
+	// Platforms limits chats to these platforms (wechat, qq, ...); empty is
+	// every platform.
+	Platforms []string `json:"platforms,omitempty"`
+	// Layout is how chat folders are filed: tiered (empty, the default),
+	// <platform>/<account>/<kind>/<folder>/<chat>, or flat,
+	// <folder>/<chat>; see Layouts.
+	Layout string `json:"layout,omitempty"`
 }
+
+// Layouts: how a target files its chats' folders.
+const (
+	// LayoutTiered files each chat under <platform>/<account>/<kind>/, then
+	// the user's folder, if any, then the chat. Platform and account are
+	// always there, so adding an account or a platform moves nothing.
+	LayoutTiered = "tiered"
+	// LayoutFlat files each chat under the user's folder, if any, then the
+	// chat, as before tiered layouts; the same chat ID in two sources gets
+	// the source number added.
+	LayoutFlat = "flat"
+)
+
+// Layouts are the values Config.Layout takes; empty is tiered.
+var Layouts = []string{LayoutTiered, LayoutFlat}
+
+// kindDirs are the chat kinds a tiered layout has a folder for; any other
+// kind is filed under other.
+var kindDirs = []string{"direct", "group", "official", "openim", "system", "other"}
+
+var platformName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // Target is a named export.
 type Target struct {
-	Name    string
-	Dir     string
-	Config  Config
-	RunID   int64
-	Parser  int
-	PrefsAt int64
-	MediaAt int64
-	Updated int64
+	Name   string
+	Dir    string
+	Config Config
+	RunID  int64
+	Parser int // the WeChat parser version, as before per-platform versions
+	// ParserVersions is each platform's parser version when the target was
+	// last written (exports.parser_versions); nil until a run records it.
+	ParserVersions map[string]int
+	PrefsAt        int64
+	MediaAt        int64
+	Updated        int64
 }
 
 // Targets lists the vault's export targets.
 func Targets(ctx context.Context, v *vault.Vault) ([]Target, error) {
-	rows, err := v.DB.QueryContext(ctx, "SELECT name, dir, config, run_id, parser, prefs_at, media_at, coalesce(updated_at, 0) FROM exports ORDER BY name")
+	rows, err := v.DB.QueryContext(ctx, `SELECT name, dir, config, run_id, parser, coalesce(parser_versions, ''),
+		prefs_at, media_at, coalesce(updated_at, 0) FROM exports ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -63,12 +102,17 @@ func Targets(ctx context.Context, v *vault.Vault) ([]Target, error) {
 	var out []Target
 	for rows.Next() {
 		var t Target
-		var cfg string
-		if err := rows.Scan(&t.Name, &t.Dir, &cfg, &t.RunID, &t.Parser, &t.PrefsAt, &t.MediaAt, &t.Updated); err != nil {
+		var cfg, pv string
+		if err := rows.Scan(&t.Name, &t.Dir, &cfg, &t.RunID, &t.Parser, &pv, &t.PrefsAt, &t.MediaAt, &t.Updated); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(cfg), &t.Config); err != nil {
 			return nil, fmt.Errorf("export %s: %w", t.Name, err)
+		}
+		if pv != "" {
+			if err := json.Unmarshal([]byte(pv), &t.ParserVersions); err != nil {
+				return nil, fmt.Errorf("export %s: parser versions: %w", t.Name, err)
+			}
 		}
 		if !filepath.IsAbs(t.Dir) {
 			t.Dir = filepath.Join(v.Dir, t.Dir)
@@ -100,6 +144,24 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 	if cfg.MediaMode != "" && !slices.Contains(MediaModes, cfg.MediaMode) {
 		return fmt.Errorf("unknown media mode %q (have %s)", cfg.MediaMode, strings.Join(MediaModes, ", "))
 	}
+	if cfg.Layout == LayoutTiered {
+		cfg.Layout = "" // the default, so older configs stay equal
+	}
+	if cfg.Layout != "" && !slices.Contains(Layouts, cfg.Layout) {
+		return fmt.Errorf("unknown layout %q (have %s)", cfg.Layout, strings.Join(Layouts, ", "))
+	}
+	var platforms []string
+	for _, p := range cfg.Platforms {
+		if p = strings.ToLower(strings.TrimSpace(p)); p == "" {
+			continue
+		}
+		if !platformName.MatchString(p) {
+			return fmt.Errorf("bad platform %q", p)
+		}
+		platforms = append(platforms, p)
+	}
+	slices.Sort(platforms)
+	cfg.Platforms = slices.Compact(platforms)
 	if dir == "" {
 		dir = filepath.Join(v.Dir, "export", name)
 	}
@@ -182,7 +244,10 @@ type Result struct {
 	AssetsRemoved int
 	Unavailable   int
 	AssetErr      error
-	Took          time.Duration
+	// Rebuilt lists the platforms whose chats were rewritten whole because
+	// their parser version moved (empty on a full run).
+	Rebuilt []string
+	Took    time.Duration
 }
 
 // Progress reports files written so far, out of the planned total.
@@ -209,19 +274,43 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		coalesce((SELECT max(updated_at) FROM attachments WHERE status = 'stored'), 0)`).Scan(&lastRun, &prefsAt, &mediaAt); err != nil {
 		return res, err
 	}
-	res.Full = t.RunID == 0 || t.Parser != parse.Version
+	res.Full = t.RunID == 0
+	// Attachments cloned before _assets/ was split by role are only found
+	// again by rewriting every file.
+	if !res.Full && t.Config.MediaMode == MediaClone && hasLegacyAssets(t.Dir) {
+		res.Full = true
+	}
 
 	chats, err := v.Chats(ctx)
 	if err != nil {
 		return res, err
 	}
-	paths := chatPaths(chats)
+	// Platforms whose parser moved since the target was last written: their
+	// chats are rewritten whole; other platforms' files are left alone.
+	versions := parserVersions(chats)
+	stale := map[string]bool{}
+	if !res.Full {
+		recorded := t.ParserVersions
+		if recorded == nil && t.Parser > 0 {
+			// Written before per-platform versions, when parser was WeChat's.
+			recorded = map[string]int{"wechat": t.Parser}
+		}
+		for p, ver := range versions {
+			if len(t.Config.Platforms) > 0 && !slices.Contains(t.Config.Platforms, p) {
+				continue // not exported here
+			}
+			if r, ok := recorded[p]; !ok || r != ver {
+				stale[p] = true
+			}
+		}
+	}
+	paths := chatPaths(chats, t.Config.Layout)
 	old, err := filesOf(ctx, v, t.Name)
 	if err != nil {
 		return res, err
 	}
 	// Chats whose files are not where they now belong, as after a change
-	// of how folders are named.
+	// of how folders are named or of the default layout.
 	moved := map[string]bool{}
 	for rel, f := range old {
 		k := key(f.sourceID, f.chat)
@@ -229,7 +318,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			moved[k] = true
 		}
 	}
-	if !res.Full && t.RunID >= lastRun && t.PrefsAt >= prefsAt && t.MediaAt >= mediaAt && len(moved) == 0 {
+	if !res.Full && t.RunID >= lastRun && t.PrefsAt >= prefsAt && t.MediaAt >= mediaAt && len(moved) == 0 && len(stale) == 0 {
 		return res, nil
 	}
 	byKey := map[string]*vault.Chat{}
@@ -245,6 +334,9 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			return false
 		}
 		if accounts != nil && !accounts[c.SourceID] {
+			return false
+		}
+		if len(t.Config.Platforms) > 0 && !slices.Contains(t.Config.Platforms, platformOf(c)) {
 			return false
 		}
 		return len(t.Config.Kinds) == 0 || slices.Contains(t.Config.Kinds, c.Kind)
@@ -268,6 +360,15 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		for k := range moved {
 			whole[k] = true
 		}
+		for i := range chats {
+			if c := &chats[i]; stale[platformOf(c)] {
+				whole[key(c.SourceID, c.Chat)] = true
+			}
+		}
+		for p := range stale {
+			res.Rebuilt = append(res.Rebuilt, p)
+		}
+		slices.Sort(res.Rebuilt)
 		months, err := changedMonths(ctx, v, t.RunID, t.MediaAt)
 		if err != nil {
 			return res, err
@@ -381,8 +482,11 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 	res.Chats = len(chatsWritten)
 	res.Transcoded, res.VoiceFallback = as.Transcoded, as.VoiceFallback
 	res.AssetsCloned, res.Unavailable, res.AssetErr = as.Cloned, as.Unavailable, as.firstErr
-	_, err = v.DB.ExecContext(ctx, "UPDATE exports SET run_id = ?, parser = ?, prefs_at = ?, media_at = ?, updated_at = ? WHERE name = ?",
-		lastRun, parse.Version, prefsAt, mediaAt, time.Now().Unix(), t.Name)
+	seen := parse.Versions()
+	maps.Copy(seen, versions)
+	pv, _ := json.Marshal(seen)
+	_, err = v.DB.ExecContext(ctx, `UPDATE exports SET run_id = ?, parser = ?, parser_versions = ?, prefs_at = ?, media_at = ?,
+		updated_at = ? WHERE name = ?`, lastRun, parse.PlatformVersion("wechat"), string(pv), prefsAt, mediaAt, time.Now().Unix(), t.Name)
 	res.Took = time.Since(start)
 	return res, err
 }
@@ -582,11 +686,13 @@ func changedMonths(ctx context.Context, v *vault.Vault, run, mediaAt int64) (map
 	return out, rows.Err()
 }
 
-// chatPaths gives each chat a directory, folder/username, unique among all
-// chats. The username never changes, unlike the chat's name, so a chat's
-// files stay put when it is renamed; chats.json and each file's title give
-// the name. The same username in two sources gets the source ID added.
-func chatPaths(chats []vault.Chat) map[string]string {
+// chatPaths gives each chat a directory, unique among all chats: in a tiered
+// layout platform/account/kind/folder/username, in a flat one
+// folder/username. The username never changes, unlike the chat's name, so a
+// chat's files stay put when it is renamed; chats.json and each file's title
+// give the name. Chats that would share a directory (in a flat layout, the
+// same username in two sources) get the source ID added.
+func chatPaths(chats []vault.Chat, layout string) map[string]string {
 	sorted := make([]*vault.Chat, len(chats))
 	for i := range chats {
 		sorted[i] = &chats[i]
@@ -599,13 +705,13 @@ func chatPaths(chats []vault.Chat) map[string]string {
 	})
 	byName := map[string][]*vault.Chat{}
 	for _, c := range sorted {
-		p := chatDir(c)
+		p := chatDir(c, layout)
 		byName[strings.ToLower(p)] = append(byName[strings.ToLower(p)], c)
 	}
 	out := map[string]string{}
 	for _, cs := range byName {
 		for i, c := range cs {
-			p := chatDir(c)
+			p := chatDir(c, layout)
 			if i > 0 || len(cs) > 1 {
 				p += fmt.Sprintf(" (%d)", c.SourceID)
 			}
@@ -615,8 +721,11 @@ func chatPaths(chats []vault.Chat) map[string]string {
 	return out
 }
 
-func chatDir(c *vault.Chat) string {
+func chatDir(c *vault.Chat, layout string) string {
 	var parts []string
+	if layout != LayoutFlat {
+		parts = append(parts, Clean(platformOf(c)), Clean(c.Account), kindDir(c.Kind))
+	}
 	for _, p := range strings.Split(c.Folder, "/") {
 		if p = Clean(p); p != "" && p != "_" {
 			parts = append(parts, p)
@@ -627,6 +736,30 @@ func chatDir(c *vault.Chat) string {
 		parts[0] += "_" // _assets/ holds clone mode's attachments
 	}
 	return filepath.Join(parts...)
+}
+
+// platformOf is the chat's platform; a chat without one is WeChat's, the
+// only platform before there were several.
+func platformOf(c *vault.Chat) string { return cmp.Or(c.Platform, "wechat") }
+
+// kindDir is the tiered layout's folder for a chat kind.
+func kindDir(kind string) string {
+	if slices.Contains(kindDirs, kind) {
+		return kind
+	}
+	return "other"
+}
+
+// parserVersions is the current parser version of each platform with chats.
+func parserVersions(chats []vault.Chat) map[string]int {
+	out := map[string]int{}
+	for i := range chats {
+		p := platformOf(&chats[i])
+		if _, ok := out[p]; !ok {
+			out[p] = parse.PlatformVersion(p)
+		}
+	}
+	return out
 }
 
 // Clean makes s safe as one path element.
@@ -710,6 +843,8 @@ func senderName(sender string, names map[string]string, self string, c *vault.Ch
 type indexEntry struct {
 	Chat     string `json:"chat"`
 	Source   int64  `json:"source"`
+	Platform string `json:"platform,omitempty"`
+	Account  string `json:"account,omitempty"`
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
 	Folder   string `json:"folder,omitempty"`
@@ -728,7 +863,8 @@ func writeIndex(ctx context.Context, v *vault.Vault, t Target, chats []vault.Cha
 		if !include(c) {
 			continue
 		}
-		e := indexEntry{Chat: c.Chat, Source: c.SourceID, Name: c.Name(), Kind: c.Kind, Folder: c.Folder,
+		e := indexEntry{Chat: c.Chat, Source: c.SourceID, Platform: platformOf(c), Account: c.Account,
+			Name: c.Name(), Kind: c.Kind, Folder: c.Folder,
 			Path: filepath.ToSlash(paths[key(c.SourceID, c.Chat)]), Messages: c.Count}
 		if c.First > 0 {
 			e.First = time.Unix(c.First, 0).Format(time.RFC3339)
@@ -779,7 +915,7 @@ func keptAssets(ctx context.Context, v *vault.Vault, t Target, as *assets,
 		}
 		keep[cloneRel(a)] = true
 		if a.Role == "voice" && as.voice != "" {
-			keep[hashedAssetRel(a.SHA256, as.voice)] = true
+			keep[playableRel(a.SHA256, as.voice)] = true
 		}
 	}
 	return keep, rows.Err()

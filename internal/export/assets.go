@@ -100,24 +100,55 @@ func (s *assets) materialise(src, dst string) error {
 	return nil
 }
 
+// Buckets of _assets/, one per kind of attachment, so a folder of a few
+// thousand photos does not bury the documents.
+const (
+	bucketImages = "images" // image, thumb
+	bucketFiles  = "files"  // file
+	bucketVideos = "videos" // video
+	bucketVoice  = "voice"  // voice notes and their playable copies
+	bucketOther  = "other"  // any role not above
+)
+
+var assetBuckets = []string{bucketImages, bucketFiles, bucketVideos, bucketVoice, bucketOther}
+
+// bucketOf is the _assets/ bucket of an attachment role.
+func bucketOf(role string) string {
+	switch role {
+	case "image", "thumb":
+		return bucketImages
+	case "file":
+		return bucketFiles
+	case "video":
+		return bucketVideos
+	case "voice":
+		return bucketVoice
+	}
+	return bucketOther
+}
+
 // cloneRel is where clone mode puts an attachment, relative to the target's
-// directory: <sha256[:8]>-<original name> for a file with a name, so it
-// opens under that name, else <sha256[:2]>/<sha256>.<ext>.
+// directory: files/<sha256[:8]>-<original name> for a file with a name, so
+// it opens under that name, else <bucket>/<sha256[:2]>/<sha256>.<ext>.
 func cloneRel(a vault.Attachment) string {
 	if a.Role == "file" {
 		if name := assetName(a.Filename, a.Ext); name != "" && len(a.SHA256) >= 8 {
-			return AssetsDir + "/" + a.SHA256[:8] + "-" + name
+			return AssetsDir + "/" + bucketFiles + "/" + a.SHA256[:8] + "-" + name
 		}
 	}
-	return hashedAssetRel(a.SHA256, a.Ext)
+	return hashedAssetRel(bucketOf(a.Role), a.SHA256, a.Ext)
 }
 
-func hashedAssetRel(sha, ext string) string {
+// playableRel is where clone mode puts the playable copy, in format, of the
+// voice note whose hash is sha.
+func playableRel(sha, format string) string { return hashedAssetRel(bucketVoice, sha, format) }
+
+func hashedAssetRel(bucket, sha, ext string) string {
 	name := sha
 	if e := vault.CleanExt(ext); e != "" {
 		name += "." + e
 	}
-	return AssetsDir + "/" + sha[:2] + "/" + name
+	return AssetsDir + "/" + bucket + "/" + sha[:2] + "/" + name
 }
 
 // maxAssetName bounds an asset's name in bytes, well under the 255 most
@@ -169,12 +200,46 @@ func assetName(name, ext string) string {
 	return stem + "." + ext
 }
 
-// assetPattern matches what clone mode writes under _assets/.
-var assetPattern = regexp.MustCompile(`^(?:[0-9a-f]{2}/[0-9a-f]{64}(?:\.[a-z0-9]+)?|[0-9a-f]{8}-[^/]+)$`)
+// assetPattern matches what clone mode writes under _assets/: in a bucket
+// now, and, so they can be pruned, at the top as before buckets.
+var assetPattern = regexp.MustCompile(`^(?:(?:` + strings.Join(assetBuckets, "|") + `)/)?` +
+	`(?:[0-9a-f]{2}/[0-9a-f]{64}(?:\.[a-z0-9]+)?|[0-9a-f]{8}-[^/]+)$`)
 
-// pruneAssets removes the files under the target's _assets/ that keep does
-// not list, and the folders left empty, returning how many it removed. Only
-// names clone mode could have written are touched.
+var (
+	legacyHashDir  = regexp.MustCompile(`^[0-9a-f]{2}$`)
+	legacyHashFile = regexp.MustCompile(`^[0-9a-f]{64}(?:\.[a-z0-9]+)?$`)
+	legacyNamed    = regexp.MustCompile(`^[0-9a-f]{8}-.+$`)
+)
+
+// hasLegacyAssets says whether the target's _assets/ still holds attachments
+// cloned before it was split into buckets: <sha256[:8]>-<name> files or
+// <sha256[:2]>/<sha256>.<ext> folders at its top.
+func hasLegacyAssets(dir string) bool {
+	root := filepath.Join(dir, AssetsDir)
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		switch {
+		case e.Type().IsRegular() && legacyNamed.MatchString(e.Name()):
+			return true
+		case e.IsDir() && legacyHashDir.MatchString(e.Name()):
+			sub, _ := os.ReadDir(filepath.Join(root, e.Name()))
+			for _, f := range sub {
+				if f.Type().IsRegular() && legacyHashFile.MatchString(f.Name()) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// pruneAssets removes the files under the target's _assets/, at any depth,
+// that keep does not list, and the folders left empty, returning how many
+// files it removed. Only names clone mode could have written are touched,
+// including those it wrote before _assets/ had buckets.
 func pruneAssets(dir string, keep map[string]bool) (int, error) {
 	root := filepath.Join(dir, AssetsDir)
 	n := 0

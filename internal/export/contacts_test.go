@@ -35,7 +35,7 @@ func TestGroupOnlySpeakerAlias(t *testing.T) {
 	exportAll(t, v)
 	read := func() string {
 		t.Helper()
-		b, err := os.ReadFile(filepath.Join(dir, "export", "md", "room1@chatroom", "2026-09.md"))
+		b, err := os.ReadFile(filepath.Join(dir, "export", "md", "wechat", "acct", "group", "room1@chatroom", "2026-09.md"))
 		if err != nil {
 			t.Fatal(err)
 		}

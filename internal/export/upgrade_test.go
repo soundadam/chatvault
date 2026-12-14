@@ -73,7 +73,7 @@ func TestImageUpgradeIsMonotonicAndIncremental(t *testing.T) {
 	if r := exportAll(t, v); r.Full || r.Written != 1 {
 		t.Fatalf("export after upgrade = %+v, want only September", r)
 	}
-	md, err := os.ReadFile(filepath.Join(v.Dir, "export", "md", "wxid_alice", "2026-09.md"))
+	md, err := os.ReadFile(filepath.Join(v.Dir, "export", "md", "wechat", "me_0001", "direct", "wxid_alice", "2026-09.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
