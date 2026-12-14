@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -99,9 +101,172 @@ func (v *Vault) SetPref(ctx context.Context, sourceID int64, chat string, p Pref
 	return tx.Commit()
 }
 
-// Names maps the source's usernames to contact names.
+// PrefUpdate is one row of a bulk preference update.
+type PrefUpdate struct {
+	SourceID int64
+	Chat     string
+	Pref     Pref
+}
+
+// SetPrefs stores multiple chat preference updates in one transaction.
+func (v *Vault) SetPrefs(ctx context.Context, updates []PrefUpdate) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	tx, err := v.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UnixNano()
+	for _, u := range updates {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO chat_prefs (source_id, chat, updated_at) VALUES (?, ?, ?)
+			ON CONFLICT DO NOTHING`, u.SourceID, u.Chat, now); err != nil {
+			return err
+		}
+		set := func(col string, val any) error {
+			_, err := tx.ExecContext(ctx, "UPDATE chat_prefs SET "+col+" = ?, updated_at = ? WHERE source_id = ? AND chat = ?",
+				val, now, u.SourceID, u.Chat)
+			return err
+		}
+		if u.Pref.Alias != nil {
+			if err := set("alias", nullStr(*u.Pref.Alias)); err != nil {
+				return err
+			}
+		}
+		if u.Pref.Folder != nil {
+			if err := set("folder", nullStr(*u.Pref.Folder)); err != nil {
+				return err
+			}
+		}
+		if u.Pref.Hidden != nil {
+			if err := set("hidden", *u.Pref.Hidden); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// AliasRow is a chat together with its upstream contact fields, user prefs,
+// and earlier names recorded in contact_history.
+type AliasRow struct {
+	SourceID    int64
+	Chat        string
+	Kind        string
+	Messages    int
+	Alias       string
+	Folder      string
+	Hidden      bool
+	ContactName string
+	Remark      string
+	Nickname    string
+	History     []string
+}
+
+// PrefID identifies one chat_prefs row.
+type PrefID struct {
+	SourceID int64
+	Chat     string
+}
+
+// Prefs returns every stored chat_prefs row, keyed by (source_id, chat).
+func (v *Vault) Prefs(ctx context.Context) (map[PrefID]Chat, error) {
+	rows, err := v.DB.QueryContext(ctx, `
+		SELECT source_id, chat, coalesce(alias, ''), coalesce(folder, ''), hidden
+		FROM chat_prefs`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[PrefID]Chat{}
+	for rows.Next() {
+		var c Chat
+		if err := rows.Scan(&c.SourceID, &c.Chat, &c.Alias, &c.Folder, &c.Hidden); err != nil {
+			return nil, err
+		}
+		out[PrefID{SourceID: c.SourceID, Chat: c.Chat}] = c
+	}
+	return out, rows.Err()
+}
+
+// AliasRows lists chats ordered by message count (most active first), with
+// upstream names and contact_history attached for bulk normalization.
+func (v *Vault) AliasRows(ctx context.Context) ([]AliasRow, error) {
+	rows, err := v.DB.QueryContext(ctx, `
+		SELECT c.source_id, c.chat, c.kind, c.message_count,
+		       coalesce(p.alias, ''), coalesce(p.folder, ''), coalesce(p.hidden, 0),
+		       coalesce(ct.name, ''), coalesce(ct.remark, ''), coalesce(ct.nickname, '')
+		FROM chats c
+		LEFT JOIN contacts ct ON ct.source_id = c.source_id AND ct.username = c.chat
+		LEFT JOIN chat_prefs p ON p.source_id = c.source_id AND p.chat = c.chat
+		ORDER BY c.message_count DESC, c.last_time DESC, c.chat`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AliasRow
+	for rows.Next() {
+		var r AliasRow
+		if err := rows.Scan(&r.SourceID, &r.Chat, &r.Kind, &r.Messages,
+			&r.Alias, &r.Folder, &r.Hidden, &r.ContactName, &r.Remark, &r.Nickname); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	hist := map[PrefID][]string{}
+	hrows, err := v.DB.QueryContext(ctx, "SELECT source_id, username, raw FROM contact_history ORDER BY run_id DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer hrows.Close()
+	for hrows.Next() {
+		var sourceID int64
+		var u, raw string
+		if err := hrows.Scan(&sourceID, &u, &raw); err != nil {
+			return nil, err
+		}
+		var m struct {
+			Remark   string `json:"remark"`
+			Nickname string `json:"nick_name"`
+			Alias    string `json:"alias"`
+		}
+		if json.Unmarshal([]byte(raw), &m) != nil {
+			continue
+		}
+		k := PrefID{SourceID: sourceID, Chat: u}
+		for _, cand := range []string{strings.TrimSpace(m.Remark), strings.TrimSpace(m.Nickname)} {
+			if cand != "" && !slices.Contains(hist[k], cand) {
+				hist[k] = append(hist[k], cand)
+			}
+		}
+	}
+	if err := hrows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		r := &out[i]
+		for _, prev := range hist[PrefID{SourceID: r.SourceID, Chat: r.Chat}] {
+			if prev != r.Remark && prev != r.Nickname {
+				r.History = append(r.History, prev)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Names maps the source's usernames to display names: the user's alias from
+// chat_prefs when set, else the contact name from contacts.
 func (v *Vault) Names(ctx context.Context, sourceID int64) (map[string]string, error) {
-	rows, err := v.DB.QueryContext(ctx, "SELECT username, name FROM contacts WHERE source_id = ? AND name IS NOT NULL", sourceID)
+	rows, err := v.DB.QueryContext(ctx, `
+		SELECT username, name, 0 AS prio FROM contacts WHERE source_id = ? AND name IS NOT NULL AND name != ''
+		UNION ALL
+		SELECT chat, alias, 1 AS prio FROM chat_prefs WHERE source_id = ? AND alias IS NOT NULL AND alias != ''
+		ORDER BY prio`, sourceID, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +274,8 @@ func (v *Vault) Names(ctx context.Context, sourceID int64) (map[string]string, e
 	out := map[string]string{}
 	for rows.Next() {
 		var u, n string
-		if err := rows.Scan(&u, &n); err != nil {
+		var prio int
+		if err := rows.Scan(&u, &n, &prio); err != nil {
 			return nil, err
 		}
 		out[u] = n

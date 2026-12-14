@@ -1,0 +1,4 @@
+# Platform-specific key extraction and media container codecs,
+# isolated from the core vault, export, backup, and CLI layers.
+internal/wechat/keyextract/
+internal/wechat/datcodec/

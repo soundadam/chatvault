@@ -422,9 +422,9 @@ func (app *App) newExportCommand() *cobra.Command {
 		Use:   "export",
 		Short: "Bring every export target up to date (or manage targets)",
 		Long: `An export target is a folder the vault keeps current: one file per chat
-and month, at <dir>/<folder>/<chat name>/<YYYY-MM>.<format>, with chats.json
+and month, at <dir>/<folder>/<chat ID>/<YYYY-MM>.<format>, with chats.json
 listing the chats. Re-running rewrites only months with new messages, and
-moves or removes files when chats are renamed, refiled or hidden.
+moves or removes files when chats are refiled or hidden.
 
 A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 		GroupID: groupSync,
