@@ -14,12 +14,29 @@ import (
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
-// Help groups shown by `chatvault --help`.
+// Help groups shown by `chatvault --help`, in this order. Commands set
+// their own group; rootGroups below regroups them by name.
 const (
+	groupStart  = "start"
 	groupSync   = "sync"
 	groupBrowse = "browse"
+	groupOutput = "output"
 	groupSetup  = "setup"
 )
+
+// rootGroups files the top-level commands by name, so `--help` reads as a
+// short path: start with the screen, sync into the vault, browse it, and
+// only then the optional outputs. A command not named here keeps its own
+// group (or lands under "Additional Commands"); names not registered are
+// ignored.
+var rootGroups = map[string]string{
+	"ui": groupStart, "check": groupStart, "status": groupStart,
+	"sync": groupSync, "media": groupSync,
+	"chats": groupBrowse, "show": groupBrowse, "search": groupBrowse,
+	"chat": groupBrowse, "contacts": groupBrowse, "alias": groupBrowse,
+	"export": groupOutput, "backup": groupOutput, "mcp": groupOutput,
+	"keys": groupSetup, "cache": groupSetup, "update": groupSetup, "version": groupSetup,
+}
 
 // App holds the process-wide dependencies of a chatvault invocation.
 type App struct {
@@ -59,27 +76,33 @@ func errorHandler(w io.Writer, s fang.Styles, err error) {
 func (app *App) newRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "chatvault",
-		Short: "Keep every WeChat message in one local vault, exported as files that stay current",
-		Long: `chatvault copies WeChat's databases, decrypts them, and merges every message
-into one SQLite vault that only ever grows: a message WeChat later recalls or
-drops stays in the vault. From there it keeps export folders of Markdown or
-JSON Lines up to date, one file per chat and month, rewriting only what
-changed since the last sync.
+		Short: "Keep WeChat and QQ messages in one local plaintext vault; browse it in a TUI",
+		Long: `chatvault reads the local WeChat and QQ archives on this machine and merges
+every message into one plaintext SQLite vault that only ever grows: a message
+later recalled or dropped upstream stays in the vault.
 
-Run it without arguments on a terminal to browse and sync interactively;
-piped, it prints the vault's status. The vault is ~/Documents/ChatVault unless
---vault or $CHATVAULT_HOME says otherwise.`,
-		Example: `  # first time: see what is missing and what to do about it
+The interactive screen comes first: run chatvault with no arguments on a
+terminal to browse, search and sync (piped, it prints the vault's status).
+Everything else is optional: export targets keep Markdown / JSON Lines folders
+up to date, backups copy the vault elsewhere, and MCP gives AI clients
+read-only access. None of them is needed to use the vault.
+
+The vault is ~/Documents/ChatVault unless --vault or $CHATVAULT_HOME says
+otherwise.`,
+		Example: `  # start here: the interactive screen (s syncs, ? lists the keys)
+  chatvault
+
+  # first time: see what is missing and what to do about it
   chatvault check
 
-  # once: hand over the database keys
-  chatvault keys import keys.json
+  # once per account: read its database keys (or: chatvault keys import keys.json)
+  chatvault keys extract
 
-  # copy, decrypt, merge, parse and export what is new
+  # copy, decrypt and merge what is new, from every configured source
   chatvault sync
 
-  # sort chats into folders for the exports
-  chatvault chat set 家人群 --folder family
+  # optional: keep Markdown files of your chats up to date
+  chatvault export add notes --format md
   chatvault export`,
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -101,9 +124,11 @@ piped, it prints the vault's status. The vault is ~/Documents/ChatVault unless
 	}
 	root.PersistentFlags().StringVar(&app.VaultDir, "vault", "", "vault directory (default $CHATVAULT_HOME or ~/Documents/ChatVault)")
 	root.AddGroup(
-		&cobra.Group{ID: groupSync, Title: "sync"},
+		&cobra.Group{ID: groupStart, Title: "start here"},
+		&cobra.Group{ID: groupSync, Title: "sync into the vault"},
 		&cobra.Group{ID: groupBrowse, Title: "browse and organise"},
-		&cobra.Group{ID: groupSetup, Title: "setup"},
+		&cobra.Group{ID: groupOutput, Title: "optional outputs"},
+		&cobra.Group{ID: groupSetup, Title: "setup and upkeep"},
 	)
 	root.AddCommand(
 		app.newSyncCommand(),
@@ -123,9 +148,8 @@ piped, it prints the vault's status. The vault is ~/Documents/ChatVault unless
 	)
 	appcli.AddCommands(root, app.Identity)
 	for _, command := range root.Commands() {
-		switch command.Name() {
-		case "update", "version":
-			command.GroupID = groupSetup
+		if g, ok := rootGroups[command.Name()]; ok {
+			command.GroupID = g
 		}
 	}
 	root.SetHelpCommandGroupID(groupSetup)
