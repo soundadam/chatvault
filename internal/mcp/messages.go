@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,45 +52,33 @@ func (s *Server) enrich(ctx context.Context, msgs []messageOut, recalled bool) e
 	if len(msgs) == 0 {
 		return nil
 	}
-	ids := make([]any, len(msgs))
+	ids := make([]int64, len(msgs))
 	at := make(map[int64]int, len(msgs))
 	for i, m := range msgs {
 		ids[i] = m.ID
 		at[m.ID] = i
 	}
 	if recalled {
-		rows, err := s.v.DB.QueryContext(ctx, "SELECT id FROM v_messages WHERE recalled != 0 AND id IN ("+marks(len(ids))+")", ids...)
+		rec, err := s.v.RecalledMessages(ctx, ids)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
+		for id := range rec {
 			msgs[at[id]].Recalled = true
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
 	}
-	rows, err := s.v.DB.QueryContext(ctx, `SELECT message_id, id, role, variant, status, filename, size
-		FROM v_attachments WHERE message_id IN (`+marks(len(ids))+`) ORDER BY message_id, id`, ids...)
+	atts, err := s.v.AttachmentsForMessages(ctx, ids)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var mid int64
-		var a attachmentBrief
-		if err := rows.Scan(&mid, &a.ID, &a.Role, &a.Variant, &a.Status, &a.Filename, &a.Size); err != nil {
-			return err
+	for i := range msgs {
+		for _, a := range atts[msgs[i].ID] {
+			msgs[i].Attach = append(msgs[i].Attach, attachmentBrief{
+				ID: a.ID, Role: a.Role, Variant: a.Variant, Status: a.Status, Filename: a.Filename, Size: a.Size,
+			})
 		}
-		msgs[at[mid]].Attach = append(msgs[at[mid]].Attach, a)
 	}
-	return rows.Err()
+	return nil
 }
 
 // ---- search_messages ----
@@ -217,8 +206,6 @@ type getMessagesOut struct {
 	NextOffset int          `json:"next_offset,omitempty" jsonschema:"offset for the next page in the same mode"`
 }
 
-const msgCols = "id, time, sender, sender_name, kind, text, data, recalled"
-
 func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in getMessagesIn) (*sdk.CallToolResult, getMessagesOut, error) {
 	var out getMessagesOut
 	maxChars := clampChars(in.MaxChars)
@@ -233,29 +220,29 @@ func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in get
 	}
 
 	// The chat.
-	var anchorTime int64
+	var anchor vault.MessageView
 	sourceID, chat := in.SourceID, in.Chat
 	if in.AroundMessageID != 0 {
-		var src int64
-		var c string
-		err := s.v.DB.QueryRowContext(ctx, "SELECT source_id, chat, time FROM v_messages WHERE id = ?", in.AroundMessageID).
-			Scan(&src, &c, &anchorTime)
-		if err != nil {
-			return nil, out, fmt.Errorf("no message %d", in.AroundMessageID)
+		var err error
+		if anchor, err = s.v.MessageByID(ctx, in.AroundMessageID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, out, fmt.Errorf("no message %d", in.AroundMessageID)
+			}
+			return nil, out, err
 		}
-		if sourceID != 0 && sourceID != src {
-			return nil, out, fmt.Errorf("message %d is in source %d, not %d", in.AroundMessageID, src, sourceID)
+		if sourceID != 0 && sourceID != anchor.SourceID {
+			return nil, out, fmt.Errorf("message %d is in source %d, not %d", in.AroundMessageID, anchor.SourceID, sourceID)
 		}
 		if chat != "" {
-			cs, err := s.findChats(ctx, src, chat)
+			cs, err := s.findChats(ctx, anchor.SourceID, chat)
 			if err != nil {
 				return nil, out, err
 			}
-			if !slices.ContainsFunc(cs, func(x chatOut) bool { return x.Chat == c }) {
+			if !slices.ContainsFunc(cs, func(x chatOut) bool { return x.Chat == anchor.Chat }) {
 				return nil, out, fmt.Errorf("message %d is not in chat %q", in.AroundMessageID, chat)
 			}
 		}
-		sourceID, chat = src, c
+		sourceID, chat = anchor.SourceID, anchor.Chat
 	}
 	ch, err := s.resolveChat(ctx, sourceID, chat, in.IncludeHidden)
 	if err != nil {
@@ -263,14 +250,13 @@ func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in get
 	}
 	out.SourceID, out.Platform, out.Account, out.Chat, out.ChatName, out.ChatKind =
 		ch.SourceID, ch.Platform, ch.Account, ch.Chat, ch.Name, ch.Kind
-	var self string
-	if err := s.v.DB.QueryRowContext(ctx, "SELECT self FROM v_sources WHERE id = ?", ch.SourceID).Scan(&self); err != nil {
+	src, err := s.v.Source(ctx, ch.SourceID)
+	if err != nil {
 		return nil, out, err
 	}
-	base := "SELECT " + msgCols + " FROM v_messages WHERE source_id = ? AND chat = ? AND "
-	args := func(a ...any) []any { return append([]any{ch.SourceID, ch.Chat}, a...) }
+	self := src.Self
 
-	var msgs []messageOut
+	var page vault.MessagePage
 	switch {
 	case in.AroundMessageID != 0:
 		out.Mode = "around"
@@ -293,29 +279,7 @@ func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in get
 				before, after = half, budget-half
 			}
 		}
-		id := in.AroundMessageID
-		earlier, err := s.queryMessages(ctx, base+"(time < ? OR (time = ? AND id < ?)) ORDER BY time DESC, id DESC LIMIT ?",
-			args(anchorTime, anchorTime, id, before+1)...)
-		if err != nil {
-			return nil, out, err
-		}
-		if len(earlier) > before {
-			earlier, out.HasEarlier = earlier[:before], true
-		}
-		slices.Reverse(earlier)
-		anchor, err := s.queryMessages(ctx, base+"id = ?", args(id)...)
-		if err != nil {
-			return nil, out, err
-		}
-		later, err := s.queryMessages(ctx, base+"(time > ? OR (time = ? AND id > ?)) ORDER BY time, id LIMIT ?",
-			args(anchorTime, anchorTime, id, after+1)...)
-		if err != nil {
-			return nil, out, err
-		}
-		if len(later) > after {
-			later, out.HasLater = later[:after], true
-		}
-		msgs = slices.Concat(earlier, anchor, later)
+		page, err = s.v.MessagesAround(ctx, anchor, before, after)
 	case period:
 		out.Mode = "period"
 		var from, to int64
@@ -331,48 +295,20 @@ func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in get
 				return nil, out, err
 			}
 		}
-		cond := "time >= ?"
-		a := args(from)
-		if to != 0 {
-			cond += " AND time < ?"
-			a = append(a, to)
-		}
-		limit, offset := clampLimit(in.Limit, 50), max(in.Offset, 0)
-		msgs, err = s.queryMessages(ctx, base+cond+" ORDER BY time, id LIMIT ? OFFSET ?", append(a, limit+1, offset)...)
-		if err != nil {
-			return nil, out, err
-		}
-		if len(msgs) > limit {
-			msgs, out.HasLater, out.NextOffset = msgs[:limit], true, offset+limit
-		}
-		if offset > 0 {
-			out.HasEarlier = true
-		} else if err := s.v.DB.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM v_messages WHERE source_id = ? AND chat = ? AND time < ?)",
-			args(from)...).Scan(&out.HasEarlier); err != nil {
-			return nil, out, err
-		}
-		if !out.HasLater && to != 0 {
-			if err := s.v.DB.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM v_messages WHERE source_id = ? AND chat = ? AND time >= ?)",
-				args(to)...).Scan(&out.HasLater); err != nil {
-				return nil, out, err
-			}
-		}
+		page, err = s.v.MessagesInPeriod(ctx, ch.SourceID, ch.Chat, from, to, clampLimit(in.Limit, 50), max(in.Offset, 0))
 	default:
 		out.Mode = "latest"
-		limit, offset := clampLimit(in.Limit, 50), max(in.Offset, 0)
-		msgs, err = s.queryMessages(ctx, base+"1 = 1 ORDER BY time DESC, id DESC LIMIT ? OFFSET ?", args(limit+1, offset)...)
-		if err != nil {
-			return nil, out, err
-		}
-		if len(msgs) > limit {
-			msgs, out.HasEarlier, out.NextOffset = msgs[:limit], true, offset+limit
-		}
-		out.HasLater = offset > 0
-		slices.Reverse(msgs)
+		page, err = s.v.LatestMessages(ctx, ch.SourceID, ch.Chat, clampLimit(in.Limit, 50), max(in.Offset, 0))
 	}
+	if err != nil {
+		return nil, out, err
+	}
+	out.HasEarlier, out.HasLater, out.NextOffset = page.HasEarlier, page.HasLater, page.NextOffset
 
+	msgs := make([]messageOut, len(page.Messages))
 	for i := range msgs {
 		m := &msgs[i]
+		*m = messageOf(&page.Messages[i])
 		m.Self = self != "" && m.Sender == self
 		m.Text, m.Truncated = clip(m.Text, maxChars)
 		raw, _ := m.Data.(string)
@@ -388,34 +324,17 @@ func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in get
 	if err := s.enrich(ctx, msgs, false); err != nil {
 		return nil, out, err
 	}
-	if msgs == nil {
-		msgs = []messageOut{}
-	}
 	out.Messages = msgs
 	return nil, out, nil
 }
 
-// queryMessages runs a v_messages query selecting msgCols. The raw data
-// JSON is left in Data as a string.
-func (s *Server) queryMessages(ctx context.Context, q string, args ...any) ([]messageOut, error) {
-	rows, err := s.v.DB.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
+// messageOf is a v_messages row as get_messages returns it, before
+// clipping. The raw data JSON is left in Data as a string.
+func messageOf(v *vault.MessageView) messageOut {
+	m := messageOut{ID: v.ID, Time: iso(v.Time), TS: v.Time, Sender: v.Sender, SenderName: v.SenderName,
+		Kind: v.Kind, Text: v.Text, Recalled: v.Recalled, Data: v.Data}
+	if m.SenderName == m.Sender {
+		m.SenderName = ""
 	}
-	defer rows.Close()
-	var out []messageOut
-	for rows.Next() {
-		var m messageOut
-		var data string
-		if err := rows.Scan(&m.ID, &m.TS, &m.Sender, &m.SenderName, &m.Kind, &m.Text, &data, &m.Recalled); err != nil {
-			return nil, err
-		}
-		m.Time = iso(m.TS)
-		if m.SenderName == m.Sender {
-			m.SenderName = ""
-		}
-		m.Data = data
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	return m
 }

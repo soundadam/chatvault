@@ -52,7 +52,7 @@ func (s *Server) listSources(ctx context.Context, _ *sdk.CallToolRequest, _ noAr
 	if out.Sources, err = s.sources(ctx); err != nil {
 		return nil, out, err
 	}
-	if err := s.v.DB.QueryRowContext(ctx, "PRAGMA user_version").Scan(&out.SchemaVersion); err != nil {
+	if out.SchemaVersion, err = s.v.UserVersion(ctx); err != nil {
 		return nil, out, err
 	}
 	if out.SearchIndexComplete, err = s.v.SearchIndexComplete(ctx); err != nil {
@@ -318,72 +318,29 @@ type listChatsOut struct {
 	NextOffset int       `json:"next_offset,omitempty"`
 }
 
-const chatCols = `source_id, platform, account, chat, kind, display_name, alias, contact_name,
-	folder, hidden, tags, note, message_count, first_time, last_time`
-
-func scanChat(sc interface{ Scan(...any) error }) (chatOut, error) {
-	var c chatOut
-	var tags string
-	var first, last int64
-	err := sc.Scan(&c.SourceID, &c.Platform, &c.Account, &c.Chat, &c.Kind, &c.Name, &c.Alias, &c.ContactName,
-		&c.Folder, &c.Hidden, &tags, &c.Note, &c.MessageCount, &first, &last)
-	c.Tags = vault.SplitTags(tags)
-	c.First, c.Last = iso(first), iso(last)
-	return c, err
+// chatOf is a v_chats row as the tools return it.
+func chatOf(c *vault.ChatView) chatOut {
+	return chatOut{
+		SourceID: c.SourceID, Platform: c.Platform, Account: c.Account, Chat: c.Chat.Chat, Name: c.Name(),
+		Kind: c.Kind, Alias: c.Alias, ContactName: c.ContactName, Folder: c.Folder, Tags: c.Tags, Note: c.Note,
+		Hidden: c.Hidden, MessageCount: c.Count, First: iso(c.First), Last: iso(c.Last),
+	}
 }
 
 func (s *Server) listChats(ctx context.Context, _ *sdk.CallToolRequest, in listChatsIn) (*sdk.CallToolResult, listChatsOut, error) {
 	var out listChatsOut
-	limit := clampLimit(in.Limit, 30)
-	var where []string
-	var args []any
-	add := func(cond string, a ...any) {
-		where = append(where, cond)
-		args = append(args, a...)
-	}
-	add("1 = 1")
-	if in.SourceID != 0 {
-		add("source_id = ?", in.SourceID)
-	}
-	if in.Platform != "" {
-		add("platform = ?", strings.ToLower(in.Platform))
-	}
-	if in.Account != "" {
-		add("account = ?", in.Account)
-	}
-	if in.Kind != "" {
-		add("kind = ?", in.Kind)
-	}
-	if f := strings.Trim(strings.TrimSpace(in.Folder), "/"); f != "" {
-		add(`(folder = ? OR folder LIKE ? ESCAPE '\')`, f, strings.TrimSuffix(strings.TrimPrefix(likePattern(f), "%"), "%")+"/%")
-	}
-	if q := strings.TrimSpace(in.Query); q != "" {
-		add(`lower(display_name || ' ' || alias || ' ' || contact_name || ' ' || chat || ' ' || tags || ' ' || note) LIKE lower(?) ESCAPE '\'`, likePattern(q))
-	}
-	if !in.IncludeHidden {
-		add("hidden = 0")
-	}
-	cond := strings.Join(where, " AND ")
-	if err := s.v.DB.QueryRowContext(ctx, "SELECT count(*) FROM v_chats WHERE "+cond, args...).Scan(&out.Total); err != nil {
-		return nil, out, err
-	}
-	offset := max(in.Offset, 0)
-	rows, err := s.v.DB.QueryContext(ctx, "SELECT "+chatCols+" FROM v_chats WHERE "+cond+
-		" ORDER BY last_time DESC, source_id, chat LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	limit, offset := clampLimit(in.Limit, 30), max(in.Offset, 0)
+	chats, total, err := s.v.ListChats(ctx, vault.ChatFilter{
+		SourceID: in.SourceID, Platform: in.Platform, Account: in.Account, Kind: in.Kind, Folder: in.Folder,
+		Query: in.Query, IncludeHidden: in.IncludeHidden, Limit: limit, Offset: offset,
+	})
 	if err != nil {
 		return nil, out, err
 	}
-	defer rows.Close()
-	out.Chats = []chatOut{}
-	for rows.Next() {
-		c, err := scanChat(rows)
-		if err != nil {
-			return nil, out, err
-		}
-		out.Chats = append(out.Chats, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, out, err
+	out.Total = total
+	out.Chats = make([]chatOut, 0, len(chats))
+	for i := range chats {
+		out.Chats = append(out.Chats, chatOf(&chats[i]))
 	}
 	if end := offset + len(out.Chats); end < out.Total {
 		out.HasMore, out.NextOffset = true, end
@@ -400,36 +357,16 @@ func (s *Server) findChats(ctx context.Context, sourceID int64, chat string) ([]
 	if chat == "" {
 		return nil, fmt.Errorf("chat: give a chat username or name (see list_chats)")
 	}
-	for _, cond := range []string{
-		"chat = ?",
-		"(lower(display_name) = lower(?1) OR lower(alias) = lower(?1) OR lower(contact_name) = lower(?1))",
-	} {
-		args := []any{chat}
-		q := "SELECT " + chatCols + " FROM v_chats WHERE " + cond
-		if sourceID != 0 {
-			q += " AND source_id = ?2"
-			args = append(args, sourceID)
+	cs, err := s.v.FindChats(ctx, sourceID, chat)
+	if err != nil {
+		return nil, err
+	}
+	if len(cs) > 0 {
+		out := make([]chatOut, len(cs))
+		for i := range cs {
+			out[i] = chatOf(&cs[i])
 		}
-		rows, err := s.v.DB.QueryContext(ctx, q+" ORDER BY last_time DESC LIMIT 20", args...)
-		if err != nil {
-			return nil, err
-		}
-		var out []chatOut
-		for rows.Next() {
-			c, err := scanChat(rows)
-			if err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out = append(out, c)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		if len(out) > 0 {
-			return out, nil
-		}
+		return out, nil
 	}
 	return nil, fmt.Errorf("no chat %q: find its username with list_chats or find_contacts", chat)
 }

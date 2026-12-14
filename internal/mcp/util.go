@@ -139,11 +139,4 @@ func monthRange(month string) (int64, int64, error) {
 	return t.Unix(), t.AddDate(0, 1, 0).Unix(), nil
 }
 
-// likePattern is a LIKE pattern (ESCAPE '\') matching s anywhere.
-func likePattern(s string) string {
-	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
-}
-
-func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
-
 func ptr[T any](v T) *T { return &v }
