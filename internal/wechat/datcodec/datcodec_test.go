@@ -246,3 +246,62 @@ func TestDecodeV2MissingKeyReturnsPending(t *testing.T) {
 		t.Fatalf("missing key err = %v, want ErrAssetPending", err)
 	}
 }
+
+func TestDecodeV2MultiAccountIsolation(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	appData := filepath.Join(root, "app_data", "kvcomm")
+	if err := os.MkdirAll(appData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	type acctSpec struct {
+		dir  string
+		wxid string
+		code uint64
+		img  []byte
+		ext  string
+	}
+	specs := []acctSpec{
+		{dir: filepath.Join(root, "xwechat_files", "wxid_personal_1111"), wxid: "wxid_personal", code: 10000123, img: sampleJPEG(1536), ext: "jpg"},
+		{dir: filepath.Join(root, "xwechat_files", "wxid_work_2222"), wxid: "wxid_work", code: 20000456, img: samplePNG(1536), ext: "png"},
+	}
+
+	var datPaths []string
+	for _, sp := range specs {
+		if err := os.MkdirAll(sp.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		statFile := filepath.Join(appData, "key_"+strconv.FormatUint(sp.code, 10)+"_1234.statistic")
+		if err := os.WriteFile(statFile, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := md5.Sum([]byte(strconv.FormatUint(sp.code, 10) + sp.wxid))
+		aesKey := []byte(hex.EncodeToString(sum[:])[:16])
+		xk := byte(sp.code & 0xff)
+		enc := encryptV4(t, v2Magic, aesKey, sp.img, 1024, 256, xk)
+		p := filepath.Join(sp.dir, "img.dat")
+		if err := os.WriteFile(p, enc, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		datPaths = append(datPaths, p)
+	}
+
+	// Both decoders share appData containing both accounts' statistic files;
+	// each must derive its own account's V2 key independently.
+	for i, sp := range specs {
+		dec := New(wechat.Account{Dir: sp.dir}, WithKVCommRoots([]string{appData}), WithFFmpeg(""))
+		got, ext, err := dec.DecodeImage(ctx, datPaths[i])
+		if err != nil {
+			t.Fatalf("account %s decode: %v", sp.wxid, err)
+		}
+		if ext != sp.ext || !bytes.Equal(got, sp.img) {
+			t.Fatalf("account %s mismatch: ext=%q want=%q", sp.wxid, ext, sp.ext)
+		}
+		// Decoding the other account's .dat with this decoder must NOT falsely succeed.
+		other := 1 - i
+		if _, _, err := dec.DecodeImage(ctx, datPaths[other]); err == nil {
+			t.Fatalf("account %s unexpectedly decoded %s's image", sp.wxid, specs[other].wxid)
+		}
+	}
+}
