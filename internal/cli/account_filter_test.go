@@ -199,7 +199,7 @@ func TestExportByAccount(t *testing.T) {
 	}
 	mustRun(t, dir, "", "export", "run", "b")
 	files := exportedChats(t, filepath.Join(dir, "export", "b"))
-	if len(files) != 2 || !files["room9@chatroom"] || !files["wxid_shared (2)"] {
+	if len(files) != 2 || !files["room9@chatroom"] || !files["wxid_shared"] {
 		t.Errorf("export b wrote %v", files)
 	}
 

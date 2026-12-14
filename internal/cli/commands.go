@@ -467,11 +467,15 @@ func (app *App) newExportCommand() *cobra.Command {
 		Use:   "export",
 		Short: "Bring every export target up to date (or manage targets)",
 		Long: `An export target is a folder the vault keeps current: one file per chat
-and month, at <dir>/<folder>/<chat ID>/<YYYY-MM>.<format>, with chats.json
-listing the chats. Re-running rewrites only months with new messages, and
-moves or removes files when chats are refiled or hidden.
+and month, at <dir>/<platform>/<account>/<kind>/<folder>/<chat ID>/<YYYY-MM>.<format>
+(kind is direct, group, official, openim, system or other), with chats.json
+listing the chats. --layout flat drops the platform/account/kind levels.
+Re-running rewrites only months with new messages, moves or removes files
+when chats are refiled or hidden, and rewrites a platform's chats when its
+parser changes. Targets written in the older flat layout move to the tiered
+one on their next run.
 
-A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
+A new vault has no targets: add one with ` + "`chatvault export add`" + `.`,
 		GroupID: groupSync,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -493,13 +497,14 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 				return err
 			}
 			tw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tFORMAT\tMEDIA\tVOICE\tACCOUNTS\tUPDATED\tDIR")
+			fmt.Fprintln(tw, "NAME\tFORMAT\tLAYOUT\tPLATFORMS\tMEDIA\tVOICE\tACCOUNTS\tUPDATED\tDIR")
 			for _, t := range ts {
 				up := "never"
 				if t.Updated > 0 {
 					up = time.Unix(t.Updated, 0).Format("2006-01-02 15:04")
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.Config.Format,
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Name, t.Config.Format,
+					cmp.Or(t.Config.Layout, export.LayoutTiered), cmp.Or(strings.Join(t.Config.Platforms, ","), "all"),
 					cmp.Or(t.Config.MediaMode, export.MediaRelative), cmp.Or(t.Config.Voice, "orig"),
 					cmp.Or(strings.Join(t.Config.Accounts, ","), "all"), up, t.Dir)
 			}
@@ -515,6 +520,8 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 		Example: `  chatvault export add groups-md --format md --kind group --dir ~/Documents/群聊
   chatvault export add everything --format jsonl --hidden
   chatvault export add work --format md --account wxid_work_1a2b
+  chatvault export add qq-md --format md --platform qq
+  chatvault export add legacy --format md --layout flat
 
   # into an Obsidian vault: attachments copied (APFS clones) under _assets/,
   # files under their own names, voice notes playable
@@ -548,7 +555,10 @@ A new vault starts with two targets, md and jsonl, under <vault>/export/.`,
 	add.Flags().StringVar(&cfg.Format, "format", "md", "file format: "+strings.Join(export.Formats, ", "))
 	add.Flags().StringVar(&dir, "dir", "", "where to write (default <vault>/export/<name>)")
 	add.Flags().BoolVar(&cfg.Hidden, "hidden", false, "include hidden chats")
-	add.Flags().StringSliceVar(&cfg.Kinds, "kind", nil, "only these chat kinds: direct, group, official, openim")
+	add.Flags().StringSliceVar(&cfg.Kinds, "kind", nil, "only these chat kinds: direct, group, official, openim, system, other")
+	add.Flags().StringSliceVar(&cfg.Platforms, "platform", nil, "only these platforms, e.g. wechat, qq (default: every platform)")
+	add.Flags().StringVar(&cfg.Layout, "layout", export.LayoutTiered, "folder layout: "+strings.Join(export.Layouts, ", ")+
+		" (tiered: <platform>/<account>/<kind>/<folder>/<chat>; flat: <folder>/<chat>)")
 	add.Flags().StringArrayVar(&accounts, "account", nil, "only this WeChat account (directory ID, username or source number); repeat for several (default: every account)")
 	add.Flags().StringVar(&cfg.MediaMode, "media-mode", export.MediaRelative, "how files link attachments: relative (into the vault's media/), "+
 		"clone (copies under <dir>/_assets/, named after the original files; for Obsidian and other folders outside the vault), none (no links)")

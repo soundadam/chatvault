@@ -162,49 +162,93 @@ new copy.
 ## Exports
 
 An export target is a row in `exports`: a format, a directory and a config
-(whether hidden chats are included, which chat kinds). Every file a target writes is recorded in
-`export_files`.
+(whether hidden chats are included, which chat kinds, platforms and
+accounts, the layout, how attachments and voice notes are linked). Every
+file a target writes is recorded in `export_files`.
 
-A chat's files are at `<folder>/<username>/<YYYY-MM>.<format>`: the user's
-folder pref, if any, then the chat's username (`…@chatroom`, `wxid_…`), which
-never changes, so a renamed chat or contact keeps its path. The same username
-in two sources gets ` (<source id>)` added. `chats.json` in the target's
-directory maps each chat's name to its path.
+With the default `tiered` layout, a chat's files are at
+`<platform>/<account>/<kind>/<folder>/<chat ID>/<YYYY-MM>.<format>`: the
+source's platform (`wechat`, `qq`) and account directory, the chat's kind
+(`direct`, `group`, `official`, `openim`, `system` or `other`), the user's
+folder pref, if any, then the chat's ID (`…@chatroom`, `wxid_…`,
+`c2c_…`), which never changes, so a renamed chat or contact keeps its path.
+Each element is made safe as a file name (`:` and `/` become `_`). The
+`flat` layout (`export add --layout flat`, config `layout`) leaves out the
+first three levels, as chatvault did before: `<folder>/<chat ID>/<YYYY-MM>.<format>`,
+where the same chat ID in two sources gets ` (<source id>)` added.
+`chats.json` in the target's directory maps each chat to its path, with its
+platform and account.
+
+A target saved before layouts existed has no `layout` in its config, which
+is the tiered default; its files are not at their new paths, so its next
+run moves them there (rewriting them, without a full rebuild) and removes
+the emptied folders. Choosing another layout changes the config and so
+rebuilds the target.
+
+`platforms` limits a target to those platforms (lowercase, as in
+`sources.platform`); empty is every platform. `exports.parser_versions` is a
+JSON map from platform to the parser version the target's files were last
+written with (`parse.Versions()`); the older `exports.parser` column keeps
+WeChat's. When a platform's parser version moves, the next run rewrites
+that platform's chats in the target and leaves every other platform's files
+alone. A target with no recorded map (written before per-platform versions)
+is taken to have been written with `{"wechat": parser}`; a platform missing
+from the map is rewritten.
 
 How a target's files link attachments is its `media_mode`:
 
-- `relative` (the default): a relative path into `<vault>/media/`. Nothing is
+- `relative` (the default): a relative path into `<vault>/media/` (and,
+  for voice notes made playable, into `<vault>/cache/audio/`). Nothing is
   copied, but from a directory outside the vault the links leave it, which
   Obsidian refuses.
 - `clone`: every linked attachment is materialised under `<dir>/_assets/`
   (an APFS clone, which costs no space and is copy-on-write, else a copy;
   never a hard link, which would let an edit reach `media/`) and linked
-  there, so the directory is self-contained. A file with an original name is
-  `_assets/<sha256[:8]>-<name>`, the name stripped of directories, of
-  characters file systems or Markdown readers treat specially and of a
-  leading dot, cut to 150 bytes on a character boundary and given its
-  extension; images, videos and voice notes are `_assets/<sha256[:2]>/<sha256>.<ext>`.
+  there, so the directory is self-contained. `_assets/` is split by role:
+  - `images/<sha256[:2]>/<sha256>.<ext>`: images and thumbnails;
+  - `files/<sha256[:8]>-<name>`: files with an original name, the name
+    stripped of directories, of characters file systems or Markdown readers
+    treat specially and of a leading dot, cut to 150 bytes on a character
+    boundary and given its extension (a file without a usable name is
+    `files/<sha256[:2]>/<sha256>.<ext>`);
+  - `videos/<sha256[:2]>/<sha256>.<ext>`;
+  - `voice/<sha256[:2]>/<sha256>.<ext>`: voice notes and their playable
+    copies;
+  - `other/<sha256[:2]>/<sha256>.<ext>`: any other role.
+
   A clone already there with the right size is kept as is. When chats leave
   the target (hidden, filtered out) or it is rebuilt, clones nothing links any
-  more are removed; only names clone mode writes are touched.
+  more are removed, recursively; only names clone mode writes are touched.
+  A target whose `_assets/` still has clones from before the split
+  (`_assets/<sha256[:2]>/…`, `_assets/<sha256[:8]>-<name>`) is rebuilt whole
+  on its next run, which relinks everything and removes the old clones.
 - `none`: no links; messages keep their `[图片]` / `[文件]` text.
 
 An export run:
 
-1. rebuilds everything when the target is new, its directory or config changed,
-   or the parser version moved;
-2. otherwise rewrites every month of a chat whose prefs or unlocked contact
-   changed since `prefs_at` / `run_id`, any group chat where a renamed sender
-   spoke, or whose recorded files are not at its path now (so a change of
-   layout moves them), and the months that gained messages, revisions, or
-   newly stored media attachments since `run_id` / `media_at`. Once a contact
-   has a user `alias` in `chat_prefs`, it overrides the upstream contact name
-   in both direct and group chats, and later upstream renames do not trigger
-   rewrites;
+1. rebuilds everything when the target is new, its directory or config
+   changed, or its `_assets/` has clones from before the split by role;
+2. otherwise rewrites every month of a chat whose platform's parser version
+   moved, whose prefs or unlocked contact changed since `prefs_at` /
+   `run_id`, any group chat where a renamed sender spoke, or whose recorded
+   files are not at its path now (so a change of layout moves them), and the
+   months that gained messages, revisions, or newly stored media attachments
+   since `run_id` / `media_at`. Once a contact has a user `alias` in
+   `chat_prefs`, it overrides the upstream contact name in both direct and
+   group chats, and later upstream renames do not trigger rewrites;
 3. deletes files it no longer produces and empty folders.
 
 Files are written to a temporary name and renamed, so a reader never sees half
 a file.
+
+`<vault>/cache/` holds only derived files (playable voice copies under
+`cache/audio/<sha256[:2]>/<sha256>.<format>`), made again on demand.
+`chatvault cache` shows what it holds; `chatvault cache prune` deletes
+unfinished transcodes, copies of voice notes the vault no longer holds and
+empty folders, and leaves files it does not recognise; `--all` empties it.
+It refuses a `cache` that is a symlink and never touches `vault.sqlite` or
+`media/`. After `--all`, relative-mode targets that link playable copies
+need `chatvault export run --rebuild` to make them again.
 
 ## Backups
 

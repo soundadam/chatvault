@@ -187,7 +187,7 @@ func TestUIShowsExportFile(t *testing.T) {
 	// alice and bob were last active at the same second; pick alice by
 	// name rather than by position.
 	selectChat(t, m, "alice")
-	want := filepath.Join(m.v.Dir, "export", "md", "alice", "2026-10.md")
+	want := filepath.Join(m.v.Dir, "export", "md", "wechat", "acct", "direct", "alice", "2026-10.md")
 	_, cmd := m.Update(key("o"))
 	m.Update(cmd())
 	if revealed != want || !strings.Contains(view(m), "shown: ") {
