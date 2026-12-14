@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/soundadam/chatvault/internal/qq"
+	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
 	"github.com/soundadam/chatvault/internal/wechat"
 )
@@ -19,6 +21,7 @@ func fakeWeChat(t *testing.T, ids ...string) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv(qq.EnvRoot, filepath.Join(home, "no-qq"))
 	root := wechat.Root()
 	if !strings.HasPrefix(root, home) {
 		t.Skip("WeChat root does not follow HOME here")
@@ -39,7 +42,7 @@ func fakeWeChat(t *testing.T, ids ...string) string {
 func giveKeys(t *testing.T, v *vault.Vault, root string, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
-		p := KeysPath(v, wechat.Account{Dir: filepath.Join(root, id)})
+		p := KeysPathFor(v, source.Account{Platform: "wechat", ID: id, Root: filepath.Join(root, id)})
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -49,15 +52,15 @@ func giveKeys(t *testing.T, v *vault.Vault, root string, ids ...string) {
 	}
 }
 
-func ids(as []wechat.Account) string {
+func ids(as []source.Account) string {
 	var out []string
 	for _, a := range as {
-		out = append(out, a.ID())
+		out = append(out, a.ID)
 	}
 	return strings.Join(out, " ")
 }
 
-func TestSyncAccounts(t *testing.T) {
+func TestSyncSources(t *testing.T) {
 	root := fakeWeChat(t, "wxid_old_0001", "wxid_new_0002")
 	v, err := vault.Open(t.TempDir())
 	if err != nil {
@@ -66,7 +69,7 @@ func TestSyncAccounts(t *testing.T) {
 	defer v.Close()
 
 	// None keyed among two: an error naming both, most recent first.
-	_, err = SyncAccounts(v, "", true)
+	_, err = SyncSources(v, "wechat", "", true)
 	var nk *NoKeysError
 	if !errors.As(err, &nk) || !errors.Is(err, ErrNoKeys) {
 		t.Fatalf("no keys: %v", err)
@@ -76,47 +79,122 @@ func TestSyncAccounts(t *testing.T) {
 			t.Errorf("no-keys error lacks %q: %v", want, err)
 		}
 	}
-	if _, err := SyncAccounts(v, "", false); !errors.As(err, &nk) {
+	if _, err := SyncSources(v, "wechat", "", false); !errors.As(err, &nk) {
 		t.Fatalf("media, no keys: %v", err)
 	}
 
 	// An explicit account is taken whether or not it has keys.
 	for _, name := range []string{"wxid_old_0001", "wxid_old", filepath.Join(root, "wxid_old_0001")} {
-		got, err := SyncAccounts(v, name, true)
+		got, err := SyncSources(v, "wechat", name, true)
 		if err != nil || ids(got) != "wxid_old_0001" {
 			t.Fatalf("%s: %v, %v", name, ids(got), err)
 		}
 	}
-	if _, err := SyncAccounts(v, "wxid_nobody", true); err == nil || !strings.Contains(err.Error(), "no account") {
+	if _, err := SyncSources(v, "wechat", "wxid_nobody", true); err == nil || !strings.Contains(err.Error(), "no account") {
 		t.Fatalf("unknown account: %v", err)
 	}
 
 	// Only the keyed one, then both, most recent first.
 	giveKeys(t, v, root, "wxid_old_0001")
-	if got, err := SyncAccounts(v, "", true); err != nil || ids(got) != "wxid_old_0001" {
+	if got, err := SyncSources(v, "wechat", "", true); err != nil || ids(got) != "wxid_old_0001" {
 		t.Fatalf("one keyed: %v, %v", ids(got), err)
 	}
 	giveKeys(t, v, root, "wxid_new_0002")
-	if got, err := SyncAccounts(v, "", true); err != nil || ids(got) != "wxid_new_0002 wxid_old_0001" {
+	if got, err := SyncSources(v, "wechat", "", true); err != nil || ids(got) != "wxid_new_0002 wxid_old_0001" {
 		t.Fatalf("both keyed: %v, %v", ids(got), err)
 	}
 }
 
-func TestSyncAccountsSingleLocal(t *testing.T) {
+func TestSyncSourcesSingleLocal(t *testing.T) {
 	fakeWeChat(t, "wxid_solo_0001")
 	v, err := vault.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer v.Close()
-	_, err = SyncAccounts(v, "", true)
+	_, err = SyncSources(v, "wechat", "", true)
 	var nk *NoKeysError
 	if !errors.Is(err, ErrNoKeys) || errors.As(err, &nk) || !strings.HasPrefix(err.Error(), "wxid_solo_0001: ") {
 		t.Fatalf("sync, one account without keys: %v", err)
 	}
 	// Media sync does not need keys.
-	if got, err := SyncAccounts(v, "", false); err != nil || ids(got) != "wxid_solo_0001" {
+	if got, err := SyncSources(v, "wechat", "", false); err != nil || ids(got) != "wxid_solo_0001" {
 		t.Fatalf("media, one account: %v, %v", ids(got), err)
+	}
+}
+
+func TestSyncSourcesAcrossPlatforms(t *testing.T) {
+	root := fakeWeChat(t, "wxid_old_0001", "wxid_new_0002")
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+
+	// Without a platform, every registered driver is asked; QQ has no data
+	// here, so the WeChat accounts are picked as with --platform wechat.
+	var nk *NoKeysError
+	if _, err := SyncSources(v, "", "", true); !errors.As(err, &nk) || strings.Join(nk.Accounts, " ") != "wxid_new_0002 wxid_old_0001" {
+		t.Fatalf("no keys: %v", err)
+	}
+	for _, name := range []string{"wxid_old", "wechat:wxid_old_0001"} {
+		if got, err := SyncSources(v, "", name, true); err != nil || ids(got) != "wxid_old_0001" || got[0].Platform != "wechat" {
+			t.Fatalf("%s: %v, %v", name, got, err)
+		}
+	}
+	giveKeys(t, v, root, "wxid_old_0001", "wxid_new_0002")
+	if got, err := SyncSources(v, "", "", true); err != nil || ids(got) != "wxid_new_0002 wxid_old_0001" {
+		t.Fatalf("both keyed: %v, %v", ids(got), err)
+	}
+}
+
+func TestSyncSourcesNothingInstalled(t *testing.T) {
+	fakeWeChat(t)
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+
+	// No platform has data: the primary (first registered) platform's
+	// reason is the error.
+	if _, err := SyncSources(v, "", "", true); !errors.Is(err, wechat.ErrNoWeChat) {
+		t.Fatalf("nothing installed: %v", err)
+	}
+	if _, err := SyncSources(v, "qq", "", true); !errors.Is(err, qq.ErrNoQQ) || !source.NotInstalled(err) {
+		t.Fatalf("no QQ: %v", err)
+	}
+}
+
+func TestDiscoverError(t *testing.T) {
+	a, b := errors.New("a"), errors.New("b")
+	if err := discoverError(nil); err != nil {
+		t.Fatalf("no errors: %v", err)
+	}
+	if err := discoverError(map[string]error{"qq": b, "wechat": a}); err != a {
+		t.Fatalf("primary first: %v", err)
+	}
+	if err := discoverError(map[string]error{"qq": b}); !errors.Is(err, b) {
+		t.Fatalf("others joined: %v", err)
+	}
+}
+
+func TestKeysPathFor(t *testing.T) {
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	a := source.Account{Platform: "wechat", ID: "wxid_x_0001"}
+	want := filepath.Join(v.SourceDir("wechat", "wxid_x_0001"), "keys.json")
+	if got := KeysPathFor(v, a); got != want {
+		t.Fatalf("KeysPathFor = %q, want %q", got, want)
+	}
+	if got := KeysPath(v, wechat.Account{Dir: filepath.Join("/x", "wxid_x_0001")}); got != want {
+		t.Fatalf("deprecated KeysPath = %q, want %q", got, want)
+	}
+	if got := KeysPathFor(v, source.Account{Platform: "nope", ID: "x"}); got != "" {
+		t.Fatalf("unknown platform: %q", got)
 	}
 }
 

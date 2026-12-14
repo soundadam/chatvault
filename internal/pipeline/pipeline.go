@@ -55,8 +55,9 @@ type Options struct {
 	// UpgradeThumbs looks again at images archived only as a thumbnail and
 	// archives the standard or HD original instead when it is now on disk.
 	UpgradeThumbs bool
-	// ImageDecoder optionally decodes platform-specific image assets.
-	ImageDecoder wechat.AssetDecoder
+	// ImageDecoder optionally overrides the platform driver's image decoder
+	// (tests); each driver type-asserts the decoder type it understands.
+	ImageDecoder any
 	// NoExport skips the export stage.
 	NoExport bool
 	// NoBackup skips the backup stage.
@@ -91,17 +92,27 @@ type Report struct {
 	Durations map[string]time.Duration
 }
 
+// legacyPlatform is the platform of sources recorded before chatvault read
+// more than one platform; an empty platform means it.
+const legacyPlatform = "wechat"
+
 // EssentialDB reports whether WeChat sync reads the database at rel.
-func EssentialDB(rel string) bool { return wechat.EssentialDB(rel) }
+//
+// Deprecated: use EssentialDBFor with the account's platform.
+func EssentialDB(rel string) bool { return EssentialDBFor(legacyPlatform, rel) }
 
 // EssentialDBFor reports whether platform's driver reads the database at rel.
+// An empty or unregistered platform is taken as the legacy (WeChat) platform;
+// with no driver for that either, every database counts as essential.
 func EssentialDBFor(platform, rel string) bool {
-	if platform != "" {
-		if d, ok := source.Get(platform); ok {
-			return d.EssentialDB(rel)
-		}
+	d, ok := source.Get(platform)
+	if !ok {
+		d, ok = source.Get(legacyPlatform)
 	}
-	return wechat.EssentialDB(rel)
+	if !ok {
+		return true
+	}
+	return d.EssentialDB(rel)
 }
 
 // FailedEssential are the failed databases sync reads from; their data is
@@ -138,8 +149,25 @@ func failedAuxiliaryFor(platform string, failed []string) []string {
 }
 
 // KeysPath is where a WeChat account's database keys live.
+//
+// Deprecated: use KeysPathFor with a source.Account.
 func KeysPath(v *vault.Vault, acct wechat.Account) string {
-	return filepath.Join(v.SourceDir("wechat", acct.ID()), "keys.json")
+	return KeysPathFor(v, wechatSource(acct))
+}
+
+// KeysPathFor is where acct's database keys live in the vault, as its
+// platform's driver keeps them; "" when the platform is not registered.
+func KeysPathFor(v *vault.Vault, acct source.Account) string {
+	d, ok := source.Get(acct.Platform)
+	if !ok {
+		return ""
+	}
+	return d.KeysPath(v, acct)
+}
+
+// wechatSource is a WeChat account as the multi-platform source API sees it.
+func wechatSource(a wechat.Account) source.Account {
+	return source.Account{Platform: legacyPlatform, ID: a.ID(), Self: a.Username(), Root: a.Dir}
 }
 
 // ErrNoKeys means keys have not been imported for the account.
@@ -392,7 +420,10 @@ func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(E
 }
 
 // ImportKeys copies a keys file into a WeChat account's source directory,
-// readable only by the user, after checking it parses.
+// readable only by the user, after checking it parses. Unlike the driver's
+// ImportKeys it does not measure which databases the keys open.
+//
+// Deprecated: use the platform driver's ImportKeys (source.Driver).
 func ImportKeys(v *vault.Vault, acct wechat.Account, from string) (int, error) {
 	keys, err := wechat.LoadKeys(from)
 	if err != nil {
@@ -402,7 +433,7 @@ func ImportKeys(v *vault.Vault, acct wechat.Account, from string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	dst := KeysPath(v, acct)
+	dst := KeysPathFor(v, wechatSource(acct))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return 0, err
 	}

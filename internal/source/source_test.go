@@ -2,6 +2,8 @@ package source
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -80,5 +82,25 @@ func TestParseRefAndDiscover(t *testing.T) {
 	}
 	if PlatformTag("wechat") != "WX" || PlatformTag("qq") != "QQ" {
 		t.Fatalf("unexpected PlatformTag")
+	}
+}
+
+func TestNotInstalled(t *testing.T) {
+	errNoApp := NewNotInstalled("no app data")
+	wrapped := fmt.Errorf("%w at /x; install it", errNoApp)
+	if !NotInstalled(wrapped) || !errors.Is(wrapped, errNoApp) || !errors.Is(wrapped, ErrNotInstalled) {
+		t.Fatalf("platform sentinel: %v", wrapped)
+	}
+	if wrapped.Error() != "no app data at /x; install it" {
+		t.Fatalf("message changed: %q", wrapped.Error())
+	}
+	if errors.Is(wrapped, NewNotInstalled("no app data")) {
+		t.Fatal("distinct sentinels match each other")
+	}
+	if !NotInstalled(fmt.Errorf("root: %w", os.ErrNotExist)) {
+		t.Fatal("os.ErrNotExist is not installed")
+	}
+	if NotInstalled(os.ErrPermission) || NotInstalled(nil) {
+		t.Fatal("other errors are real failures")
 	}
 }

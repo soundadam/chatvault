@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/soundadam/chatvault/internal/source"
 )
 
 func TestEssentialDB(t *testing.T) {
@@ -42,5 +44,25 @@ func TestEssentialDB(t *testing.T) {
 	}
 	if len(r.Failed) != 3 {
 		t.Errorf("Failed changed: %v", r.Failed)
+	}
+}
+
+func TestEssentialDBFor(t *testing.T) {
+	wx := filepath.FromSlash("message/message_0.db")
+	aux := filepath.FromSlash("session/session.db")
+	// An empty or unregistered platform is the legacy WeChat platform.
+	for _, p := range []string{"wechat", "", "nope"} {
+		if !EssentialDBFor(p, wx) || EssentialDBFor(p, aux) {
+			t.Errorf("EssentialDBFor(%q): want WeChat rules", p)
+		}
+	}
+	d, ok := source.Get("qq")
+	if !ok {
+		t.Fatal("qq driver not registered")
+	}
+	for _, rel := range []string{wx, aux, filepath.FromSlash("nt_db/nt_msg.db")} {
+		if got, want := EssentialDBFor("qq", rel), d.EssentialDB(rel); got != want {
+			t.Errorf("EssentialDBFor(qq, %q) = %v, want the driver's %v", rel, got, want)
+		}
 	}
 }

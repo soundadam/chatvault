@@ -3,12 +3,10 @@ package pipeline
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
-	"github.com/soundadam/chatvault/internal/wechat"
 )
 
 // AccountReport is one source's part of a sync: what its decrypt, merge
@@ -74,12 +72,6 @@ func (e *NoKeysError) Error() string {
 
 func (e *NoKeysError) Unwrap() error { return ErrNoKeys }
 
-// HasKeys reports whether keys for a WeChat account are in the vault.
-func HasKeys(v *vault.Vault, acct wechat.Account) bool {
-	_, err := os.Stat(KeysPath(v, acct))
-	return err == nil
-}
-
 // HasKeysFor reports whether keys for acct are in the vault.
 func HasKeysFor(v *vault.Vault, acct source.Account) bool {
 	d, ok := source.Get(acct.Platform)
@@ -108,15 +100,8 @@ func SyncSources(v *vault.Vault, platform, name string, needKeys bool) ([]source
 				return nil, err
 			}
 		}
-		if err := errs["wechat"]; err != nil {
+		if err := discoverError(errs); err != nil {
 			return nil, err
-		}
-		var joined []error
-		for _, err := range errs {
-			joined = append(joined, err)
-		}
-		if len(joined) > 0 {
-			return nil, errors.Join(joined...)
 		}
 		return nil, errors.New("no local messaging accounts found")
 	}
@@ -141,42 +126,19 @@ func SyncSources(v *vault.Vault, platform, name string, needKeys bool) ([]source
 	return nil, &NoKeysError{Accounts: ids}
 }
 
-// SyncAccounts picks the WeChat accounts a sync covers (kept for WeChat callers
-// and existing multi-account tests).
-func SyncAccounts(v *vault.Vault, name string, needKeys bool) ([]wechat.Account, error) {
-	return pickAccounts(wechat.Root(), name, func(a wechat.Account) bool { return HasKeys(v, a) }, needKeys)
-}
-
-func pickAccounts(root, name string, keyed func(wechat.Account) bool, needKeys bool) ([]wechat.Account, error) {
-	if name != "" {
-		a, err := wechat.FindAccount(root, name)
-		if err != nil {
-			return nil, err
-		}
-		return []wechat.Account{a}, nil
+// discoverError is why discovery found no account: the primary (first
+// registered) platform's error when it has one, else every platform's error
+// in registration order.
+func discoverError(errs map[string]error) error {
+	names := source.PlatformNames()
+	if len(names) > 0 && errs[names[0]] != nil {
+		return errs[names[0]]
 	}
-	all, err := wechat.Accounts(root)
-	if err != nil {
-		return nil, err
-	}
-	all = wechat.ByRecentActivity(all)
-	var out []wechat.Account
-	for _, a := range all {
-		if keyed(a) {
-			out = append(out, a)
+	var joined []error
+	for _, name := range names {
+		if err := errs[name]; err != nil {
+			joined = append(joined, err)
 		}
 	}
-	switch {
-	case len(out) > 0:
-		return out, nil
-	case len(all) == 1 && needKeys:
-		return nil, fmt.Errorf("%s: %w", all[0].ID(), ErrNoKeys)
-	case len(all) == 1:
-		return all, nil
-	}
-	ids := make([]string, len(all))
-	for i, a := range all {
-		ids[i] = a.ID()
-	}
-	return nil, &NoKeysError{Accounts: ids}
+	return errors.Join(joined...)
 }

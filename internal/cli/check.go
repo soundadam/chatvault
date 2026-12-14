@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -16,10 +15,6 @@ import (
 	"github.com/soundadam/chatvault/internal/wechat"
 )
 
-// keyCoverage measures which WeChat databases keys open; a variable so tests
-// need no encrypted databases.
-var keyCoverage = wechat.KeyCoverage
-
 func (app *App) newCheckCommand() *cobra.Command {
 	var platform string
 	cmd := &cobra.Command{
@@ -29,8 +24,6 @@ func (app *App) newCheckCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sourceall.Register()
-			sourceall.WeChatDriver.KeyCoverageHook = keyCoverage
-			defer func() { sourceall.WeChatDriver.KeyCoverageHook = nil }()
 
 			c := &checker{w: app.Out, ok: true}
 			var drivers []source.Driver
@@ -49,7 +42,9 @@ func (app *App) newCheckCommand() *cobra.Command {
 			for _, d := range drivers {
 				accts, err := d.Discover()
 				if err != nil {
-					if errors.Is(err, os.ErrNotExist) || errors.Is(err, wechat.ErrNoWeChat) {
+					// TODO: drop the wechat.ErrNoWeChat test once that
+					// sentinel is made with source.NewNotInstalled.
+					if source.NotInstalled(err) || errors.Is(err, wechat.ErrNoWeChat) {
 						missingErrs = append(missingErrs, err)
 						continue
 					}
