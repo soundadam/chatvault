@@ -49,7 +49,11 @@ func SchemaVersion() int { return len(migrations) }
 
 // Open opens (creating if needed) the vault at dir and brings its schema up
 // to date. A vault written by a newer chatvault is refused, not guessed at.
-func Open(dir string) (*Vault, error) {
+func Open(dir string) (*Vault, error) { return openAt(dir, len(migrations)) }
+
+// openAt opens the vault and migrates it up to schema version `to` (tests
+// use it to make a vault as an older release left it).
+func openAt(dir string, to int) (*Vault, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -64,7 +68,7 @@ func Open(dir string) (*Vault, error) {
 		return nil, err
 	}
 	v := &Vault{Dir: dir, DB: db}
-	if err := v.migrate(); err != nil {
+	if err := v.migrate(to); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -79,7 +83,7 @@ func Exists(dir string) bool {
 
 func (v *Vault) Close() error { return v.DB.Close() }
 
-func (v *Vault) migrate() error {
+func (v *Vault) migrate(to int) error {
 	var cur int
 	if err := v.DB.QueryRow("PRAGMA user_version").Scan(&cur); err != nil {
 		return err
@@ -87,7 +91,7 @@ func (v *Vault) migrate() error {
 	if cur > len(migrations) {
 		return &SchemaTooNewError{Vault: cur, Known: len(migrations)}
 	}
-	for i := cur; i < len(migrations); i++ {
+	for i := cur; i < to; i++ {
 		tx, err := v.DB.Begin()
 		if err != nil {
 			return err

@@ -81,13 +81,32 @@ chatvault media sync --upgrade-thumbs --export   # 在微信里点开过原图�
 chatvault            # 在终端里直接运行即可，等同 chatvault ui
 ```
 
-交互界面里，列表第二行是媒体概况（已归档多少、多大，几个待解码、几个缺失）；同步时进度行会显示
-`media 1200/5000 (24%)` 这样的媒体进度，完成后的状态行附上本次归档、待解码与缺失的数目。
-聊天页和 `chatvault show` 在带附件的消息后面加一个标记：已归档的写格式或文件名与大小（图片写 HD / std / thumb），
+交互界面分四页，顶栏可点击切换，也可按数字键（输入框里用 `alt+1`–`alt+4`）：
+
+1. **Chats**：聊天列表与阅读器。终端宽度 ≥ 96 列时左右分栏，左边列表、右边实时预览所选聊天的最新一个月；
+   更窄时单栏，`enter` 进入、`esc` 返回。列表里按 `tab`/`enter` 把焦点交给右边的阅读器，`esc` 交回列表。
+2. **Contacts**：联系人整理。左边是所有聊天和只在群里发过言的人，标出有没有别名（● / ○）、上游改名
+   （drift）、重名（same name）、文件夹和标签；`[` `]` 在 all / unaliased / drifted / collisions / group-only
+   之间切换，`/` 按名字、别名、用户名、文件夹、标签或备注搜索。右边的身份卡列出备注、昵称、微信号、曾用名、
+   共同群和最近几条发言，不用翻聊天记录就能认出是谁。`a` 设别名（空着时预填上游备注/昵称，回车即锁定），
+   `f` 文件夹（`tab` 在已有文件夹间切换），`t` 标签，`N` 备注，`h` 隐藏，`v` 标为已确认（接受上游新名字），
+   `n` / `p` 跳到下一个/上一个没有别名或有漂移的联系人。
+3. **Media**：所有附件，最新的在前。`f` 按状态筛选（全部、已归档、缺失、待解码），`t` 按类型筛选
+   （图片、视频、文件、语音）；右边是所选附件的聊天、日期、清晰度、大小、状态和库内路径。
+   `enter` 用默认应用打开，`O` 在 Finder 里显示。
+4. **Overview**：库的概况，包括消息、聊天、联系人与媒体总数及占比条，导出目标、备份目标和最近几次同步。
+
+鼠标可以点标签页、点行选中（再点一次打开）、点窗格切换焦点，滚轮滚动光标下的窗格。
+任何时候（输入框外）按 `?` 或 `F1` 打开快捷键说明，`esc` 关闭。`s` 同步，`M` 重扫缺失与待解码的媒体
+（相当于 `chatvault media sync --rescan --export`，在微信里下载了旧文件、图片后用它补归档）。
+颜色会按终端能力自动降级，设置 `NO_COLOR` 则不用颜色。
+
+Chats 列表第二行是媒体概况（已归档多少、多大，几个待解码、几个缺失）；同步时底栏显示
+`media 1200/5000 (24%)` 这样的进度，完成后状态行附上本次归档、待解码与缺失的数目。
+阅读器和 `chatvault show` 在带附件的消息后面加一个标记：已归档的写格式或文件名与大小（图片写 HD / std / thumb），
 如 `[pdf · 1.2 MB]`；还没归档的写 `pending`（在磁盘上但还没解码）或 `missing`（微信本地没有），界面里显示为灰色。
-聊天页按 `tab` / `shift+tab` 在本月带附件的消息间移动并高亮，`enter` 用默认应用打开附件（macOS 上是 `open`），
-`O` 在 Finder 里显示它，`esc` 取消选择；缺失或待解码的附件会提示怎么补。任一页按 `M` 相当于
-`chatvault media sync --rescan --export`：在微信里下载了旧文件、图片后用它补归档。窄终端下帮助栏只留最要紧的几个键。
+阅读器里按 `tab` / `shift+tab` 在本月带附件的消息间移动并高亮，`enter` 打开附件，`O` 在 Finder 里显示，
+`esc` 取消选择；缺失或待解码的附件会提示怎么补。窄终端下帮助栏只留最要紧的几个键。
 
 整理与导出：
 
@@ -99,8 +118,17 @@ chatvault show 家人 --month 2026-10      # 在终端里看一个月
 
 # 批量统一/锁定联系人与群别名（设置后单聊与群聊都会生效，不受微信上游改名影响）
 chatvault alias export --top 200 --fill-current -o aliases.csv
+# 加上只在群里说话的人（kind 为 member），并附上只读的 shared_groups、last_active 两列帮助辨认
+chatvault alias export --include-group-members --with-context --unaliased -o people.csv
 chatvault alias import aliases.csv --dry-run
-chatvault alias import aliases.csv
+chatvault alias import aliases.csv       # 也读 tags、note 两列；没有这两列的旧 CSV 照常导入
+
+# 联系人整理：待办清单、身份卡、逐个设置
+chatvault contacts audit                 # 未设别名的活跃聊天、上游改名（漂移）、重名、未设别名的群发言人
+chatvault contacts audit --format json --top 0 --include-group-members
+chatvault contacts show wxid_abc123      # 备注/昵称/微信号、别名/文件夹/标签/备注、曾用名、共同群、最近发言
+chatvault contacts set wxid_abc123 --alias 李雷 --tags 工作,大学 --note "2019 年团建认识"
+chatvault contacts set 李雷 --reviewed   # 确认上游新名字，清除漂移提示
 
 chatvault export list
 chatvault export add groups --format md --kind group --dir ~/Documents/群聊

@@ -33,7 +33,7 @@ func seedAliasVault(t *testing.T) (string, vault.Source) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run1.Contacts(ctx, []vault.Contact{
+	if err := run1.Contacts(ctx, []vault.UpstreamContact{
 		{Username: "wxid_alice", Remark: "AliceR", Nickname: "AliceOldNick", Raw: map[string]any{"username": "wxid_alice", "remark": "AliceR", "nick_name": "AliceOldNick"}},
 		{Username: "wxid_bob", Nickname: "BobNick", Raw: map[string]any{"username": "wxid_bob", "nick_name": "BobNick"}},
 		{Username: "room1@chatroom", Nickname: "WorkGroup", Raw: map[string]any{"username": "room1@chatroom", "nick_name": "WorkGroup"}},
@@ -67,7 +67,7 @@ func seedAliasVault(t *testing.T) (string, vault.Source) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run2.Contacts(ctx, []vault.Contact{
+	if err := run2.Contacts(ctx, []vault.UpstreamContact{
 		{Username: "wxid_alice", Remark: "AliceR", Nickname: "AliceNewNick", Raw: map[string]any{"username": "wxid_alice", "remark": "AliceR", "nick_name": "AliceNewNick"}},
 	}); err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestAliasExportAndImport(t *testing.T) {
 		t.Fatalf("unexpected row order: %v", recs)
 	}
 	// --fill-current populated alias with current upstream name, and history has AliceOldNick.
-	if recs[1][3] != "AliceR" || recs[1][8] != "AliceOldNick" {
+	if recs[1][3] != "AliceR" || recs[1][10] != "AliceOldNick" {
 		t.Fatalf("alice row = %v", recs[1])
 	}
 

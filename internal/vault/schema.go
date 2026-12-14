@@ -173,4 +173,13 @@ CREATE INDEX attachments_updated ON attachments (updated_at);
 
 ALTER TABLE exports ADD COLUMN media_at INTEGER NOT NULL DEFAULT 0;
 `,
+	// 4: contact organisation. Tags, a note and the review snapshot do not
+	// change exports, so setting them alone leaves chat_prefs.updated_at
+	// (UnixNano, compared with exports.prefs_at) as it was.
+	`
+ALTER TABLE chat_prefs ADD COLUMN tags TEXT;          -- normalised, comma-separated: work,audio
+ALTER TABLE chat_prefs ADD COLUMN note TEXT;          -- free-form user note
+ALTER TABLE chat_prefs ADD COLUMN reviewed_name TEXT; -- contacts.name when last reviewed
+ALTER TABLE chat_prefs ADD COLUMN reviewed_at INTEGER; -- unix seconds of that review
+`,
 }

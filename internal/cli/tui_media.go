@@ -7,11 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
@@ -24,16 +22,6 @@ type attMark struct {
 	id   int64
 	text string
 	atts []vault.Attachment
-}
-
-// tuiBadge draws stored attachments like the list's kind column and the rest
-// dim, with non-breaking spaces so a badge wraps whole.
-func tuiBadge(b string, stored bool) string {
-	b = strings.ReplaceAll(b, " ", "\u00a0")
-	if stored {
-		return styleKind.Render(b)
-	}
-	return styleDim.Render(b)
 }
 
 // openPath opens a file in its default app (Preview, QuickTime, ...); a
@@ -146,10 +134,15 @@ func (m *uiModel) openAtt(reveal bool) tea.Cmd {
 		m.setStatus(notStoredHint(mk.atts[0]), true)
 		return nil
 	}
-	p := filepath.Join(m.v.Dir, filepath.FromSlash(a.RelPath))
-	att := *a
-	vaultDir := m.v.Dir
-	ctx := m.ctx
+	return openStored(m, *a, reveal)
+}
+
+// openStored opens a stored attachment in its app (a voice note as a
+// playable copy, made on demand), or shows it in the file browser if
+// reveal.
+func openStored(m *uiModel, a vault.Attachment, reveal bool) tea.Cmd {
+	ctx, vaultDir := m.ctx, m.v.Dir
+	p := filepath.Join(vaultDir, filepath.FromSlash(a.RelPath))
 	return func() tea.Msg {
 		if _, err := os.Stat(p); err != nil {
 			return revealMsg{path: p, err: err}
@@ -158,8 +151,8 @@ func (m *uiModel) openAtt(reveal bool) tea.Cmd {
 			return revealMsg{path: p, err: revealPath(p)}
 		}
 		target := p
-		if att.Role == "voice" {
-			playable, err := export.EnsurePlayableVoice(ctx, vaultDir, att, "m4a", "wav")
+		if a.Role == "voice" {
+			playable, err := export.EnsurePlayableVoice(ctx, vaultDir, a, "m4a", "wav")
 			if err != nil {
 				return revealMsg{path: p, opened: true, err: err}
 			}
@@ -181,61 +174,6 @@ func notStoredHint(a vault.Attachment) string {
 	return name + " is not in the vault yet: press M to rescan"
 }
 
-// progressLine is one sync event as "media 1200/5000 (24%) · image".
-func progressLine(e pipeline.Event) string {
-	s := e.Stage
-	if e.Total > 0 {
-		unit := ""
-		if e.Stage == pipeline.StageBackup {
-			unit = " MB"
-		}
-		s += fmt.Sprintf(" %d/%d%s (%d%%)", e.Done, e.Total, unit, e.Done*100/e.Total)
-	}
-	if e.Item != "" {
-		s += " · " + e.Item
-	}
-	return s
-}
-
-// mediaCounts are the media stage's outcome, as "3 stored, 1 missing";
-// empty when it checked nothing.
-func mediaCounts(r pipeline.MediaReport) string {
-	if r.Checked == 0 && r.Errors == 0 {
-		return ""
-	}
-	s := fmt.Sprintf("%d stored", r.Stored)
-	for _, x := range []struct {
-		n    int
-		what string
-	}{{r.Pending, "pending"}, {r.Missing, "missing"}, {r.Errors, "unreadable"}} {
-		if x.n > 0 {
-			s += fmt.Sprintf(", %d %s", x.n, x.what)
-		}
-	}
-	return s
-}
-
-// syncSummary is the status line after a sync, or after a media rescan if
-// media.
-func syncSummary(r *pipeline.Report, media bool) string {
-	if media {
-		if c := mediaCounts(r.Media); c != "" {
-			return fmt.Sprintf("media rescanned: %s (%d checked)", c, r.Media.Checked)
-		}
-		return "media rescanned: nothing left to check"
-	}
-	s := fmt.Sprintf("synced: %d new, %d revised, %d databases changed", r.Added, r.Revised, len(r.Changed))
-	if c := mediaCounts(r.Media); c != "" {
-		s += ", media " + c
-	}
-	for _, b := range r.Backups {
-		if !b.Skipped {
-			s += ", backed up to " + b.Target
-		}
-	}
-	return s
-}
-
 // mediaSummary is the vault's attachments in brief, as
 // "media 120 stored (1.2 GB) · 3 missing"; empty with none.
 func mediaSummary(s vault.Stats) string {
@@ -250,32 +188,4 @@ func mediaSummary(s vault.Stats) string {
 		out += fmt.Sprintf(" · %d missing", s.MediaMissing)
 	}
 	return out
-}
-
-// hint is one key in a help bar; the higher its rank, the sooner it is left
-// out on a narrow screen.
-type hint struct {
-	text string
-	rank int
-}
-
-// fitHelp joins hints with " · ", leaving out the highest-ranked ones until
-// the line fits in w cells, and truncating if even rank 0 does not.
-func fitHelp(w int, hints ...hint) string {
-	top := 0
-	for _, h := range hints {
-		top = max(top, h.rank)
-	}
-	for r := top; ; r-- {
-		var keep []string
-		for _, h := range hints {
-			if h.rank <= r {
-				keep = append(keep, h.text)
-			}
-		}
-		s := strings.Join(keep, " · ")
-		if ansi.StringWidth(s) <= w || r <= 0 {
-			return ansi.Truncate(s, w, "…")
-		}
-	}
 }

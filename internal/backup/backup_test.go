@@ -90,6 +90,13 @@ func TestBackupSkipsUnchangedAndPrunes(t *testing.T) {
 	if r, err = Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped {
 		t.Fatalf("pref change: %+v %v", r, err)
 	}
+	// So is a note, though it leaves chat_prefs.updated_at alone.
+	if err := v.SetPref(ctx, src.ID, "bob", vault.Pref{Note: ptr("from work")}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped || r.Pruned != 1 {
+		t.Fatalf("note change: %+v %v", r, err)
+	}
 	addRun(t, v, src, 2)
 	if r, err = Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped || r.Pruned != 1 {
 		t.Fatalf("new run: %+v %v", r, err)
