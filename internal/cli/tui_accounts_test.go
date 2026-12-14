@@ -36,7 +36,7 @@ func TestUISingleAccountHasNoSelector(t *testing.T) {
 	for _, scr := range []string{"1", "2", "3", "4", "5"} {
 		press(m, scr)
 		got := plain(m)
-		for _, no := range []string{"all accounts", "A account", "· acct", "Accounts"} {
+		for _, no := range []string{"all accounts", "A account", "· acct", "Accounts", "Sources in the vault", "Found on this machine"} {
 			if strings.Contains(got, no) {
 				t.Errorf("screen %s of a single-account vault shows %q:\n%s", scr, no, got)
 			}
@@ -167,7 +167,7 @@ func TestUIOverviewPerAccount(t *testing.T) {
 	m, _, _ := twoAccountModel(t, 120, 40)
 	press(m, "4")
 	got := plain(m)
-	for _, want := range []string{"Accounts", "wxid_a_1111 (wxid_a)", "wxid_b_2222 (wxid_b)"} {
+	for _, want := range []string{"Sources in the vault", "wxid_a_1111 (wxid_a)", "wxid_b_2222 (wxid_b)"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("overview lacks %q:\n%s", want, got)
 		}

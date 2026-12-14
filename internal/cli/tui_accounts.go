@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"slices"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -52,10 +51,32 @@ func (a *accountSel) next() {
 	}
 }
 
-// name is the account shown, or "all accounts".
+// selected is the one source shown, if A picked one.
+func (a accountSel) selected() (vault.Source, bool) {
+	if a.only == 0 {
+		return vault.Source{}, false
+	}
+	i := slices.IndexFunc(a.sources, func(s vault.Source) bool { return s.ID == a.only })
+	if i < 0 {
+		return vault.Source{}, false
+	}
+	return a.sources[i], true
+}
+
+// noun is what A steps through: "source" when the vault holds more than
+// one platform (WeChat and QQ), else "account".
+func (a accountSel) noun() string {
+	if multiPlatformSources(a.sources) {
+		return "source"
+	}
+	return "account"
+}
+
+// name is the account shown, or "all accounts" ("all sources" across
+// platforms).
 func (a accountSel) name() string {
 	if a.only == 0 {
-		return "all accounts"
+		return "all " + a.noun() + "s"
 	}
 	return sourceLabel(a.sources, a.only)
 }
@@ -86,12 +107,13 @@ func (a accountSel) tag(id int64) string {
 	return ansi.Truncate(l, 12, "…") + "  "
 }
 
-// hint is the key help for A, on a vault of several accounts.
+// hint is the key help for A, on a vault of several accounts: "A source"
+// across platforms, "A account" within one; nothing for a single source.
 func (a accountSel) hint() []tui.Hint {
 	if !a.multi() {
 		return nil
 	}
-	return []tui.Hint{{Text: "A account", Rank: 2}}
+	return []tui.Hint{{Text: "A " + a.noun(), Rank: 2}}
 }
 
 // guideKey is the guide's line for A, on a vault of several accounts.
@@ -99,7 +121,16 @@ func (a accountSel) guideKey() []tui.Key {
 	if !a.multi() {
 		return nil
 	}
-	return []tui.Key{{Keys: "A", What: "show one account, then the next, then all again"}}
+	return []tui.Key{{Keys: "A", What: "show one " + a.noun() + ", then the next, then all again; s syncs the one shown"}}
+}
+
+// syncHint is the key help for s: "s sync", or with one source shown,
+// "s sync <it>".
+func (a accountSel) syncHint() string {
+	if _, ok := a.selected(); ok {
+		return "s sync " + ansi.Truncate(sourceLabel(a.sources, a.only), 16, "…")
+	}
+	return "s sync"
 }
 
 // cycleAccount shows the next account and refilters what is on screen.
@@ -112,40 +143,6 @@ func (m *uiModel) cycleAccount() tea.Cmd {
 		cmds = append(cmds, m.screens[m.active].open(m))
 	}
 	return tea.Batch(cmds...)
-}
-
-// accountLines are the Overview's per-account summary, on a vault of
-// several accounts: who each is, its chats and messages, and when its
-// last sync finished.
-func accountLines(th tui.Theme, stats []vault.SourceStat, w int) []string {
-	if len(stats) < 2 {
-		return nil
-	}
-	muted := th.MutedStyle()
-	lines := []string{"", " " + th.Title(scrOverview).Render("Accounts")}
-	multiPlat := false
-	for i := 1; i < len(stats); i++ {
-		if stats[i].Platform != stats[0].Platform {
-			multiPlat = true
-			break
-		}
-	}
-	for _, s := range stats {
-		who := or(s.Account, s.Self)
-		if multiPlat {
-			who = source.PlatformTag(s.Platform) + " · " + who
-		}
-		if s.Self != "" && s.Self != or(s.Account, s.Self) {
-			who += " " + muted.Render("("+s.Self+")")
-		}
-		synced := "never synced"
-		if s.LastRun > 0 {
-			synced = time.Unix(s.LastRun, 0).Format("01-02 15:04")
-		}
-		lines = append(lines, " "+who,
-			"   "+tui.Fit(fmt.Sprintf("%d chats · %d messages · ", s.Chats, s.Messages)+muted.Render(synced), max(1, w-4)))
-	}
-	return lines
 }
 
 // accountsSummary is what a sync of several accounts did per account, as
