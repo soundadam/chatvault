@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -152,11 +153,11 @@ func TestUIOverviewExportKey(t *testing.T) {
 	if err := export.Save(ctx, m.v, "notes", "", export.Config{Format: "md"}); err != nil {
 		t.Fatal(err)
 	}
-	ran := 0
+	var ran atomic.Int32
 	old := tuiExport
 	t.Cleanup(func() { tuiExport = old })
 	tuiExport = func(_ context.Context, _ *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
-		ran++
+		ran.Add(1)
 		progress(pipeline.Event{Stage: pipeline.StageExport, Item: "alice", Done: 1, Total: 2})
 		return &pipeline.Report{Exports: []export.Result{{Target: "notes", Written: 2}}}, nil
 	}
@@ -174,12 +175,12 @@ func TestUIOverviewExportKey(t *testing.T) {
 	}
 	// Nothing else starts while it runs.
 	m.Update(key("e"))
-	if ran > 1 || !m.statusErr {
-		t.Fatalf("second e while exporting: ran %d, status %q", ran, m.status)
+	if ran.Load() > 1 || !m.statusErr {
+		t.Fatalf("second e while exporting: ran %d, status %q", ran.Load(), m.status)
 	}
 	drive(m, cmd)
-	if m.syncing || m.statusErr || m.status != "exported: notes 2 files written, 0 removed" || ran != 1 {
-		t.Fatalf("after export: syncing %v, status %q, ran %d", m.syncing, m.status, ran)
+	if m.syncing || m.statusErr || m.status != "exported: notes 2 files written, 0 removed" || ran.Load() != 1 {
+		t.Fatalf("after export: syncing %v, status %q, ran %d", m.syncing, m.status, ran.Load())
 	}
 
 	tuiExport = func(context.Context, *vault.Vault, string, func(pipeline.Event)) (*pipeline.Report, error) {
