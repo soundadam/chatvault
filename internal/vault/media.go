@@ -374,6 +374,10 @@ func (v *Vault) UpsertAttachments(ctx context.Context, atts []Attachment) (int, 
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			changed += int(n)
+			// A filename is searchable as soon as it is known.
+			if err := indexMessage(ctx, tx, a.MessageID); err != nil {
+				return changed, err
+			}
 		}
 	}
 	return changed, tx.Commit()

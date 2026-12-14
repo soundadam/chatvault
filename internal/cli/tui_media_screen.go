@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -31,7 +32,9 @@ type mediaScreen struct {
 	detail       bool // the detail pane has the keys
 	loaded       bool
 	err          error
-	seq          int // drops results of a load overtaken by another
+	seq          int             // drops results of a load overtaken by another
+	query        textinput.Model // / searches file names, messages and chats
+	searching    bool            // the query has the keys
 }
 
 type mediaLoadedMsg struct {
@@ -41,13 +44,13 @@ type mediaLoadedMsg struct {
 }
 
 func (s *mediaScreen) name() string            { return "Media" }
-func (s *mediaScreen) typing(*uiModel) bool    { return false }
+func (s *mediaScreen) typing(*uiModel) bool    { return s.searching }
 func (s *mediaScreen) open(m *uiModel) tea.Cmd { return s.reload(m) }
 
 func (s *mediaScreen) reload(m *uiModel) tea.Cmd {
 	s.seq++
 	seq, v, ctx := s.seq, m.v, m.ctx
-	q := vault.MediaQuery{Status: mediaStatuses[s.status], Role: mediaRoles[s.role], Limit: mediaLimit, SourceID: m.acct.only}
+	q := vault.MediaQuery{Status: mediaStatuses[s.status], Role: mediaRoles[s.role], Query: strings.TrimSpace(s.query.Value()), Limit: mediaLimit, SourceID: m.acct.only}
 	return func() tea.Msg {
 		items, err := v.MediaItems(ctx, q)
 		return mediaLoadedMsg{seq: seq, items: items, err: err}
@@ -91,13 +94,48 @@ func (s *mediaScreen) rows(m *uiModel) int { return max(1, tui.InnerRows(m.bodyH
 
 func (s *mediaScreen) off(m *uiModel) int { return max(0, s.cursor-s.rows(m)+1) }
 
+// searchKey edits the / query, reloading as it changes.
+func (s *mediaScreen) searchKey(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
+	switch k.String() {
+	case "enter", "up", "down", "tab":
+		s.searching = false
+		s.query.Blur()
+		return nil
+	case "esc":
+		s.searching = false
+		s.query.Blur()
+		s.query.SetValue("")
+		return s.reload(m)
+	}
+	before := s.query.Value()
+	var cmd tea.Cmd
+	s.query, cmd = s.query.Update(k)
+	if s.query.Value() != before {
+		return tea.Batch(cmd, s.reload(m))
+	}
+	return cmd
+}
+
 func (s *mediaScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
+	if s.searching {
+		return s.searchKey(m, k)
+	}
 	page := max(1, s.rows(m)-1)
 	wide := s.split(m).wide
 	switch k.String() {
 	case "q":
 		return tea.Quit
+	case "/":
+		if s.query.Prompt == "" {
+			s.query = newInput("/ ", "file name, message or chat")
+		}
+		s.searching, s.detail = true, false
+		return s.query.Focus()
 	case "esc":
+		if !s.detail && s.query.Value() != "" {
+			s.query.SetValue("")
+			return s.reload(m)
+		}
 		s.detail = false
 	case "tab", "shift+tab":
 		s.detail = !s.detail && s.selected() != nil
@@ -191,13 +229,16 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		}
 	}
 	lines := []string{" " + th.MutedStyle().Render(filter)}
+	if s.searching || s.query.Value() != "" {
+		lines[0] = " " + s.query.View() + "  " + th.MutedStyle().Render(filter)
+	}
 	switch {
 	case s.err != nil:
 		lines = append(lines, " "+th.ErrStyle().Render(s.err.Error()))
 	case !s.loaded:
 		lines = append(lines, " "+th.MutedStyle().Render("loading…"))
 	case len(s.items) == 0:
-		lines = append(lines, " "+th.MutedStyle().Render("No attachments match. f and t change the filters; M rescans."))
+		lines = append(lines, " "+th.MutedStyle().Render("No attachments match. f and t change the filters, / searches; M rescans."))
 	}
 	for i, end := s.off(m), s.off(m)+s.rows(m); i < len(s.items) && i < end; i++ {
 		it := &s.items[i]
@@ -267,8 +308,11 @@ func (s *mediaScreen) detailPanel(m *uiModel, w, h int, focused bool) string {
 }
 
 func (s *mediaScreen) help(m *uiModel) []tui.Hint {
+	if s.searching {
+		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}}
+	}
 	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "enter open", Rank: 0}, {Text: "O reveal", Rank: 2},
-		{Text: "f status", Rank: 1}, {Text: "t kind", Rank: 1}, {Text: "tab pane", Rank: 4},
+		{Text: "f status", Rank: 1}, {Text: "t kind", Rank: 1}, {Text: "/ search", Rank: 2}, {Text: "tab pane", Rank: 4},
 		{Text: "M rescan", Rank: 3}, {Text: "q quit", Rank: 0}}
 }
 
@@ -277,6 +321,7 @@ func (s *mediaScreen) guide() tui.Section {
 		{Keys: "↑↓ j k", What: "move through attachments, newest first"},
 		{Keys: "f", What: "filter by status: all, stored, missing, pending"},
 		{Keys: "t", What: "filter by kind: all, image, video, file, voice"},
+		{Keys: "/", What: "search file names, message text and chat names (esc clears)"},
 		{Keys: "enter", What: "open in its app (narrow: show details first)"},
 		{Keys: "O", What: "reveal in Finder"},
 		{Keys: "tab / esc", What: "switch to / leave the detail pane"},

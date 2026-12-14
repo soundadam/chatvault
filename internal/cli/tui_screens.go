@@ -10,7 +10,7 @@ import (
 )
 
 // screen is one tab of the workspace. The shell draws the navigation bar
-// and the footer, handles the global keys (1-4, ?, s, M, ctrl+c) and gives
+// and the footer, handles the global keys (1-5, ctrl+k, ?, s, M, ctrl+c) and gives
 // a screen the rest: its keys, clicks within its body, and the messages its
 // own commands produce.
 type screen interface {

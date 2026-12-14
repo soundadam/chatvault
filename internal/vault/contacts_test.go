@@ -412,7 +412,7 @@ func TestMigrateV3KeepsPrefs(t *testing.T) {
 	defer v.Close()
 	var ver int
 	v.DB.QueryRow("PRAGMA user_version").Scan(&ver)
-	if ver != SchemaVersion() || ver != 4 {
+	if ver != SchemaVersion() {
 		t.Fatalf("version %d", ver)
 	}
 	p, err := v.Prefs(context.Background())

@@ -20,7 +20,8 @@ func settle(m *uiModel, cmd tea.Cmd) {
 		for _, c := range msg {
 			settle(m, c)
 		}
-	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, overviewMsg, contactsLoadedMsg, contactDetailMsg:
+	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, overviewMsg, contactsLoadedMsg, contactDetailMsg,
+		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg:
 		_, next := m.Update(msg)
 		settle(m, next)
 	}
@@ -56,8 +57,11 @@ func TestUIScreensFitWideAndNarrow(t *testing.T) {
 	settle(m, m.load())
 	for _, size := range [][2]int{{140, 40}, {96, 24}, {95, 24}, {80, 20}, {60, 16}, {44, 12}, {20, 8}} {
 		resize(m, size[0], size[1])
-		for _, scr := range []string{"1", "2", "3", "4"} {
+		for _, scr := range []string{"1", "2", "3", "4", "5"} {
 			press(m, scr)
+			if m.typing() {
+				press(m, "esc") // the Search input takes the keys when empty
+			}
 			checkFits(t, m)
 			if got := plain(m); !strings.Contains(got, "╭") {
 				t.Fatalf("%dx%d screen %s has no panels:\n%s", size[0], size[1], scr, got)
@@ -105,9 +109,12 @@ func TestUIWideChatsPreviewAndFocus(t *testing.T) {
 func TestUITabSwitchingByKeyAndMouse(t *testing.T) {
 	m := testModel(t)
 	resize(m, 100, 24)
-	for i, k := range []string{"2", "3", "4", "1"} {
+	for i, k := range []string{"2", "3", "4", "5", "1"} {
 		press(m, k)
-		if want := (i + 1) % 4; m.active != want {
+		if m.typing() {
+			press(m, "esc")
+		}
+		if want := (i + 1) % 5; m.active != want {
 			t.Fatalf("key %s: screen %d, want %d", k, m.active, want)
 		}
 	}

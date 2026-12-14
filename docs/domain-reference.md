@@ -18,16 +18,16 @@ ChatVault is a **local chat archive & fast retrieval tool** (*Vault & Index*), n
 
 ## 2. Three-Layer Storage Architecture (`vault.sqlite`)
 
-Current schema version: **`4`** (`PRAGMA user_version` in [internal/vault/schema.go](../internal/vault/schema.go)).
+Current schema version: **`5`** (`PRAGMA user_version` in [internal/vault/schema.go](../internal/vault/schema.go)).
 
 | Layer | Tables | Mutability | When to touch |
 |---|---|---|---|
 | **Layer 1 (Imported)** | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | Append-only (monotonically upgraded for `attachments`) | Never drop or rewrite raw source data |
-| **Layer 2 (Derived)** | `chats`, `parsed` *(and future search indexes)* | Rebuildable from Layer 1 | Bump `parse.Version` or run incremental backfill |
+| **Layer 2 (Derived)** | `chats`, `parsed`, `messages_fts`, `search_state` | Rebuildable from Layer 1 | Bump `parse.Version` or run incremental backfill (`EnsureSearchIndex` for search) |
 | **Layer 3 (User)** | `chat_prefs`, `exports`, `export_files`, `backups` *(and future UI prefs)* | User-owned configuration | Never overwritten by `sync` |
 
 **Schema rules**:
-- Never edit a released migration (`migrations[0..3]`); always append a new migration at the end.
+- Never edit a released migration (`migrations[0..4]`); always append a new migration at the end.
 - Editing `chat_prefs.alias`, `folder`, or `hidden` bumps `chat_prefs.updated_at` (UnixNano) so exports update. Editing `tags`, `note`, or `reviewed_*` leaves `updated_at` untouched (but is hashed into backup state).
 
 ---
