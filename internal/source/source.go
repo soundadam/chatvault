@@ -19,6 +19,28 @@ import (
 // ErrNoKeys means database keys have not been imported for the account.
 var ErrNoKeys = errors.New("no database keys yet; import them with `chatvault keys import`")
 
+// ErrNotInstalled means a platform has no usable local data on this machine:
+// the app is not installed, was never logged in, or only data from a version
+// chatvault does not read is there. Drivers' Discover errors match it (or
+// os.ErrNotExist) in that case; test with NotInstalled.
+var ErrNotInstalled = errors.New("platform data not found")
+
+// NewNotInstalled returns a platform-specific sentinel error with the given
+// text that matches ErrNotInstalled under errors.Is.
+func NewNotInstalled(text string) error { return &notInstalledError{text} }
+
+type notInstalledError struct{ text string }
+
+func (e *notInstalledError) Error() string        { return e.text }
+func (e *notInstalledError) Is(target error) bool { return target == ErrNotInstalled }
+
+// NotInstalled reports whether err (typically from Driver.Discover) only says
+// the platform is absent on this machine, as opposed to a real failure such as
+// a permission error.
+func NotInstalled(err error) bool {
+	return errors.Is(err, ErrNotInstalled) || errors.Is(err, os.ErrNotExist)
+}
+
 // Account is one local messaging account discovered on this machine.
 type Account struct {
 	Platform string    // "wechat", "qq"
@@ -91,8 +113,8 @@ type Driver interface {
 	Root() string
 
 	// Discover returns local accounts found on this machine, most recently
-	// active first. If the platform's data root does not exist, Discover
-	// returns an error wrapping os.ErrNotExist.
+	// active first. If the platform has no local data, Discover returns an
+	// error for which NotInstalled is true.
 	Discover() ([]Account, error)
 	FindAccount(query string) (Account, error)
 	CheckLayout(acct Account) error
