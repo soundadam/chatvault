@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sync"
@@ -83,6 +84,33 @@ type Report struct {
 	Durations map[string]time.Duration
 }
 
+// EssentialDB reports whether sync reads the database at rel (relative to the
+// account's db_storage): the contacts, the message shards, and the hardlink
+// and media_* databases media archiving looks files and voice notes up in.
+// Any other database is auxiliary: one no key opens costs nothing.
+func EssentialDB(rel string) bool {
+	switch rel = filepath.ToSlash(rel); rel {
+	case "contact/contact.db", "hardlink/hardlink.db":
+		return true
+	}
+	return shardDB.MatchString(rel)
+}
+
+// shardDB matches the numbered message and media shards, not look-alikes
+// such as message/message_resource.db.
+var shardDB = regexp.MustCompile(`^message/(message|media)_\d+\.db$`)
+
+// FailedEssential are the failed databases sync reads from; their data is
+// not in this sync.
+func (r *Report) FailedEssential() []string {
+	return slices.DeleteFunc(slices.Clone(r.Failed), func(s string) bool { return !EssentialDB(s) })
+}
+
+// FailedAuxiliary are the failed databases sync does not read.
+func (r *Report) FailedAuxiliary() []string {
+	return slices.DeleteFunc(slices.Clone(r.Failed), EssentialDB)
+}
+
 // KeysPath is where a source's database keys live.
 func KeysPath(v *vault.Vault, acct wechat.Account) string {
 	return filepath.Join(v.SourceDir("wechat", acct.ID()), "keys.json")
@@ -126,7 +154,13 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 
 	t := time.Now()
 	rep.Changed, rep.Failed, err = wechat.Prepare(ctx, acct, p, st, keys, func(e wechat.Event) {
-		progress(Event{Stage: StageDecrypt, Item: e.DB, Done: e.Done, Total: e.Total, Err: e.Err})
+		ev := Event{Stage: StageDecrypt, Item: e.DB, Done: e.Done, Total: e.Total, Err: e.Err}
+		if ev.Err != nil && !EssentialDB(e.DB) {
+			// Sync reads nothing from it; the report sums such databases
+			// up on one line instead of warning about each, every sync.
+			ev.Err = nil
+		}
+		progress(ev)
 	})
 	if serr := st.Save(p.State); err == nil {
 		err = serr

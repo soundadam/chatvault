@@ -90,18 +90,26 @@ func printReport(w io.Writer, r *pipeline.Report) {
 	}
 	d := func(s string) string { return r.Durations[s].Round(time.Millisecond).String() }
 	fmt.Fprintf(w, "account   %s\n", r.Account)
-	fmt.Fprintf(w, "decrypt   %d changed, %d failed (%s)\n", len(r.Changed), len(r.Failed), d(pipeline.StageDecrypt))
-	for _, f := range r.Failed {
+	essential, aux := r.FailedEssential(), r.FailedAuxiliary()
+	failed := ""
+	if len(essential) > 0 {
+		failed = fmt.Sprintf(", %d failed", len(essential))
+	}
+	fmt.Fprintf(w, "decrypt   %d changed%s (%s)\n", len(r.Changed), failed, d(pipeline.StageDecrypt))
+	for _, f := range essential {
 		fmt.Fprintf(w, "          no key for %s\n", f)
 	}
-	if len(r.Failed) > 0 {
+	if len(essential) > 0 {
 		fmt.Fprintln(w, "          the rest synced; for these, import a fresh keys.json (`chatvault keys import`)")
+	}
+	if len(aux) > 0 {
+		fmt.Fprintf(w, "          skipped %d unused database%s no key opens (%s); nothing synced is missing\n",
+			len(aux), plural(len(aux)), strings.Join(aux, ", "))
 	}
 	fmt.Fprintf(w, "merge     %d new, %d revised (%s)\n", r.Added, r.Revised, d(pipeline.StageMerge))
 	fmt.Fprintf(w, "parse     %d (%s)\n", r.Parsed, d(pipeline.StageParse))
 	if md, ok := r.Durations[pipeline.StageMedia]; ok {
-		fmt.Fprintf(w, "media     %d stored, %d pending, %d missing (%s)\n",
-			r.Media.Stored, r.Media.Pending, r.Media.Missing, md.Round(time.Millisecond))
+		printMediaReport(w, r.Media, md)
 	}
 	printExports(w, r.Exports)
 	printBackups(w, r.Backups)
@@ -722,4 +730,11 @@ func errOrOK(err error) string {
 		return err.Error()
 	}
 	return "ok"
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

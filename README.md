@@ -17,7 +17,11 @@ brew trust --tap soundadam/tap
 brew install --cask soundadam/tap/chatvault
 ```
 
-之后用 `chatvault update`（或 `brew upgrade`）更新。从源码构建：`make build`，生成 `bin/chatvault`。
+之后用 `chatvault update`（或 `brew upgrade`）更新。从源码构建：`make build`，生成 `bin/chatvault`；
+`make install` 再把它装到 `~/.local/bin`（`PREFIX=` 可改），并在 `PATH` 里有另一个 chatvault（比如 Homebrew 装的）排在前面时提醒。
+
+新版本可能升级 vault 的库结构。之后再用旧版本打开会被拒绝（vault 不会被改动），错误里会提示：
+用 `which -a chatvault` 和 `chatvault version` 看实际运行的是哪一个，升级它或直接调用新版本。
 
 ## 第一次使用
 

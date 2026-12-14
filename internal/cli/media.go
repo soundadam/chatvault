@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"io"
+	"os/exec"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -202,11 +204,7 @@ macOS). Use --rescan after downloading older files or images in WeChat.`,
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(app.Out, "media     %d stored, %d pending, %d missing (%d checked, %s)\n",
-				rep.Stored, rep.Pending, rep.Missing, rep.Checked, time.Since(t).Round(time.Millisecond))
-			if rep.Errors > 0 {
-				fmt.Fprintf(app.Out, "          %d errors (left pending)\n", rep.Errors)
-			}
+			printMediaReport(app.Out, rep, time.Since(t))
 			if runExp {
 				es, err := pipeline.Export(cmd.Context(), v, p.event)
 				p.clear()
@@ -222,4 +220,35 @@ macOS). Use --rescan after downloading older files or images in WeChat.`,
 	cmd.Flags().BoolVar(&opt.RescanMedia, "rescan", false, "re-check previously audited missing and pending attachments")
 	cmd.Flags().BoolVar(&runExp, "export", false, "update export targets after archiving media")
 	return cmd
+}
+
+// printMediaReport prints the media stage's counts and, when attachments
+// were left pending, why and what to do about it.
+func printMediaReport(w io.Writer, rep pipeline.MediaReport, took time.Duration) {
+	fmt.Fprintf(w, "media     %d stored, %d pending, %d missing (%d checked, %s)\n",
+		rep.Stored, rep.Pending, rep.Missing, rep.Checked, took.Round(time.Millisecond))
+	if rep.Errors > 0 {
+		fmt.Fprintf(w, "          %d could not be read (left pending; the errors are above)\n", rep.Errors)
+	}
+	if rep.Pending > 0 {
+		for _, l := range pendingMediaHint() {
+			fmt.Fprintf(w, "          %s\n", l)
+		}
+	}
+}
+
+// lookPath finds a program on PATH; a variable so tests choose the answer.
+var lookPath = exec.LookPath
+
+// pendingMediaHint says why images are left pending and how to resolve them.
+// Pending images are on disk but could not be decoded yet: HEVC (WXGF)
+// images need ffmpeg, and newer encrypted images need the image key.
+func pendingMediaHint() []string {
+	var out []string
+	if _, err := lookPath("ffmpeg"); err != nil {
+		out = append(out, "pending images are usually HEVC (WXGF), which needs ffmpeg: `brew install ffmpeg`, then `chatvault media sync`")
+	} else {
+		out = append(out, "pending images could not be decoded yet (newer encrypted images need the image key); open them once in WeChat, then `chatvault media sync --rescan`")
+	}
+	return append(out, "see which: `chatvault media missing --pending`")
 }

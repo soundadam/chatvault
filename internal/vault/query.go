@@ -33,7 +33,8 @@ func (c *Chat) Name() string {
 	return c.Chat
 }
 
-// Chats lists every chat, newest activity first.
+// Chats lists every chat, newest activity first; chats last active at the
+// same second are ordered by source and username, so the order is stable.
 func (v *Vault) Chats(ctx context.Context) ([]Chat, error) {
 	rows, err := v.DB.QueryContext(ctx, `
 		SELECT c.source_id, c.chat, c.kind, coalesce(ct.name, ''), coalesce(p.alias, ''),
@@ -42,7 +43,7 @@ func (v *Vault) Chats(ctx context.Context) ([]Chat, error) {
 		FROM chats c
 		LEFT JOIN contacts ct ON ct.source_id = c.source_id AND ct.username = c.chat
 		LEFT JOIN chat_prefs p ON p.source_id = c.source_id AND p.chat = c.chat
-		ORDER BY c.last_time DESC`)
+		ORDER BY c.last_time DESC, c.source_id, c.chat`)
 	if err != nil {
 		return nil, err
 	}
