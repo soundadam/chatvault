@@ -28,7 +28,7 @@ func TestMediaStoreAndAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run.Contacts(ctx, []Contact{{Username: "wxid_alice", Remark: "Alice", Raw: map[string]any{"remark": "Alice"}}}); err != nil {
+	if err := run.Contacts(ctx, []UpstreamContact{{Username: "wxid_alice", Remark: "Alice", Raw: map[string]any{"remark": "Alice"}}}); err != nil {
 		t.Fatal(err)
 	}
 	ts := time.Date(2025, 10, 12, 9, 0, 0, 0, time.Local).Unix()

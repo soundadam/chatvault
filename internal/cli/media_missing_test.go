@@ -30,7 +30,7 @@ func seedMissingVault(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run.Contacts(ctx, []vault.Contact{
+	if err := run.Contacts(ctx, []vault.UpstreamContact{
 		{Username: "wxid_alice", Remark: "Alice", Raw: map[string]any{"remark": "Alice"}},
 		{Username: "123@chatroom", Remark: "Family", Raw: map[string]any{"remark": "Family"}},
 	}); err != nil {

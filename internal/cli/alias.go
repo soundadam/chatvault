@@ -6,63 +6,83 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
-var aliasCSVHeader = []string{"chat", "kind", "messages", "alias", "folder", "hidden", "remark", "nickname", "history", "source"}
+// aliasCSVHeader is what `alias export` writes; alias, folder, hidden, tags
+// and note are read back by `alias import`, the rest is for reference.
+var aliasCSVHeader = []string{"chat", "kind", "messages", "alias", "folder", "hidden", "tags", "note",
+	"remark", "nickname", "history", "source"}
+
+// aliasContextHeader is added by --with-context; import ignores it.
+var aliasContextHeader = []string{"shared_groups", "last_active"}
+
+type aliasExportOptions struct {
+	outPath, kind               string
+	top                         int
+	all, unaliased, fillCurrent bool
+	groupMembers, withContext   bool
+}
 
 func (app *App) newAliasCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "alias",
-		Short: "Export and bulk-import canonical chat aliases and folders as CSV",
+		Short: "Export and bulk-import canonical chat aliases, folders, tags and notes as CSV",
 		Long: `Export active chats with their current remarks, nicknames and name history
-to CSV, edit canonical names in a spreadsheet or script, and import them
-back into chat_prefs. Once a chat or contact has an alias, upstream renames
-in WeChat will not change its display name in direct or group exports.`,
+to CSV, edit canonical names, folders, tags and notes in a spreadsheet or
+script, and import them back into chat_prefs. Once a chat or contact has an
+alias, upstream renames in WeChat will not change its display name in direct
+or group exports; 'chatvault contacts audit' lists the ones that drifted.`,
 		GroupID: groupBrowse,
 	}
 
-	var (
-		outPath     string
-		kind        string
-		top         int
-		all         bool
-		unaliased   bool
-		fillCurrent bool
-	)
+	var o aliasExportOptions
 	exp := &cobra.Command{
 		Use:   "export",
-		Short: "Write chats and their upstream names to CSV (most active first)",
+		Short: "Write chats (and group speakers) and their upstream names to CSV, most active first",
+		Long: `Writes one row per chat: chat, kind, messages, alias, folder, hidden, tags,
+note, remark, nickname, history and source. --include-group-members adds the
+people who only speak in group chats (kind "member", messages = what they sent
+in groups): an alias set on one names them in every group export.
+--with-context adds the read-only columns shared_groups (their three busiest
+groups) and last_active (YYYY-MM-DD).`,
 		Example: `  chatvault alias export --top 200 --out aliases.csv
-  chatvault alias export --kind direct --unaliased --fill-current -o aliases.csv`,
+  chatvault alias export --kind direct --unaliased --fill-current -o aliases.csv
+  chatvault alias export --include-group-members --with-context --unaliased -o people.csv`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.aliasExport(cmd.Context(), outPath, kind, top, all, unaliased, fillCurrent)
+			return app.aliasExport(cmd.Context(), o)
 		},
 	}
-	exp.Flags().StringVarP(&outPath, "out", "o", "", "output CSV file (default stdout)")
-	exp.Flags().StringVar(&kind, "kind", "", "only chats of this kind: direct, group, official, openim")
-	exp.Flags().IntVar(&top, "top", 0, "limit to the top N chats by message count (0 = all)")
-	exp.Flags().BoolVarP(&all, "all", "a", false, "include hidden chats")
-	exp.Flags().BoolVar(&unaliased, "unaliased", false, "only include chats without an alias")
-	exp.Flags().BoolVar(&fillCurrent, "fill-current", false, "pre-fill empty alias cells with the current upstream name")
+	exp.Flags().StringVarP(&o.outPath, "out", "o", "", "output CSV file (default stdout)")
+	exp.Flags().StringVar(&o.kind, "kind", "", "only rows of this kind: direct, group, official, openim, member")
+	exp.Flags().IntVar(&o.top, "top", 0, "limit to the top N rows by message count (0 = all)")
+	exp.Flags().BoolVarP(&o.all, "all", "a", false, "include hidden chats")
+	exp.Flags().BoolVar(&o.unaliased, "unaliased", false, "only include rows without an alias")
+	exp.Flags().BoolVar(&o.fillCurrent, "fill-current", false, "pre-fill empty alias cells with the current upstream name")
+	exp.Flags().BoolVar(&o.groupMembers, "include-group-members", false, "add people who only speak in group chats (kind member)")
+	exp.Flags().BoolVar(&o.withContext, "with-context", false, "add read-only shared_groups and last_active columns")
 
 	var dryRun bool
 	imp := &cobra.Command{
 		Use:   "import <file>",
-		Short: "Apply aliases, folders and hidden flags from a CSV file (use - for stdin)",
+		Short: "Apply aliases, folders, hidden flags, tags and notes from a CSV file (use - for stdin)",
 		Long: `Reads a CSV file produced by 'alias export' (or any CSV with a 'chat'
-column and at least one of 'alias', 'folder', 'hidden') and updates only
-rows whose values changed. Informational columns (kind, messages, remark,
-nickname, history) are ignored on import.`,
+column and at least one of 'alias', 'folder', 'hidden', 'tags', 'note') and
+updates only rows whose values changed; a column left out is left alone, so
+older CSVs without tags or note still import. Informational columns (kind,
+messages, remark, nickname, history, shared_groups, last_active) are ignored.
+Setting an alias also records the upstream name it was reviewed against, so
+'chatvault contacts audit' can tell when it later drifts.`,
 		Example: `  chatvault alias import aliases.csv --dry-run
   chatvault alias import aliases.csv && chatvault export`,
 		Args: cobra.ExactArgs(1),
@@ -76,8 +96,8 @@ nickname, history) are ignored on import.`,
 	return cmd
 }
 
-func (app *App) aliasExport(ctx context.Context, outPath, kind string, top int, all, unaliased, fillCurrent bool) error {
-	if top < 0 {
+func (app *App) aliasExport(ctx context.Context, o aliasExportOptions) error {
+	if o.top < 0 {
 		return errors.New("--top must be >= 0")
 	}
 	v, err := app.open(false)
@@ -86,39 +106,66 @@ func (app *App) aliasExport(ctx context.Context, outPath, kind string, top int, 
 	}
 	defer v.Close()
 
-	rows, err := v.AliasRows(ctx)
+	rows, err := v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: o.groupMembers})
 	if err != nil {
 		return err
 	}
+	hist, err := v.NameHistory(ctx)
+	if err != nil {
+		return err
+	}
+	var groups map[vault.PrefID][]vault.SharedGroup
+	if o.withContext {
+		if groups, err = v.GroupActivity(ctx); err != nil {
+			return err
+		}
+	}
+	messages := func(c *vault.Contact) int {
+		if c.GroupOnly {
+			return c.GroupMessages
+		}
+		return c.DirectMessages
+	}
+	slices.SortStableFunc(rows, func(a, b vault.Contact) int {
+		if d := messages(&b) - messages(&a); d != 0 {
+			return d
+		}
+		if a.Last != b.Last {
+			return int(b.Last - a.Last)
+		}
+		return strings.Compare(a.Username, b.Username)
+	})
 
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
-	if err := cw.Write(aliasCSVHeader); err != nil {
+	header := aliasCSVHeader
+	if o.withContext {
+		header = append(slices.Clip(header), aliasContextHeader...)
+	}
+	if err := cw.Write(header); err != nil {
 		return err
 	}
 	written := 0
-	for _, r := range rows {
-		if (r.Hidden && !all) || (kind != "" && r.Kind != kind) || (unaliased && r.Alias != "") {
+	for i := range rows {
+		r := &rows[i]
+		if (r.Hidden && !o.all) || (o.kind != "" && r.Kind != o.kind) || (o.unaliased && r.Alias != "") {
 			continue
 		}
-		if top > 0 && written >= top {
+		if o.top > 0 && written >= o.top {
 			break
 		}
 		alias := r.Alias
-		if alias == "" && fillCurrent {
-			alias = r.ContactName
+		if alias == "" && o.fillCurrent {
+			alias = r.UpstreamName
 		}
+		id := vault.PrefID{SourceID: r.SourceID, Chat: r.Username}
 		rec := []string{
-			r.Chat,
-			r.Kind,
-			strconv.Itoa(r.Messages),
-			alias,
-			r.Folder,
-			strconv.FormatBool(r.Hidden),
-			r.Remark,
-			r.Nickname,
-			strings.Join(r.History, " | "),
+			r.Username, r.Kind, strconv.Itoa(messages(r)), alias, r.Folder, strconv.FormatBool(r.Hidden),
+			strings.Join(r.Tags, ","), r.Note, r.Remark, r.Nickname, strings.Join(hist[id], " | "),
 			strconv.FormatInt(r.SourceID, 10),
+		}
+		if o.withContext {
+			rec = append(rec, sharedGroupsCell(groups[id], 3), day(r.Last))
 		}
 		if err := cw.Write(rec); err != nil {
 			return err
@@ -130,14 +177,11 @@ func (app *App) aliasExport(ctx context.Context, outPath, kind string, top int, 
 		return err
 	}
 
-	if outPath == "" {
+	if o.outPath == "" {
 		_, err := app.Out.Write(buf.Bytes())
 		return err
 	}
-	if strings.HasPrefix(outPath, "~/") {
-		home, _ := os.UserHomeDir()
-		outPath = home + outPath[1:]
-	}
+	outPath := expandHome(o.outPath)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return err
 	}
@@ -149,171 +193,23 @@ func (app *App) aliasExport(ctx context.Context, outPath, kind string, top int, 
 		os.Remove(tmp)
 		return err
 	}
-	fmt.Fprintf(app.Out, "wrote %d chats to %s\n", written, outPath)
+	fmt.Fprintf(app.Out, "wrote %d rows to %s\n", written, outPath)
 	return nil
 }
 
-func (app *App) aliasImport(ctx context.Context, path string, dryRun bool) error {
-	var data []byte
-	var err error
-	if path == "-" {
-		data, err = io.ReadAll(app.In)
-	} else {
-		if strings.HasPrefix(path, "~/") {
-			home, _ := os.UserHomeDir()
-			path = home + path[1:]
-		}
-		data, err = os.ReadFile(path)
+// sharedGroupsCell is "Family (120); Work (30)": the first n groups.
+func sharedGroupsCell(gs []vault.SharedGroup, n int) string {
+	var parts []string
+	for _, g := range gs[:min(n, len(gs))] {
+		parts = append(parts, fmt.Sprintf("%s (%d)", g.Name, g.Messages))
 	}
-	if err != nil {
-		return err
-	}
-	// Strip UTF-8 BOM if saved by Excel / Numbers.
-	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-
-	cr := csv.NewReader(bytes.NewReader(data))
-	records, err := cr.ReadAll()
-	if err != nil {
-		return fmt.Errorf("parse CSV: %w", err)
-	}
-	if len(records) == 0 {
-		return errors.New("CSV is empty")
-	}
-
-	col := map[string]int{}
-	for i, h := range records[0] {
-		name := strings.ToLower(strings.TrimSpace(h))
-		if name != "" {
-			col[name] = i
-		}
-	}
-	chatCol, ok := col["chat"]
-	if !ok {
-		return errors.New("CSV header must include a 'chat' column")
-	}
-	aliasCol, hasAlias := col["alias"]
-	folderCol, hasFolder := col["folder"]
-	hiddenCol, hasHidden := col["hidden"]
-	sourceCol, hasSource := col["source"]
-	if !hasAlias && !hasFolder && !hasHidden {
-		return errors.New("CSV header must include at least one of 'alias', 'folder', 'hidden'")
-	}
-
-	v, err := app.open(false)
-	if err != nil {
-		return err
-	}
-	defer v.Close()
-
-	sources, err := v.Sources(ctx)
-	if err != nil {
-		return err
-	}
-	validSources := map[int64]bool{}
-	for _, s := range sources {
-		validSources[s.ID] = true
-	}
-	if len(sources) == 0 {
-		return errors.New("vault has no sources yet; run `chatvault sync` first")
-	}
-
-	existing, err := v.Prefs(ctx)
-	if err != nil {
-		return err
-	}
-
-	seen := map[vault.PrefID]int{}
-	var updates []vault.PrefUpdate
-	var diffs []string
-	unchanged := 0
-
-	for i, rec := range records[1:] {
-		lineNo := i + 2
-		chat := strings.TrimSpace(rec[chatCol])
-		if chat == "" {
-			continue
-		}
-		var sourceID int64
-		if hasSource && strings.TrimSpace(rec[sourceCol]) != "" {
-			id, err := strconv.ParseInt(strings.TrimSpace(rec[sourceCol]), 10, 64)
-			if err != nil || !validSources[id] {
-				return fmt.Errorf("line %d: unknown source %q", lineNo, rec[sourceCol])
-			}
-			sourceID = id
-		} else if len(sources) == 1 {
-			sourceID = sources[0].ID
-		} else {
-			return fmt.Errorf("line %d: vault has %d sources; 'source' column is required", lineNo, len(sources))
-		}
-
-		pid := vault.PrefID{SourceID: sourceID, Chat: chat}
-		if prevLine, dup := seen[pid]; dup {
-			return fmt.Errorf("line %d: duplicate entry for %s (first seen on line %d)", lineNo, chat, prevLine)
-		}
-		seen[pid] = lineNo
-
-		cur := existing[pid]
-		var pref vault.Pref
-		var changes []string
-
-		if hasAlias {
-			val := strings.TrimSpace(rec[aliasCol])
-			if val != cur.Alias {
-				pref.Alias = &val
-				changes = append(changes, fmt.Sprintf("alias %q → %q", cur.Alias, val))
-			}
-		}
-		if hasFolder {
-			val := strings.Trim(strings.TrimSpace(rec[folderCol]), "/")
-			if val != cur.Folder {
-				pref.Folder = &val
-				changes = append(changes, fmt.Sprintf("folder %q → %q", cur.Folder, val))
-			}
-		}
-		if hasHidden {
-			val, err := parseBoolCell(rec[hiddenCol])
-			if err != nil {
-				return fmt.Errorf("line %d (%s): %w", lineNo, chat, err)
-			}
-			if val != cur.Hidden {
-				pref.Hidden = &val
-				changes = append(changes, fmt.Sprintf("hidden %v → %v", cur.Hidden, val))
-			}
-		}
-
-		if len(changes) == 0 {
-			unchanged++
-			continue
-		}
-		updates = append(updates, vault.PrefUpdate{SourceID: sourceID, Chat: chat, Pref: pref})
-		diffs = append(diffs, fmt.Sprintf("  %s: %s", chat, strings.Join(changes, ", ")))
-	}
-
-	if dryRun {
-		for _, d := range diffs {
-			fmt.Fprintln(app.Out, d)
-		}
-		fmt.Fprintf(app.Out, "dry run: %d would update, %d unchanged\n", len(updates), unchanged)
-		return nil
-	}
-	if err := v.SetPrefs(ctx, updates); err != nil {
-		return err
-	}
-	if len(updates) == 0 {
-		fmt.Fprintf(app.Out, "0 updated, %d unchanged\n", unchanged)
-		return nil
-	}
-	fmt.Fprintf(app.Out, "%d updated, %d unchanged; run `chatvault export` to apply\n", len(updates), unchanged)
-	return nil
+	return strings.Join(parts, "; ")
 }
 
-func parseBoolCell(s string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "false", "0", "no", "n":
-		return false, nil
-	case "true", "1", "yes", "y":
-		return true, nil
-	default:
-		return false, fmt.Errorf("invalid hidden value %q (expected true/false)", s)
+// day is t as a local YYYY-MM-DD, or "" for 0.
+func day(t int64) string {
+	if t == 0 {
+		return ""
 	}
+	return time.Unix(t, 0).Format("2006-01-02")
 }

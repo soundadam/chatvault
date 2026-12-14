@@ -24,7 +24,7 @@ func TestMediaStatusAndMissingCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run.Contacts(ctx, []vault.Contact{
+	if err := run.Contacts(ctx, []vault.UpstreamContact{
 		{Username: "wxid_alice", Remark: "Alice", Raw: map[string]any{"remark": "Alice"}},
 	}); err != nil {
 		t.Fatal(err)

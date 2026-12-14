@@ -116,6 +116,7 @@ piped, it prints the vault's status. The vault is ~/Documents/ChatVault unless
 		app.newShowCommand(),
 		app.newChatCommand(),
 		app.newAliasCommand(),
+		app.newContactsCommand(),
 		app.newKeysCommand(),
 		app.newCheckCommand(),
 	)

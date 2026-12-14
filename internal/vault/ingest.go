@@ -138,8 +138,8 @@ func (r *Run) Messages(ctx context.Context, chat string, msgs []Message) error {
 	return nil
 }
 
-// Contact is a contact or group as the source shows it now.
-type Contact struct {
+// UpstreamContact is a contact or group as the source shows it now.
+type UpstreamContact struct {
 	Username string
 	Remark   string
 	Nickname string
@@ -148,7 +148,7 @@ type Contact struct {
 }
 
 // Name is how the contact is shown: remark, else nickname, else alias.
-func (c *Contact) Name() string {
+func (c *UpstreamContact) Name() string {
 	for _, s := range []string{c.Remark, c.Nickname, c.Alias} {
 		if s = strings.TrimSpace(s); s != "" {
 			return s
@@ -159,7 +159,7 @@ func (c *Contact) Name() string {
 
 // Contacts records the source's contacts. A contact whose fields changed
 // since it was last seen keeps its previous form in contact_history.
-func (r *Run) Contacts(ctx context.Context, cs []Contact) error {
+func (r *Run) Contacts(ctx context.Context, cs []UpstreamContact) error {
 	tx, err := r.v.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err

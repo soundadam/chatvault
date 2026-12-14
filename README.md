@@ -113,8 +113,17 @@ chatvault show 家人 --month 2026-10      # 在终端里看一个月
 
 # 批量统一/锁定联系人与群别名（设置后单聊与群聊都会生效，不受微信上游改名影响）
 chatvault alias export --top 200 --fill-current -o aliases.csv
+# 加上只在群里说话的人（kind 为 member），并附上只读的 shared_groups、last_active 两列帮助辨认
+chatvault alias export --include-group-members --with-context --unaliased -o people.csv
 chatvault alias import aliases.csv --dry-run
-chatvault alias import aliases.csv
+chatvault alias import aliases.csv       # 也读 tags、note 两列；没有这两列的旧 CSV 照常导入
+
+# 联系人整理：待办清单、身份卡、逐个设置
+chatvault contacts audit                 # 未设别名的活跃聊天、上游改名（漂移）、重名、未设别名的群发言人
+chatvault contacts audit --format json --top 0 --include-group-members
+chatvault contacts show wxid_abc123      # 备注/昵称/微信号、别名/文件夹/标签/备注、曾用名、共同群、最近发言
+chatvault contacts set wxid_abc123 --alias 李雷 --tags 工作,大学 --note "2019 年团建认识"
+chatvault contacts set 李雷 --reviewed   # 确认上游新名字，清除漂移提示
 
 chatvault export list
 chatvault export add groups --format md --kind group --dir ~/Documents/群聊

@@ -262,11 +262,12 @@ func copyVault(ctx context.Context, v *vault.Vault, t Target, rs []age.Recipient
 }
 
 // vaultState sums up what a copy would hold: the runs (every import), archived
-// attachment records, the user's chat prefs, and the export and backup
-// settings. Parsed rows are not in it; they are rebuilt from the runs.
+// attachment records, the user's chat prefs (tags and notes included), and
+// the export and backup settings. Parsed rows are not in it; they are
+// rebuilt from the runs.
 func vaultState(ctx context.Context, v *vault.Vault) (string, error) {
 	var runID, runEnd, prefsAt, prefs, mediaAt, mediaStored int64
-	var exports, backups string
+	var exports, backups, notes string
 	err := v.DB.QueryRowContext(ctx, `SELECT
 		(SELECT coalesce(max(id), 0) FROM runs),
 		(SELECT coalesce(max(finished_at), 0) FROM runs),
@@ -275,12 +276,16 @@ func vaultState(ctx context.Context, v *vault.Vault) (string, error) {
 		(SELECT coalesce(max(updated_at), 0) FROM attachments WHERE status = 'stored'),
 		(SELECT count(*) FROM attachments WHERE status = 'stored'),
 		(SELECT coalesce(group_concat(name || '|' || dir || '|' || config, ';'), '') FROM (SELECT * FROM exports ORDER BY name)),
-		(SELECT coalesce(group_concat(name || '|' || dir || '|' || config, ';'), '') FROM (SELECT * FROM backups ORDER BY name))`,
-	).Scan(&runID, &runEnd, &prefsAt, &prefs, &mediaAt, &mediaStored, &exports, &backups)
+		(SELECT coalesce(group_concat(name || '|' || dir || '|' || config, ';'), '') FROM (SELECT * FROM backups ORDER BY name)),
+		(SELECT coalesce(group_concat(source_id || '|' || chat || '|' || coalesce(tags, '') || '|' || coalesce(note, '') || '|' ||
+			coalesce(reviewed_at, ''), ';'), '') FROM (SELECT * FROM chat_prefs ORDER BY source_id, chat))`,
+	).Scan(&runID, &runEnd, &prefsAt, &prefs, &mediaAt, &mediaStored, &exports, &backups, &notes)
 	if err != nil {
 		return "", err
 	}
-	h := sha256.Sum256([]byte(exports + "\n" + backups))
+	// Tags, notes and reviews leave chat_prefs.updated_at alone, so they are
+	// summed up here instead.
+	h := sha256.Sum256([]byte(exports + "\n" + backups + "\n" + notes))
 	return fmt.Sprintf("v%d r%d/%d m%d/%d p%d/%d %x", vault.SchemaVersion(), runID, runEnd, mediaAt, mediaStored, prefsAt, prefs, h[:8]), nil
 }
 

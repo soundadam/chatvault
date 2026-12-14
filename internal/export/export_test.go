@@ -304,7 +304,7 @@ func TestGroupAliasAndUpstreamRenameStability(t *testing.T) {
 		}
 		return string(b)
 	}
-	syncContacts := func(cs ...vault.Contact) {
+	syncContacts := func(cs ...vault.UpstreamContact) {
 		t.Helper()
 		run, err := v.BeginRun(ctx, src, "test")
 		if err != nil {
@@ -319,9 +319,9 @@ func TestGroupAliasAndUpstreamRenameStability(t *testing.T) {
 	}
 
 	syncContacts(
-		vault.Contact{Username: "wxid_alice", Nickname: "AliceOld", Raw: map[string]any{"username": "wxid_alice", "nick_name": "AliceOld"}},
-		vault.Contact{Username: "wxid_bob", Nickname: "BobOld", Raw: map[string]any{"username": "wxid_bob", "nick_name": "BobOld"}},
-		vault.Contact{Username: "room1@chatroom", Nickname: "Team", Raw: map[string]any{"username": "room1@chatroom", "nick_name": "Team"}},
+		vault.UpstreamContact{Username: "wxid_alice", Nickname: "AliceOld", Raw: map[string]any{"username": "wxid_alice", "nick_name": "AliceOld"}},
+		vault.UpstreamContact{Username: "wxid_bob", Nickname: "BobOld", Raw: map[string]any{"username": "wxid_bob", "nick_name": "BobOld"}},
+		vault.UpstreamContact{Username: "room1@chatroom", Nickname: "Team", Raw: map[string]any{"username": "room1@chatroom", "nick_name": "Team"}},
 	)
 	sync(t, v, src, "wxid_alice",
 		vault.Message{ServerID: 1, LocalType: 1, Time: at("2026-09-10 10:00"), Sender: "wxid_alice", Content: []byte("dm")},
@@ -342,7 +342,7 @@ func TestGroupAliasAndUpstreamRenameStability(t *testing.T) {
 
 	// 1. Upstream rename of unlocked contact rewrites their group chat too.
 	syncContacts(
-		vault.Contact{Username: "wxid_bob", Nickname: "BobNew", Raw: map[string]any{"username": "wxid_bob", "nick_name": "BobNew"}},
+		vault.UpstreamContact{Username: "wxid_bob", Nickname: "BobNew", Raw: map[string]any{"username": "wxid_bob", "nick_name": "BobNew"}},
 	)
 	if r := exportAll(t, v); r.Full || r.Written != 2 {
 		t.Fatalf("upstream rename of bob should rewrite both group months, got %+v", r)
@@ -369,7 +369,7 @@ func TestGroupAliasAndUpstreamRenameStability(t *testing.T) {
 	// 3. Subsequent upstream rename of locked Alice does NOT rewrite anything
 	//    and keeps her canonical alias intact everywhere.
 	syncContacts(
-		vault.Contact{Username: "wxid_alice", Nickname: "AliceChaoticEmoji", Raw: map[string]any{"username": "wxid_alice", "nick_name": "AliceChaoticEmoji"}},
+		vault.UpstreamContact{Username: "wxid_alice", Nickname: "AliceChaoticEmoji", Raw: map[string]any{"username": "wxid_alice", "nick_name": "AliceChaoticEmoji"}},
 	)
 	if r := exportAll(t, v); r.Full || r.Written != 0 || r.Removed != 0 {
 		t.Fatalf("upstream rename of aliased contact should not rewrite exports, got %+v", r)

@@ -7,7 +7,7 @@ writer, so any layer above the first can be thrown away and rebuilt.
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media) | never: only added to |
 | 2 derived | `chats`, `parsed` | `sync` (parse) | yes, from layer 1 |
-| 3 user | `chat_prefs`, `exports`, `export_files`, `backups` | `chat set`, `export add`, `backup add`, export and backup runs | no |
+| 3 user | `chat_prefs`, `exports`, `export_files`, `backups` | `chat set`, `contacts set`, `alias import`, `export add`, `backup add`, export and backup runs | no |
 
 The tables and their columns are commented in
 [internal/vault/schema.go](../internal/vault/schema.go).
@@ -67,6 +67,38 @@ built into chatvault in pure Go (overrideable with `$CHATVAULT_SILK_DECODER`);
 tools the export links the recording and says so;
 `chatvault export run <name> --rebuild` picks the copies up once they are
 installed. JSONL keeps `path` for the recording and adds `playable_path`.
+
+## Contacts
+
+`chat_prefs` holds the user's settings for any username of a source: a chat,
+or a person who only speaks in group chats (a group-only speaker, found as a
+message sender in a group with no chat of their own). An alias set on one
+names them in every export, direct and group.
+
+| column | meaning | changes exports |
+|---|---|---|
+| `alias`, `folder`, `hidden` | display name, export folder, left out | yes: bumps `updated_at` |
+| `tags` | normalised comma-separated list (`work,audio`): split on `,` `;` and line breaks, trimmed, repeats dropped ignoring case | no |
+| `note` | free-form note | no |
+| `reviewed_name`, `reviewed_at` | `contacts.name` and the time (unix seconds) when the user last set an alias or marked the contact reviewed | no |
+
+`updated_at` is UnixNano and only moves when alias, folder or hidden change,
+since exports compare it with `exports.prefs_at`; a row made only for tags,
+a note or a review starts at 0. (Backups hash tags, notes and reviews into
+their state instead.)
+
+A contact has **drifted** when its upstream name moved on since it was
+reviewed:
+
+- with `reviewed_at` set: `contacts.name` differs from `reviewed_name`;
+- aliased before schema 4 (alias set, `reviewed_at` NULL): `contact_history`
+  shows a change of name (remark, else nickname, else WeChat ID) made by a run
+  whose `runs.started_at` (unix seconds) is later than `updated_at` / 1e9.
+
+`chatvault contacts audit` lists drifted contacts beside unaliased active
+chats, names shared by several usernames of a source (alias, else contact
+name, else username, compared ignoring case) and unaliased group speakers;
+`contacts set --reviewed` (or setting an alias) takes a new snapshot.
 
 ## Exports
 

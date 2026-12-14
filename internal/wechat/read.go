@@ -55,7 +55,7 @@ func columns(ctx context.Context, db *sql.DB, table string) (map[string]bool, er
 }
 
 // ReadContacts reads contact/contact.db (people, groups, official accounts).
-func ReadContacts(ctx context.Context, plain string) ([]vault.Contact, error) {
+func ReadContacts(ctx context.Context, plain string) ([]vault.UpstreamContact, error) {
 	db, err := openPlain(filepath.Join(plain, "contact", "contact.db"))
 	if err != nil {
 		return nil, err
@@ -70,7 +70,7 @@ func ReadContacts(ctx context.Context, plain string) ([]vault.Contact, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []vault.Contact
+	var out []vault.UpstreamContact
 	vals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range vals {
@@ -93,7 +93,7 @@ func ReadContacts(ctx context.Context, plain string) ([]vault.Contact, error) {
 		if str("username") == "" {
 			continue
 		}
-		out = append(out, vault.Contact{
+		out = append(out, vault.UpstreamContact{
 			Username: str("username"), Remark: str("remark"), Nickname: str("nick_name"), Alias: str("alias"), Raw: raw,
 		})
 	}
