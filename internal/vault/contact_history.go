@@ -17,16 +17,22 @@ type historyForm struct {
 	nickname string
 }
 
+// formOf reads a contact's raw JSON: WeChat's remark, nick_name and alias;
+// QQ people's nick and QQ groups' name stand in for nick_name.
 func formOf(raw string) (historyForm, bool) {
 	var m struct {
 		Remark   string `json:"remark"`
 		Nickname string `json:"nick_name"`
 		Alias    string `json:"alias"`
+		Nick     any    `json:"nick"` // QQ person; any, so an odd type never spoils the form
+		Name     any    `json:"name"` // QQ group
 	}
 	if json.Unmarshal([]byte(raw), &m) != nil {
 		return historyForm{}, false
 	}
-	f := historyForm{remark: strings.TrimSpace(m.Remark), nickname: strings.TrimSpace(m.Nickname)}
+	str := func(x any) string { s, _ := x.(string); return strings.TrimSpace(s) }
+	nick := firstNonEmpty(strings.TrimSpace(m.Nickname), str(m.Nick), str(m.Name))
+	f := historyForm{remark: strings.TrimSpace(m.Remark), nickname: nick}
 	f.name = firstNonEmpty(f.remark, f.nickname, strings.TrimSpace(m.Alias))
 	return f, true
 }

@@ -1,0 +1,322 @@
+package vault
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"testing"
+)
+
+// seedReadOnly is seedContacts plus prefs, a chat with ties in time, an
+// attachment, a recalled message, renamed contacts (WeChat and QQ), and the
+// vault reopened with OpenReadOnly. ids maps (source, server_id) to message
+// ids.
+func seedReadOnly(t *testing.T) (*contactSeed, *Vault, map[[2]int64]int64) {
+	t.Helper()
+	ctx := context.Background()
+	s := seedContacts(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// wxid_eve: 10 messages, two per second.
+	var eve []Message
+	for i := range 10 {
+		eve = append(eve, txt(int64(20+i), 2000+int64(i/2), "wxid_eve", "eve "+string(rune('a'+i))))
+	}
+	s.run(t, []UpstreamContact{
+		person("wxid_alice", "AliceR2", "AliceN2"),
+		person("wxid_lurker", "", "Lurky2"),
+		person("wxid_eve", "", "Eve"),
+	}, map[string][]Message{"wxid_eve": eve})
+
+	folder, tags, note, hidden := "work/team", "Work; friends", "met at conf", true
+	must(s.v.SetPref(ctx, s.src.ID, "wxid_alice", Pref{Folder: &folder, Tags: &tags, Note: &note}))
+	sub := "work"
+	must(s.v.SetPref(ctx, s.src.ID, "room1@chatroom", Pref{Folder: &sub}))
+	must(s.v.SetPref(ctx, s.src.ID, "wxid_dave", Pref{Hidden: &hidden}))
+
+	// A QQ account whose friend changed nickname and group its name.
+	qq, err := s.v.EnsureSource(ctx, "qq", "10001", "10001")
+	must(err)
+	q := &contactSeed{v: s.v, src: qq}
+	qqPerson := func(nick string) UpstreamContact {
+		return UpstreamContact{Username: "c2c:20002", Nickname: nick, Raw: map[string]any{"uin": "20002", "nick": nick}}
+	}
+	qqGroup := func(name string) UpstreamContact {
+		return UpstreamContact{Username: "group:300", Nickname: name, Raw: map[string]any{"group_code": "300", "name": name}}
+	}
+	q.run(t, []UpstreamContact{qqPerson("小明"), qqGroup("老群名")}, nil)
+	q.run(t, []UpstreamContact{qqPerson("明明"), qqGroup("新群名")}, nil)
+
+	ids := map[[2]int64]int64{}
+	rows, err := s.v.DB.Query("SELECT source_id, server_id, id FROM messages")
+	must(err)
+	for rows.Next() {
+		var src, sid, id int64
+		must(rows.Scan(&src, &sid, &id))
+		ids[[2]int64{src, sid}] = id
+	}
+	rows.Close()
+	_, err = s.v.DB.Exec("UPDATE parsed SET recalled = 1 WHERE message_id = ?", ids[[2]int64{s.src.ID, 2}])
+	must(err)
+	for _, a := range []Attachment{
+		{MessageID: ids[[2]int64{s.src.ID, 1}], SourceID: s.src.ID, Role: "image", Status: MediaStored, Filename: "a.jpg", Ext: "jpg", Size: 3, RelPath: "media/aa/a.jpg", SHA256: "aa"},
+		{MessageID: ids[[2]int64{s.src.ID, 1}], SourceID: s.src.ID, Role: "file", Status: MediaPending, Filename: "b.pdf"},
+		{MessageID: ids[[2]int64{s.src.ID, 5}], SourceID: s.src.ID, Role: "file", Status: MediaStored, Filename: "d.pdf"},
+	} {
+		_, err := s.v.UpsertAttachments(ctx, []Attachment{a})
+		must(err)
+	}
+
+	ro, err := OpenReadOnly(s.v.Dir)
+	must(err)
+	t.Cleanup(func() { ro.Close() })
+	return s, ro, ids
+}
+
+func chatNames(cs []ChatView) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Chat.Chat)
+	}
+	return out
+}
+
+func TestReadOnlyChats(t *testing.T) {
+	s, ro, _ := seedReadOnly(t)
+	ctx := context.Background()
+	list := func(f ChatFilter) ([]string, int) {
+		t.Helper()
+		cs, n, err := ro.ListChats(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chatNames(cs), n
+	}
+	got, n := list(ChatFilter{})
+	if want := []string{"wxid_eve", "room1@chatroom", "wxid_bob", "wxid_alice"}; !slices.Equal(got, want) || n != 4 {
+		t.Fatalf("default list = %v (%d), want %v: newest first, hidden left out", got, n, want)
+	}
+	if got, n = list(ChatFilter{IncludeHidden: true, Limit: 2, Offset: 1}); !slices.Equal(got, []string{"room1@chatroom", "wxid_dave"}) || n != 5 {
+		t.Fatalf("page = %v (%d)", got, n)
+	}
+	if got, _ = list(ChatFilter{Folder: "/work/"}); !slices.Equal(got, []string{"room1@chatroom", "wxid_alice"}) {
+		t.Fatalf("folder work = %v, want the folder and its subfolders", got)
+	}
+	if got, _ = list(ChatFilter{Folder: "work/team"}); !slices.Equal(got, []string{"wxid_alice"}) {
+		t.Fatalf("folder work/team = %v", got)
+	}
+	if got, _ = list(ChatFilter{Query: "FRIENDS"}); !slices.Equal(got, []string{"wxid_alice"}) {
+		t.Fatalf("query by tag = %v", got)
+	}
+	if got, _ = list(ChatFilter{Query: "50%"}); len(got) != 0 {
+		t.Fatalf("LIKE wildcards must be literal: %v", got)
+	}
+	if got, _ = list(ChatFilter{Platform: "WeChat", Kind: "group"}); !slices.Equal(got, []string{"room1@chatroom"}) {
+		t.Fatalf("platform+kind = %v", got)
+	}
+	if _, n = list(ChatFilter{SourceID: s.src.ID + 100}); n != 0 {
+		t.Fatalf("unknown source matched %d", n)
+	}
+
+	cs, _, err := ro.ListChats(ctx, ChatFilter{Query: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cs[0]
+	if a.Name() != "AliceR2" || a.ContactName != "AliceR2" || a.Note != "met at conf" || !slices.Equal(a.Tags, []string{"Work", "friends"}) ||
+		a.Count != 3 || a.First != 1000 || a.Last != 1002 || a.Platform != "wechat" || a.Account != "acct" {
+		t.Fatalf("alice = %+v", a)
+	}
+
+	find := func(src int64, arg string) []string {
+		t.Helper()
+		cs, err := ro.FindChats(ctx, src, arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chatNames(cs)
+	}
+	if got := find(0, "wxid_bob"); !slices.Equal(got, []string{"wxid_bob"}) {
+		t.Fatalf("find by username = %v", got)
+	}
+	if got := find(s.src.ID, " aliceR2 "); !slices.Equal(got, []string{"wxid_alice"}) {
+		t.Fatalf("find by name ignoring case = %v", got)
+	}
+	if got := find(0, "bob"); !slices.Equal(got, []string{"wxid_dave", "wxid_bob"}) {
+		t.Fatalf("find by shared name = %v, want both, newest first (hidden included)", got)
+	}
+	if got := find(0, "nobody"); got != nil {
+		t.Fatalf("find nobody = %v", got)
+	}
+
+	ver, err := ro.UserVersion(ctx)
+	if err != nil || ver != SchemaVersion() {
+		t.Fatalf("UserVersion = %d, %v", ver, err)
+	}
+}
+
+func msgServerIDs(t *testing.T, ids map[[2]int64]int64, ms []MessageView) []int64 {
+	t.Helper()
+	back := map[int64]int64{}
+	for k, id := range ids {
+		back[id] = k[1]
+	}
+	var out []int64
+	for _, m := range ms {
+		out = append(out, back[m.ID])
+	}
+	return out
+}
+
+func TestReadOnlyMessages(t *testing.T) {
+	s, ro, ids := seedReadOnly(t)
+	ctx := context.Background()
+	src := s.src.ID
+
+	if _, err := ro.MessageByID(ctx, 1<<40); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing message: %v", err)
+	}
+	m, err := ro.MessageByID(ctx, ids[[2]int64{src, 2}])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Chat != "wxid_alice" || m.Sender != "me" || m.Time != 1001 || m.Kind != "text" || m.Text != "hi alice" ||
+		!m.Recalled || m.Platform != "wechat" || m.ChatKind != "direct" {
+		t.Fatalf("message = %+v", m)
+	}
+	if m, _ = ro.MessageByID(ctx, ids[[2]int64{src, 1}]); m.SenderName != "AliceR2" {
+		t.Fatalf("sender name = %q", m.SenderName)
+	}
+
+	// Around message 24 (time 2002, the first of its second): ties broken by id.
+	anchor, err := ro.MessageByID(ctx, ids[[2]int64{src, 24}])
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := ro.MessagesAround(ctx, anchor, 3, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := msgServerIDs(t, ids, p.Messages); !slices.Equal(got, []int64{21, 22, 23, 24, 25, 26}) || !p.HasEarlier || !p.HasLater || p.NextOffset != 0 {
+		t.Fatalf("around = %v %+v", got, p)
+	}
+	if p, _ = ro.MessagesAround(ctx, anchor, 10, 10); p.HasEarlier || p.HasLater || len(p.Messages) != 10 {
+		t.Fatalf("around all = %+v", p)
+	}
+	if p, _ = ro.MessagesAround(ctx, anchor, 0, 0); len(p.Messages) != 1 || !p.HasEarlier || !p.HasLater {
+		t.Fatalf("around anchor only = %+v", p)
+	}
+
+	// Period [2001, 2004): 22..27, paged by 4.
+	p, err = ro.MessagesInPeriod(ctx, src, "wxid_eve", 2001, 2004, 4, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := msgServerIDs(t, ids, p.Messages); !slices.Equal(got, []int64{22, 23, 24, 25}) || !p.HasEarlier || !p.HasLater || p.NextOffset != 4 {
+		t.Fatalf("period page 1 = %v %+v", got, p)
+	}
+	p, _ = ro.MessagesInPeriod(ctx, src, "wxid_eve", 2001, 2004, 4, 4)
+	if got := msgServerIDs(t, ids, p.Messages); !slices.Equal(got, []int64{26, 27}) || !p.HasEarlier || !p.HasLater || p.NextOffset != 0 {
+		t.Fatalf("period page 2 = %v %+v: later messages exist past the period, but no next page", got, p)
+	}
+	if p, _ = ro.MessagesInPeriod(ctx, src, "wxid_eve", 0, 0, 0, 0); len(p.Messages) != 10 || p.HasEarlier || p.HasLater {
+		t.Fatalf("open period = %+v", p)
+	}
+
+	// Latest, paging back.
+	p, err = ro.LatestMessages(ctx, src, "wxid_eve", 3, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := msgServerIDs(t, ids, p.Messages); !slices.Equal(got, []int64{27, 28, 29}) || !p.HasEarlier || p.HasLater || p.NextOffset != 3 {
+		t.Fatalf("latest = %v %+v", got, p)
+	}
+	p, _ = ro.LatestMessages(ctx, src, "wxid_eve", 8, 3)
+	if got := msgServerIDs(t, ids, p.Messages); !slices.Equal(got, []int64{20, 21, 22, 23, 24, 25, 26}) || p.HasEarlier || !p.HasLater || p.NextOffset != 0 {
+		t.Fatalf("latest page 2 = %v %+v", got, p)
+	}
+
+	rec, err := ro.RecalledMessages(ctx, []int64{ids[[2]int64{src, 1}], ids[[2]int64{src, 2}], 1 << 40})
+	if err != nil || len(rec) != 1 || !rec[ids[[2]int64{src, 2}]] {
+		t.Fatalf("recalled = %v, %v", rec, err)
+	}
+	if rec, err = ro.RecalledMessages(ctx, nil); err != nil || len(rec) != 0 {
+		t.Fatalf("recalled of none = %v, %v", rec, err)
+	}
+}
+
+func TestReadOnlyAttachments(t *testing.T) {
+	s, ro, ids := seedReadOnly(t)
+	ctx := context.Background()
+	m1, m5 := ids[[2]int64{s.src.ID, 1}], ids[[2]int64{s.src.ID, 5}]
+
+	atts, err := ro.AttachmentsForMessages(ctx, []int64{m1, m5, ids[[2]int64{s.src.ID, 2}]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(atts) != 2 || len(atts[m1]) != 2 || atts[m1][0].Role != "image" || atts[m1][1].Status != MediaPending || atts[m5][0].Filename != "d.pdf" {
+		t.Fatalf("attachments = %+v", atts)
+	}
+	if a := atts[m1][0]; a.RelPath != "media/aa/a.jpg" || a.SHA256 != "aa" || a.Size != 3 || a.Ext != "jpg" || a.SourceID != s.src.ID {
+		t.Fatalf("image = %+v", a)
+	}
+
+	ds, err := ro.AttachmentDetails(ctx, AttachmentFilter{MessageID: m1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ds) != 2 || ds[0].Chat != "wxid_alice" || ds[0].ChatName != "AliceR2" || ds[0].Time != 1000 || ds[0].Sender != "wxid_alice" ||
+		ds[0].Platform != "wechat" || ds[0].ChatHidden {
+		t.Fatalf("details = %+v", ds)
+	}
+	if ds, _ = ro.AttachmentDetails(ctx, AttachmentFilter{MessageID: m1, Role: "file"}); len(ds) != 1 || ds[0].Filename != "b.pdf" {
+		t.Fatalf("by role = %+v", ds)
+	}
+	if ds, _ = ro.AttachmentDetails(ctx, AttachmentFilter{ID: atts[m5][0].ID}); len(ds) != 1 || !ds[0].ChatHidden {
+		t.Fatalf("by id in a hidden chat = %+v", ds)
+	}
+	if ds, _ = ro.AttachmentDetails(ctx, AttachmentFilter{}); ds != nil {
+		t.Fatalf("empty filter = %+v", ds)
+	}
+}
+
+func TestReadOnlyFormerNames(t *testing.T) {
+	s, ro, _ := seedReadOnly(t)
+	ctx := context.Background()
+	qq, err := ro.Sources(ctx)
+	if err != nil || len(qq) != 2 {
+		t.Fatalf("sources = %v, %v", qq, err)
+	}
+	for _, c := range []struct {
+		src  int64
+		user string
+		want []string
+	}{
+		{s.src.ID, "wxid_alice", []string{"AliceR", "AliceNick"}},
+		{s.src.ID, "wxid_lurker", []string{"Lurky"}},
+		{s.src.ID, "wxid_bob", nil},
+		{s.src.ID, "nobody", nil},
+		{qq[1].ID, "c2c:20002", []string{"小明"}},
+		{qq[1].ID, "group:300", []string{"老群名"}},
+	} {
+		got, err := ro.FormerNames(ctx, c.src, c.user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("FormerNames(%s) = %q, want %q", c.user, got, c.want)
+		}
+	}
+	all, err := ro.NameHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := all[PrefID{s.src.ID, "wxid_alice"}]; !slices.Equal(got, []string{"AliceR", "AliceNick"}) {
+		t.Fatalf("NameHistory alice = %q", got)
+	}
+}

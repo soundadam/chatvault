@@ -17,6 +17,7 @@ const (
 	maxMaxChars     = 4000 // the most max_chars may ask for
 	maxDataBytes    = 2000 // a message's data JSON larger than this is left out
 	maxSharedGroups = 10   // shared groups listed per contact
+	maxFormerNames  = 10   // former names listed per contact
 )
 
 // clampLimit is n within 1..maxLimit, def when n is not positive.
@@ -138,12 +139,5 @@ func monthRange(month string) (int64, int64, error) {
 	}
 	return t.Unix(), t.AddDate(0, 1, 0).Unix(), nil
 }
-
-// likePattern is a LIKE pattern (ESCAPE '\') matching s anywhere.
-func likePattern(s string) string {
-	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
-}
-
-func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 
 func ptr[T any](v T) *T { return &v }

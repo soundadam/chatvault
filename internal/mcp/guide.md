@@ -12,7 +12,12 @@ question needs.
    `tags`, `note` and `shared_groups` to be sure it is the right person; one
    person may appear under several usernames or accounts (`also_as`), or only
    as a speaker in groups (`kind: member`). If several people fit, say so and
-   ask, or check each.
+   ask, or check each. People rename themselves: the query also matches
+   remarks and nicknames a contact had before, listed (newest first) in
+   `former_names`. A contact found only that way has `matched_fields:
+   ["former_names"]` and comes after the matches on current names, so a name
+   the user remembers from before still finds the person (`sender_name` in
+   messages is always the current name).
 2. **Where** — `search_messages` finds anchor messages: every term must occur
    (substring, case-insensitive; Chinese works with short terms too). Narrow
    with `sender` (a username from step 1, or `me`), `chat`, `source_id`,
@@ -75,6 +80,8 @@ For questions the tools cannot answer, the vault has stable read-only views
   sender_name, kind, text, data, recalled)`
 - `v_attachments(id, message_id, source_id, platform, account, chat, role,
   variant, status, filename, ext, size, rel_path, sha256)`
+
+Former names have no view; `find_contacts` returns them as `former_names`.
 
 Times are unix seconds. Never write to the vault, and never read the
 `sources/` directory (it holds account keys and raw platform data).

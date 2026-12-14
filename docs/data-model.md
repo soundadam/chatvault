@@ -143,6 +143,13 @@ chats, names shared by several usernames of a source (alias, else contact
 name, else username, compared ignoring case) and unaliased group speakers;
 `contacts set --reviewed` (or setting an alias) takes a new snapshot.
 
+A contact's **former names** are the remarks and nicknames its earlier
+`contact_history` rows show (WeChat `remark`/`nick_name`, QQ `remark`/`nick`,
+a QQ group's `name`), newest first, without the ones it has now.
+`Vault.NameHistory` and `Vault.FormerNames` derive them on read; there is no
+column or view for them. The MCP `find_contacts` tool matches and returns them
+(`former_names`).
+
 ## View preferences
 
 `ui_prefs` holds what the TUI should show, keyed by view, with the value as

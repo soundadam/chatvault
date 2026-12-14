@@ -45,54 +45,34 @@ type getAttachmentOut struct {
 
 func (s *Server) getAttachment(ctx context.Context, _ *sdk.CallToolRequest, in getAttachmentIn) (*sdk.CallToolResult, getAttachmentOut, error) {
 	var out getAttachmentOut
-	var cond string
-	var args []any
 	switch {
 	case in.AttachmentID != 0 && in.MessageID != 0:
 		return nil, out, fmt.Errorf("get_attachment: give attachment_id or message_id, not both")
-	case in.AttachmentID != 0:
-		cond, args = "a.id = ?", []any{in.AttachmentID}
-	case in.MessageID != 0:
-		cond, args = "a.message_id = ?", []any{in.MessageID}
-		if in.Role != "" {
-			cond += " AND a.role = ?"
-			args = append(args, in.Role)
-		}
-	default:
+	case in.AttachmentID == 0 && in.MessageID == 0:
 		return nil, out, fmt.Errorf("get_attachment: give attachment_id, or message_id (and optionally role)")
 	}
-	rows, err := s.v.DB.QueryContext(ctx, `
-		SELECT a.id, a.message_id, a.source_id, a.platform, a.chat, coalesce(c.display_name, a.chat), coalesce(c.hidden, 0),
-		       m.time, m.sender, a.role, a.variant, a.status, a.filename, a.ext, a.size, a.sha256, a.rel_path
-		FROM v_attachments a
-		JOIN v_messages m ON m.id = a.message_id
-		LEFT JOIN v_chats c ON c.source_id = a.source_id AND c.chat = a.chat
-		WHERE `+cond+` ORDER BY a.id LIMIT ?`, append(args, maxLimit)...)
+	f := vault.AttachmentFilter{ID: in.AttachmentID, Limit: maxLimit}
+	if in.MessageID != 0 {
+		f.MessageID, f.Role = in.MessageID, in.Role
+	}
+	ds, err := s.v.AttachmentDetails(ctx, f)
 	if err != nil {
 		return nil, out, err
 	}
-	defer rows.Close()
 	hidden := 0
 	out.Attachments = []attachmentOut{}
-	for rows.Next() {
-		var a attachmentOut
-		var ts int64
-		var isHidden bool
-		var rel string
-		if err := rows.Scan(&a.ID, &a.MessageID, &a.SourceID, &a.Platform, &a.Chat, &a.ChatName, &isHidden,
-			&ts, &a.Sender, &a.Role, &a.Variant, &a.Status, &a.Filename, &a.Ext, &a.Size, &a.SHA256, &rel); err != nil {
-			return nil, out, err
-		}
-		if isHidden && !in.IncludeHidden {
+	for _, d := range ds {
+		if d.ChatHidden && !in.IncludeHidden {
 			hidden++
 			continue
 		}
-		a.Time = iso(ts)
-		a.LocalPath, a.PathNote = s.localPath(a.Status, rel)
+		a := attachmentOut{
+			ID: d.ID, MessageID: d.MessageID, SourceID: d.SourceID, Platform: d.Platform, Chat: d.Chat,
+			ChatName: d.ChatName, Time: iso(d.Time), Sender: d.Sender, Role: d.Role, Variant: d.Variant,
+			Status: d.Status, Filename: d.Filename, Ext: d.Ext, Size: d.Size, SHA256: d.SHA256,
+		}
+		a.LocalPath, a.PathNote = s.localPath(d.Status, d.RelPath)
 		out.Attachments = append(out.Attachments, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, out, err
 	}
 	if len(out.Attachments) == 0 {
 		if hidden > 0 {
