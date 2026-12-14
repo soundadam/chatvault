@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -135,8 +133,7 @@ func (s *mediaScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// openSelected opens the selected attachment in its app, or shows it in
-// the file browser if reveal.
+// openSelected opens the selected attachment, or reveals it, as openStored.
 func (s *mediaScreen) openSelected(m *uiModel, reveal bool) tea.Cmd {
 	it := s.selected()
 	if it == nil {
@@ -146,16 +143,7 @@ func (s *mediaScreen) openSelected(m *uiModel, reveal bool) tea.Cmd {
 		m.setStatus(notStoredHint(it.Attachment), true)
 		return nil
 	}
-	p := filepath.Join(m.v.Dir, filepath.FromSlash(it.RelPath))
-	return func() tea.Msg {
-		if _, err := os.Stat(p); err != nil {
-			return revealMsg{path: p, err: err}
-		}
-		if reveal {
-			return revealMsg{path: p, err: revealPath(p)}
-		}
-		return revealMsg{path: p, opened: true, err: openPath(p)}
-	}
+	return openStored(m, it.Attachment, reveal)
 }
 
 func (s *mediaScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {

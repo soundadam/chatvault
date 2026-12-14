@@ -134,10 +134,15 @@ func (m *uiModel) openAtt(reveal bool) tea.Cmd {
 		m.setStatus(notStoredHint(mk.atts[0]), true)
 		return nil
 	}
-	p := filepath.Join(m.v.Dir, filepath.FromSlash(a.RelPath))
-	att := *a
-	vaultDir := m.v.Dir
-	ctx := m.ctx
+	return openStored(m, *a, reveal)
+}
+
+// openStored opens a stored attachment in its app (a voice note as a
+// playable copy, made on demand), or shows it in the file browser if
+// reveal.
+func openStored(m *uiModel, a vault.Attachment, reveal bool) tea.Cmd {
+	ctx, vaultDir := m.ctx, m.v.Dir
+	p := filepath.Join(vaultDir, filepath.FromSlash(a.RelPath))
 	return func() tea.Msg {
 		if _, err := os.Stat(p); err != nil {
 			return revealMsg{path: p, err: err}
@@ -146,8 +151,8 @@ func (m *uiModel) openAtt(reveal bool) tea.Cmd {
 			return revealMsg{path: p, err: revealPath(p)}
 		}
 		target := p
-		if att.Role == "voice" {
-			playable, err := export.EnsurePlayableVoice(ctx, vaultDir, att, "m4a", "wav")
+		if a.Role == "voice" {
+			playable, err := export.EnsurePlayableVoice(ctx, vaultDir, a, "m4a", "wav")
 			if err != nil {
 				return revealMsg{path: p, opened: true, err: err}
 			}
