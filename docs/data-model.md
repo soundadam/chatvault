@@ -7,7 +7,7 @@ writer, so any layer above the first can be thrown away and rebuilt.
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media) | never: only added to |
 | 2 derived | `chats`, `parsed` | `sync` (parse) | yes, from layer 1 |
-| 3 user | `chat_prefs`, `exports`, `export_files`, `backups` | `chat set`, `contacts set`, `alias import`, `export add`, `backup add`, export and backup runs | no |
+| 3 user | `chat_prefs`, `ui_prefs`, `exports`, `export_files`, `backups` | `chat set`, `contacts set`, `alias import`, `export add`, `backup add`, export and backup runs | no |
 
 The tables and their columns are commented in
 [internal/vault/schema.go](../internal/vault/schema.go).

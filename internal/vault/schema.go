@@ -182,4 +182,13 @@ ALTER TABLE chat_prefs ADD COLUMN note TEXT;          -- free-form user note
 ALTER TABLE chat_prefs ADD COLUMN reviewed_name TEXT; -- contacts.name when last reviewed
 ALTER TABLE chat_prefs ADD COLUMN reviewed_at INTEGER; -- unix seconds of that review
 `,
+	// 5: Layer 3 view settings the user chose (TUI default filters and the
+	// like). Keyed text values; they never change exports or backups.
+	`
+CREATE TABLE ui_prefs (
+    key        TEXT PRIMARY KEY,      -- e.g. chats.kinds, contacts.scope
+    value      TEXT NOT NULL,         -- the setting, as text (often JSON)
+    updated_at INTEGER NOT NULL       -- unix seconds
+);
+`,
 }
