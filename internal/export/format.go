@@ -264,8 +264,13 @@ func (w *writer) formatTextWithAttachments(e *vault.Entry, md bool) string {
 		}
 	}
 
+	// Anything else, "mixed" included: every attachment, images inline.
 	var links []string
 	for _, a := range atts {
+		if a.Role == "image" {
+			links = append(links, fmt.Sprintf("![图片](<%s>)", a.Path))
+			continue
+		}
 		label := a.Filename
 		if label == "" {
 			label = a.Role

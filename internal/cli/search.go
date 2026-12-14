@@ -112,7 +112,7 @@ The first search after upgrading an older vault indexes its messages once.`,
 	f.StringVar(&chat, "chat", "", "only this chat: number, username or name, as in `chats`")
 	scope.flag(cmd)
 	f.StringSliceVar(&q.ChatKinds, "kind", nil, "only chats of this kind: direct, group, official, openim, other (repeatable)")
-	f.StringSliceVar(&q.MsgKinds, "msg-kind", nil, "only messages of this kind: text, file, link, quote, image, voice, video, ... (repeatable)")
+	f.StringSliceVar(&q.MsgKinds, "msg-kind", nil, "only messages of this kind: text, file, link, quote, image, voice, video, mixed (several media in one message), ... (repeatable)")
 	f.StringVar(&q.Sender, "sender", "", "only messages from this sender: username, alias or contact name; me for your own")
 	f.StringVar(&q.Role, "role", "", "only messages with an attachment of this role: image, video, file, voice")
 	f.BoolVar(&q.HasMedia, "has-media", false, "only messages with an archived attachment")

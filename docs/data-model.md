@@ -39,6 +39,18 @@ When a platform's parser version goes up, `sync` reparses only rows belonging
 to that platform. A new message kind or a fix to an existing one is a parser
 change, not a schema change.
 
+`parsed.kind` is one of: `text`, `image`, `file`, `voice`, `video`, `sticker`,
+`quote`, `link`, `forward`, `card`, `location`, `call`, `transfer`,
+`redpacket`, `miniprogram`, `channels`, `solitaire`, `app`, `pat`, `system`,
+`recall`, `mixed` and `other` (not every platform produces every kind).
+`mixed` is one message carrying more than one kind of media, or media plus
+text (an NTQQ message can hold text, images and a file together): `text` is
+the parts joined in order, `data.elements` keeps each part's type and fields,
+and its attachments keep their own roles. Readers should not assume a
+`mixed` message has a single attachment; exports link every attachment, with
+images shown inline in Markdown. `other` is anything the parser does not
+recognise or is empty.
+
 Read-only SQL contract views (`v_sources`, `v_chats`, `v_messages`,
 `v_attachments`) are documented in [docs/vault-contract.md](vault-contract.md).
 

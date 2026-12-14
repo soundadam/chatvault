@@ -17,7 +17,9 @@ question needs.
    (substring, case-insensitive; Chinese works with short terms too). Narrow
    with `sender` (a username from step 1, or `me`), `chat`, `source_id`,
    `since`/`until`, `msg_kinds`, `role` (image, video, file, voice) or
-   `has_media`. Results are newest first.
+   `has_media`. Results are newest first. A message of kind `mixed` holds
+   several media (e.g. QQ text + images + a file); `data.elements` lists its
+   parts and it can have several attachments.
 3. **Context** — `get_messages` with `around_message_id` (and `before`/`after`)
    reads the conversation around an anchor. For a period use `month`
    (YYYY-MM) or `since`/`until`; with none, it returns the latest messages.

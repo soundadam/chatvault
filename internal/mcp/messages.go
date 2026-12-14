@@ -101,7 +101,7 @@ type searchIn struct {
 	Account       string   `json:"account,omitempty" jsonschema:"only this account, by its account name"`
 	Chat          string   `json:"chat,omitempty" jsonschema:"only this chat: its username, or its exact name or alias"`
 	ChatKinds     []string `json:"chat_kinds,omitempty" jsonschema:"only these chat kinds: direct, group, official, openim, other"`
-	MsgKinds      []string `json:"msg_kinds,omitempty" jsonschema:"only these message kinds: text, file, link, quote, image, voice, video, ..."`
+	MsgKinds      []string `json:"msg_kinds,omitempty" jsonschema:"only these message kinds: text, file, link, quote, image, voice, video, sticker, forward, system, mixed (one message with several media, e.g. QQ text+images+file; see data.elements), ..."`
 	Sender        string   `json:"sender,omitempty" jsonschema:"only from this sender: username, alias or contact name, or me for the user"`
 	Role          string   `json:"role,omitempty" jsonschema:"only messages with an attachment of this role: image, video, file, voice"`
 	HasMedia      bool     `json:"has_media,omitempty" jsonschema:"only messages with a file archived in the vault"`
