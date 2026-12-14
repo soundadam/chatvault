@@ -16,39 +16,66 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/qq"
+	qqkeyextract "github.com/soundadam/chatvault/internal/qq/keyextract"
+	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/wechat"
 	"github.com/soundadam/chatvault/internal/wechat/keyextract"
 )
 
 func (app *App) newKeysExtractCommand() *cobra.Command {
 	var (
-		account string
-		wait    int
-		resign  bool
-		pid     int
-		allDBs  bool
+		platform string
+		account  string
+		wait     int
+		resign   bool
+		pid      int
+		allDBs   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "extract",
 		Short: "Read the account's database keys on this Mac",
 		Long: `Reads the account's database keys and stores them in the vault. macOS only;
-run it in a terminal. The first run prepares a private helper environment.
+run it in a terminal.
 
-By default capture stops shortly after all essential databases (contacts,
-messages, media and hardlink) are keyed, or whenever you press Ctrl-C after
-at least one key is captured.`,
+For WeChat (--platform wechat, default): prepares a private helper environment
+on first run and captures keys from the running WeChat process. Capture stops
+shortly after essential databases are keyed, or on Ctrl-C.
+
+For QQ (--platform qq): creates an isolated copy-on-write clone of QQ.app (the
+installed /Applications/QQ.app is never modified, and neither sudo nor SIP
+changes are needed), launches it under macOS lldb, and stops automatically as
+soon as nt_msg.db is unlocked after you log in.`,
 		Example: `  chatvault keys extract
-  chatvault keys extract --account wxid_abc_1a2b`,
+  chatvault keys extract --account wxid_abc_1a2b
+  chatvault keys extract --platform qq
+  chatvault keys extract --platform qq --account nt_qq_1a2b3c4d`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.extractKeys(cmd.Context(), account, wait, resign, pid, allDBs)
+			p := strings.ToLower(strings.TrimSpace(platform))
+			acct := account
+			if rp, ra := source.ParseRef(acct); rp != "" {
+				if p != "" && p != rp {
+					return fmt.Errorf("conflicting --platform %q and --account %q", platform, account)
+				}
+				p, acct = rp, ra
+			}
+			switch p {
+			case "", "wechat":
+				return app.extractKeys(cmd.Context(), acct, wait, resign, pid, allDBs)
+			case "qq":
+				return app.extractQQKeys(cmd.Context(), acct, wait, pid)
+			default:
+				return fmt.Errorf("unsupported --platform %q (supported: wechat, qq)", platform)
+			}
 		},
 	}
-	cmd.Flags().StringVar(&account, "account", "", "WeChat account directory or username")
+	cmd.Flags().StringVar(&platform, "platform", "", "platform: wechat (default), qq")
+	cmd.Flags().StringVar(&account, "account", "", "account directory, username, or <platform>:<account>")
 	cmd.Flags().IntVar(&wait, "wait", 180, "maximum seconds to keep reading")
-	cmd.Flags().BoolVar(&resign, "resign", false, "prepare the app without asking first (quit and reopen it afterwards)")
-	cmd.Flags().IntVar(&pid, "pid", 0, "specific WeChat process ID to attach to (for multiple running instances)")
-	cmd.Flags().BoolVar(&allDBs, "all-dbs", false, "keep reading for auxiliary databases too instead of stopping once essential DBs are keyed")
+	cmd.Flags().BoolVar(&resign, "resign", false, "WeChat: prepare the app without asking first (quit and reopen it afterwards)")
+	cmd.Flags().IntVar(&pid, "pid", 0, "specific process ID to attach to (WeChat: multi-instance; QQ: attach to a debuggable PID instead of launching an isolated copy)")
+	cmd.Flags().BoolVar(&allDBs, "all-dbs", false, "WeChat: keep reading for auxiliary databases too instead of stopping once essential DBs are keyed")
 	return cmd
 }
 
@@ -292,4 +319,234 @@ func (app *App) confirm(question string) bool {
 		return true
 	}
 	return false
+}
+
+// extractQQKeys captures macOS NTQQ's SQLCipher passphrase via LLDB using an
+// isolated ad-hoc-signed copy of QQ.app (without sudo, SIP changes, or
+// modifying /Applications/QQ.app) and stores the verified key in the vault.
+func (app *App) extractQQKeys(ctx context.Context, account string, wait int, targetPID int) error {
+	if runtime.GOOS != "darwin" {
+		return errors.New("`keys extract --platform qq` works on macOS only")
+	}
+	if wait < 10 || wait > 900 {
+		return errors.New("--wait must be between 10 and 900 seconds")
+	}
+	if !app.StdinTTY {
+		return errors.New("`keys extract` needs a terminal; run it in Terminal")
+	}
+
+	acct, _, err := app.resolveQQExtractAccount(ctx, qq.Root(), account, qqkeyextract.ActiveAccountPIDs)
+	if err != nil {
+		return err
+	}
+	if err := acct.CheckLayout(); err != nil {
+		return err
+	}
+
+	lldbBin, err := qqkeyextract.LLDB(ctx)
+	if err != nil {
+		return err
+	}
+	srcApp, err := qqkeyextract.App()
+	if err != nil {
+		return err
+	}
+
+	launchApp := srcApp
+	if targetPID == 0 {
+		toolsDir, err := qqkeyextract.ToolsDir()
+		if err != nil {
+			return err
+		}
+		isolated, err := qqkeyextract.PrepareIsolatedApp(ctx, srcApp, toolsDir, func(format string, a ...any) {
+			fmt.Fprintf(app.Out, format+"\n", a...)
+		})
+		if err != nil {
+			return err
+		}
+		launchApp = isolated
+	}
+
+	offsets, err := qqkeyextract.FindWrapperNodes(launchApp, qq.Root())
+	if err != nil && launchApp != srcApp {
+		offsets, err = qqkeyextract.FindWrapperNodes(srcApp, qq.Root())
+	}
+	if err != nil {
+		return fmt.Errorf("locate nt_sqlite3_key_v2 in QQ wrapper.node: %w", err)
+	}
+
+	tmp, err := os.MkdirTemp("", "chatvault-qq-keys-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	keysFile := filepath.Join(tmp, "keys.json")
+
+	if targetPID > 0 {
+		fmt.Fprintf(app.Out, "Attaching LLDB to QQ PID %d for %s (up to %s).\n",
+			targetPID, acct.ID(), (time.Duration(wait) * time.Second).String())
+	} else {
+		fmt.Fprintf(app.Out, "Launching an isolated debug copy of QQ for %s (up to %s; %s is untouched).\n",
+			acct.ID(), (time.Duration(wait) * time.Second).String(), srcApp)
+		fmt.Fprintln(app.Out, "Log in to this account in the QQ window that opens — capture finishes automatically")
+		fmt.Fprintln(app.Out, "once nt_msg.db is unlocked, or press Ctrl-C to stop early.")
+	}
+
+	opt := qqkeyextract.CaptureOptions{
+		AppPath:  launchApp,
+		DataRoot: qq.Root(),
+		OutFile:  keysFile,
+		Wait:     wait,
+		PID:      targetPID,
+		Offsets:  offsets,
+		VerifyFn: func(out string) bool {
+			cands, err := qq.LoadKeys(out)
+			if err != nil || len(cands) == 0 {
+				return false
+			}
+			opened, _, err := qq.KeyCoverage(acct, cands)
+			if err != nil {
+				return false
+			}
+			for _, db := range opened {
+				if qq.EssentialDB(db) {
+					return true
+				}
+			}
+			return false
+		},
+	}
+	if err := qqkeyextract.Capture(ctx, lldbBin, opt, app.In, app.Out, app.Err); err != nil {
+		return fmt.Errorf("%w\ncheck that Xcode Command Line Tools are installed and that you completed login in the QQ window", err)
+	}
+
+	keys, err := qq.LoadKeys(keysFile)
+	if err != nil {
+		return fmt.Errorf("no keys captured (%w); log in to QQ before capture times out", err)
+	}
+	opened, missing, err := qq.KeyCoverage(acct, keys)
+	if err != nil {
+		return err
+	}
+	if len(opened) == 0 {
+		return fmt.Errorf("none of the %d captured keys opens an NTQQ database of %s; nothing imported (did you log into the matching QQ account?)", len(keys), acct.ID())
+	}
+
+	v, err := app.open(true)
+	if err != nil {
+		return err
+	}
+	defer v.Close()
+
+	drv := qq.NewDriver()
+	sAcct := source.Account{
+		Platform: "qq",
+		ID:       acct.ID(),
+		Root:     acct.Dir,
+		RecentAt: acct.LastActive(),
+	}
+	merged := keys
+	switch old, err := qq.LoadKeys(drv.KeysPath(v, sAcct)); {
+	case err == nil:
+		merged = qq.MergeKeys(old, keys)
+	case !errors.Is(err, os.ErrNotExist):
+		fmt.Fprintf(app.Err, "existing keys ignored: %v\n", err)
+	}
+	importFile := keysFile
+	if len(merged) != len(keys) {
+		mergedFile := filepath.Join(tmp, "merged.json")
+		if err := qq.SaveKeys(mergedFile, merged); err != nil {
+			return err
+		}
+		importFile = mergedFile
+		if opened, missing, err = qq.KeyCoverage(acct, merged); err != nil {
+			return err
+		}
+	}
+	if _, err := drv.ImportKeys(v, sAcct, importFile); err != nil {
+		return err
+	}
+
+	var essOpen, essMissing, auxMissing []string
+	for _, db := range opened {
+		if qq.EssentialDB(db) {
+			essOpen = append(essOpen, db)
+		}
+	}
+	for _, db := range missing {
+		if qq.EssentialDB(db) {
+			essMissing = append(essMissing, db)
+		} else {
+			auxMissing = append(auxMissing, db)
+		}
+	}
+	fmt.Fprintf(app.Out, "%d key%s stored for qq:%s; essential databases %d/%d ready (%d/%d total)\n",
+		len(merged), plural(len(merged)), acct.ID(), len(essOpen), len(essOpen)+len(essMissing), len(opened), len(opened)+len(missing))
+	for _, m := range essMissing {
+		fmt.Fprintf(app.Out, "  no key for essential %s\n", m)
+	}
+	if len(auxMissing) > 0 {
+		fmt.Fprintf(app.Out, "  %d optional auxiliary database%s not keyed (sync does not need them)\n",
+			len(auxMissing), plural(len(auxMissing)))
+	}
+	fmt.Fprintln(app.Out, "next: chatvault sync --platform qq")
+	return nil
+}
+
+// resolveQQExtractAccount picks which local NTQQ account to extract keys for.
+func (app *App) resolveQQExtractAccount(
+	ctx context.Context,
+	root, account string,
+	activeFn func(context.Context, []qq.Account) map[string]int,
+) (qq.Account, int, error) {
+	if account != "" {
+		acct, err := qq.FindAccount(root, account)
+		if err != nil {
+			return qq.Account{}, 0, err
+		}
+		var pid int
+		if activeFn != nil {
+			pid = activeFn(ctx, []qq.Account{acct})[acct.ID()]
+		}
+		return acct, pid, nil
+	}
+	accts, err := qq.Accounts(root)
+	if err != nil {
+		return qq.Account{}, 0, err
+	}
+	var active map[string]int
+	if activeFn != nil {
+		active = activeFn(ctx, accts)
+	}
+	if len(accts) == 1 {
+		return accts[0], active[accts[0].ID()], nil
+	}
+	var activeList []qq.Account
+	for _, a := range accts {
+		if active[a.ID()] > 0 {
+			activeList = append(activeList, a)
+		}
+	}
+	if len(activeList) == 1 {
+		chosen := activeList[0]
+		pid := active[chosen.ID()]
+		fmt.Fprintf(app.Out, "detected active QQ account: %s (PID %d)\n", chosen.ID(), pid)
+		return chosen, pid, nil
+	}
+	fmt.Fprintf(app.Out, "Found %d QQ accounts on this Mac:\n", len(accts))
+	for i, a := range accts {
+		tag := ""
+		if p := active[a.ID()]; p > 0 {
+			tag = fmt.Sprintf("  [active, PID %d]", p)
+		}
+		fmt.Fprintf(app.Out, "  %d) %s%s\n", i+1, a.ID(), tag)
+	}
+	fmt.Fprintf(app.Out, "Select account [1-%d]: ", len(accts))
+	line, _ := bufio.NewReader(app.In).ReadString('\n')
+	n, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || n < 1 || n > len(accts) {
+		return qq.Account{}, 0, fmt.Errorf("invalid selection %q; re-run with --platform qq --account <id>", strings.TrimSpace(line))
+	}
+	chosen := accts[n-1]
+	return chosen, active[chosen.ID()], nil
 }

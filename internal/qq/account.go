@@ -44,9 +44,21 @@ func (a Account) DBDir() string { return filepath.Join(a.Dir, "nt_db") }
 // MsgDB is the main message database path.
 func (a Account) MsgDB() string { return filepath.Join(a.DBDir(), "nt_msg.db") }
 
-// EssentialDB reports whether sync reads the NTQQ database at rel (relative to nt_db).
+// EssentialDB reports whether sync requires the NTQQ database at rel (relative to nt_db).
 func EssentialDB(rel string) bool {
 	return filepath.ToSlash(rel) == "nt_msg.db"
+}
+
+// SyncDB reports whether sync reads the NTQQ database at rel (relative to nt_db).
+// Skipping unused auxiliary databases (like the 100+ MB FTS index databases)
+// avoids unnecessary snapshot and decryption work.
+func SyncDB(rel string) bool {
+	switch filepath.ToSlash(rel) {
+	case "nt_msg.db", "profile_info.db", "group_info.db":
+		return true
+	default:
+		return false
+	}
 }
 
 // ListDBs lists the .db files directly under nt_db (and one level below),

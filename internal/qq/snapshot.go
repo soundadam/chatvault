@@ -78,12 +78,19 @@ type Event struct {
 	Err   error
 }
 
-// Prepare snapshots every NTQQ database under acct.DBDir() whose signature
-// changed and decrypts it in pure Go into paths.Plain.
+// Prepare snapshots every NTQQ database used by sync (nt_msg.db,
+// profile_info.db, group_info.db) under acct.DBDir() whose signature changed
+// and decrypts it in pure Go into paths.Plain.
 func Prepare(ctx context.Context, acct Account, paths Paths, st *State, keys [][]byte, progress func(Event)) (changed, failed []string, err error) {
-	dbs, err := ListDBs(acct.DBDir())
+	allDBs, err := ListDBs(acct.DBDir())
 	if err != nil {
 		return nil, nil, err
+	}
+	var dbs []string
+	for _, rel := range allDBs {
+		if SyncDB(rel) {
+			dbs = append(dbs, rel)
+		}
 	}
 	total := len(dbs)
 	for i, rel := range dbs {

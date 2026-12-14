@@ -116,9 +116,9 @@ func (d *Driver) CheckKeys(v *vault.Vault, acct source.Account) (source.KeyCover
 
 func (d *Driver) KeyHint(acct source.Account, multi bool) string {
 	if multi {
-		return fmt.Sprintf("run `chatvault keys import --platform qq --account %s <qq_key.txt>`", acct.ID)
+		return fmt.Sprintf("run `chatvault keys extract --platform qq --account %s` (or `chatvault keys import --platform qq --account %s <qq_key.txt>`)", acct.ID, acct.ID)
 	}
-	return "run `chatvault keys import --platform qq <qq_key.txt>`"
+	return "run `chatvault keys extract --platform qq` (or `chatvault keys import --platform qq <qq_key.txt>`)"
 }
 
 func (d *Driver) paths(v *vault.Vault, acct source.Account) Paths {

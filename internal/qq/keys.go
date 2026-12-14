@@ -178,8 +178,14 @@ func probeDB(path string, candidates [][]byte) (sqlcipher.Profile, []byte, bool,
 	if key, ok := sqlcipher.MatchKeyWithProfile(page1, candidates, profile); ok {
 		return profile, key, true, nil
 	}
-	// Fallback: try alternative NTQQ HMAC profiles in case the header omits the label.
-	for _, alt := range []sqlcipher.Profile{sqlcipher.NTQQ, sqlcipher.NTQQSHA256, sqlcipher.NTQQSHA512} {
+	// Fallback: try alternative NTQQ HMAC/KDF profiles in case the header omits the label.
+	for _, alt := range []sqlcipher.Profile{
+		sqlcipher.NTQQ,
+		sqlcipher.NTQQSHA256,
+		sqlcipher.NTQQSHA512,
+		sqlcipher.NTQQKDFSHA1,
+		sqlcipher.NTQQKDFSHA256,
+	} {
 		if alt == profile {
 			continue
 		}
@@ -188,6 +194,75 @@ func probeDB(path string, candidates [][]byte) (sqlcipher.Profile, []byte, bool,
 		}
 	}
 	return profile, nil, false, nil
+}
+
+// MergeKeys combines existing and newly captured keys, deduplicating by value
+// while preserving order (fresh keys first so newest keys match fastest).
+func MergeKeys(old, fresh [][]byte) [][]byte {
+	seen := map[string]bool{}
+	var out [][]byte
+	add := func(list [][]byte) {
+		for _, k := range list {
+			if len(k) == 0 {
+				continue
+			}
+			s := string(k)
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, append([]byte(nil), k...))
+			}
+		}
+	}
+	add(fresh)
+	add(old)
+	return out
+}
+
+// SaveKeys writes keys as a JSON file (`{"keys": [...]}`) atomically with mode
+// 0600. Raw 32-byte keys are hex-encoded (64 chars); ASCII passphrases are
+// written as strings. Key bytes are never logged.
+func SaveKeys(path string, keys [][]byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	strs := make([]string, 0, len(keys))
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if len(k) == 0 {
+			continue
+		}
+		var s string
+		if len(k) == 32 && !isPrintableASCII(k) {
+			s = hex.EncodeToString(k)
+		} else {
+			s = string(k)
+		}
+		if !seen[s] {
+			seen[s] = true
+			strs = append(strs, s)
+		}
+	}
+	payload, err := json.MarshalIndent(struct {
+		Keys []string `json:"keys"`
+	}{Keys: strs}, "", "  ")
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, payload, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func isPrintableASCII(b []byte) bool {
+	for _, c := range b {
+		if c < 0x20 || c > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // KeyCoverage checks (read-only) which NTQQ databases under acct's nt_db are

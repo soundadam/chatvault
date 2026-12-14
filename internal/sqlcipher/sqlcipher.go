@@ -133,19 +133,56 @@ var (
 		KDFHash:      HashSHA512,
 		HMACHash:     HashSHA512,
 	}
+
+	// NTQQKDFSHA1 is the SQLCipher 3-style NTQQ variant using PBKDF2-HMAC-SHA1
+	// and HMAC-SHA1 (4000 iterations, 48-byte reserve).
+	NTQQKDFSHA1 = Profile{
+		PageSize:     4096,
+		HeaderOffset: 1024,
+		SaltLen:      16,
+		IVLen:        16,
+		HMACLen:      20,
+		Reserve:      48,
+		KDFIter:      4000,
+		KDFHash:      HashSHA1,
+		HMACHash:     HashSHA1,
+	}
+
+	// NTQQKDFSHA256 is the NTQQ variant using PBKDF2-HMAC-SHA256 and HMAC-SHA256.
+	NTQQKDFSHA256 = Profile{
+		PageSize:     4096,
+		HeaderOffset: 1024,
+		SaltLen:      16,
+		IVLen:        16,
+		HMACLen:      32,
+		Reserve:      48,
+		KDFIter:      4000,
+		KDFHash:      HashSHA256,
+		HMACHash:     HashSHA256,
+	}
 )
 
 // NTQQProfileForHeader selects the NTQQ SQLCipher profile matching the custom
-// 1024-byte file header when it advertises an HMAC algorithm; defaults to NTQQ.
+// 1024-byte file header when it advertises an HMAC/KDF algorithm; defaults to NTQQ.
 func NTQQProfileForHeader(header []byte) Profile {
+	var p Profile
 	switch {
 	case bytes.Contains(header, []byte("HMAC_SHA512")):
-		return NTQQSHA512
+		p = NTQQSHA512
 	case bytes.Contains(header, []byte("HMAC_SHA256")):
-		return NTQQSHA256
+		p = NTQQSHA256
 	default:
-		return NTQQ
+		p = NTQQ
 	}
+	switch {
+	case bytes.Contains(header, []byte("PBKDF2_HMAC_SHA1")):
+		p.KDFHash = HashSHA1
+	case bytes.Contains(header, []byte("PBKDF2_HMAC_SHA256")):
+		p.KDFHash = HashSHA256
+	case bytes.Contains(header, []byte("PBKDF2_HMAC_SHA512")):
+		p.KDFHash = HashSHA512
+	}
+	return p
 }
 
 func (p Profile) valid() error {
