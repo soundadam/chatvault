@@ -193,7 +193,7 @@ func TestMediaStoreAndAttachments(t *testing.T) {
 	if len(chats) != 1 || chats[0].Name != "Alice" || chats[0].Missing != 1 {
 		t.Fatalf("MissingMediaByChat = %+v", chats)
 	}
-	missing, err := v.MissingAttachments(ctx, "", "alice", false, 10)
+	missing, err := v.MissingAttachments(ctx, MissingFilter{Chat: "alice", Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

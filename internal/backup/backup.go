@@ -4,7 +4,8 @@
 // to a sha256 file. A target skips the copy when nothing in the vault changed
 // since its last one, and keeps only its newest few.
 //
-// Only vault.sqlite is copied. The WeChat snapshots and decrypted copies can
+// Only vault.sqlite is copied, and the archived media/ files when the target
+// includes them (see media.go). The WeChat snapshots and decrypted copies can
 // be made again from WeChat, exports can be rebuilt from the vault, and
 // keys.json must not leave the machine.
 package backup
@@ -46,6 +47,11 @@ type Config struct {
 	Recipients []string `json:"recipients,omitempty"`
 	// Keep is how many copies to keep; 0 keeps all.
 	Keep int `json:"keep"`
+	// IncludeMedia also backs up the vault's media/ files, incrementally.
+	IncludeMedia bool `json:"include_media,omitempty"`
+	// MediaKey (hex) names an encrypted target's media files; see media.go.
+	// Save makes it and keeps it across changes to the target.
+	MediaKey string `json:"media_key,omitempty"`
 }
 
 // Target is a named backup destination.
@@ -99,6 +105,9 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 	if _, err := recipients(cfg.Recipients); err != nil {
 		return err
 	}
+	if err := mediaKey(ctx, v, name, &cfg); err != nil {
+		return err
+	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -117,6 +126,33 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 		state = CASE WHEN dir = excluded.dir AND config = excluded.config THEN state ELSE '' END`,
 		name, dir, string(b))
 	return err
+}
+
+// mediaKey gives an encrypted target the media key it had before, or a new
+// one when it starts including media. A new key would mean encrypting every
+// media file again under new names.
+func mediaKey(ctx context.Context, v *vault.Vault, name string, cfg *Config) error {
+	if len(cfg.Recipients) == 0 || cfg.MediaKey != "" {
+		return nil
+	}
+	var old string
+	err := v.DB.QueryRowContext(ctx, "SELECT config FROM backups WHERE name = ?", name).Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var prev Config
+	if old != "" {
+		json.Unmarshal([]byte(old), &prev)
+	}
+	switch {
+	case prev.MediaKey != "":
+		cfg.MediaKey = prev.MediaKey
+	case cfg.IncludeMedia:
+		var k [32]byte
+		rand.Read(k[:])
+		cfg.MediaKey = hex.EncodeToString(k[:])
+	}
+	return nil
 }
 
 // Remove forgets a target. Its copies stay where they are.
@@ -139,6 +175,10 @@ type Result struct {
 	Skipped bool // nothing changed since the last copy
 	Pruned  int  // older copies removed
 	Took    time.Duration
+
+	Media      bool  // the target includes media/
+	MediaAdded int   // media files written this run
+	MediaBytes int64 // their size (before encryption)
 }
 
 // Progress reports bytes of the snapshot compressed so far.
@@ -148,32 +188,50 @@ type Progress func(target string, done, total int64)
 var now = time.Now
 
 // Run brings one target up to date: a new copy if the vault changed since the
-// last one (or force), then old copies beyond Keep removed.
+// last one (or force), then old copies beyond Keep removed, then, when the
+// target includes media, the media files it does not have yet. Media are
+// checked on every run, even when the copy is skipped: they are not part of
+// the vault's state, and a target's media folder can lose files on its own.
 func Run(ctx context.Context, v *vault.Vault, t Target, force bool, progress Progress) (Result, error) {
 	start := time.Now()
-	res := Result{Target: t.Name}
+	res := Result{Target: t.Name, Media: t.Config.IncludeMedia}
 	if st, err := os.Stat(t.Dir); err != nil || !st.IsDir() {
 		return res, fmt.Errorf("%s is not there (is the drive mounted?)", t.Dir)
-	}
-	state, err := vaultState(ctx, v)
-	if err != nil {
-		return res, err
-	}
-	if !force && state == t.State && t.LastFile != "" {
-		if _, err := os.Stat(filepath.Join(t.Dir, t.LastFile)); err == nil {
-			res.Skipped = true
-			res.Took = time.Since(start)
-			return res, nil
-		}
 	}
 	rs, err := recipients(t.Config.Recipients)
 	if err != nil {
 		return res, err
 	}
+	report := func(done, total int64) {
+		if progress != nil {
+			progress(t.Name, done, total)
+		}
+	}
+	err = copyVault(ctx, v, t, rs, force, report, &res)
+	if err == nil && t.Config.IncludeMedia {
+		err = backupMedia(ctx, v, t, rs, report, &res)
+	}
+	res.Took = time.Since(start)
+	return res, err
+}
+
+// copyVault writes a new copy of vault.sqlite unless the target's last one
+// still holds everything, and prunes old copies.
+func copyVault(ctx context.Context, v *vault.Vault, t Target, rs []age.Recipient, force bool, progress func(done, total int64), res *Result) error {
+	state, err := vaultState(ctx, v)
+	if err != nil {
+		return err
+	}
+	if !force && state == t.State && t.LastFile != "" {
+		if _, err := os.Stat(filepath.Join(t.Dir, t.LastFile)); err == nil {
+			res.Skipped = true
+			return nil
+		}
+	}
 
 	snap, err := snapshot(ctx, v)
 	if err != nil {
-		return res, err
+		return err
 	}
 	defer os.Remove(snap)
 
@@ -183,29 +241,24 @@ func Run(ctx context.Context, v *vault.Vault, t Target, force bool, progress Pro
 	}
 	dst := filepath.Join(t.Dir, name)
 	if _, err := os.Stat(dst); err == nil {
-		return res, fmt.Errorf("%s already exists", dst)
+		return fmt.Errorf("%s already exists", dst)
 	}
-	sum, size, err := write(snap, dst, rs, func(done, total int64) {
-		if progress != nil {
-			progress(t.Name, done, total)
-		}
-	})
+	sum, size, err := write(snap, dst, rs, progress)
 	if err != nil {
-		return res, err
+		return err
 	}
 	line := hex.EncodeToString(sum) + "  " + name + "\n"
 	if err := writeAtomic(dst+".sha256", []byte(line)); err != nil {
-		return res, err
+		return err
 	}
 	res.File, res.Size = dst, size
 
 	if _, err := v.DB.ExecContext(ctx, "UPDATE backups SET state = ?, last_file = ?, updated_at = ? WHERE name = ?",
 		state, name, time.Now().Unix(), t.Name); err != nil {
-		return res, err
+		return err
 	}
 	res.Pruned, err = prune(t.Dir, t.Config.Keep)
-	res.Took = time.Since(start)
-	return res, err
+	return err
 }
 
 // vaultState sums up what a copy would hold: the runs (every import), archived
@@ -403,6 +456,9 @@ func Restore(ctx context.Context, src, dst string, ids []age.Identity) error {
 	return os.Rename(tmp, dst)
 }
 
+// errDamaged marks a file whose content does not match its checksum.
+var errDamaged = errors.New("damaged")
+
 // verify compares a copy with the sha256 file written beside it.
 func verify(src string) error {
 	b, err := os.ReadFile(src + ".sha256")
@@ -423,7 +479,7 @@ func verify(src string) error {
 		return err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("%s does not match its sha256 file; the copy is damaged", filepath.Base(src))
+		return fmt.Errorf("%s does not match its sha256 file; the copy is %w", filepath.Base(src), errDamaged)
 	}
 	return nil
 }

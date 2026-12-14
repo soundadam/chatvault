@@ -402,42 +402,89 @@ func (v *Vault) MissingMediaByChat(ctx context.Context, role string, limit int) 
 	return out, rows.Err()
 }
 
-// MissingAttachments lists individual missing (or pending when includePending)
-// attachments, newest first.
-func (v *Vault) MissingAttachments(ctx context.Context, role, chatFilter string, includePending bool, limit int) ([]MissingAttachment, error) {
+// MissingFilter says which attachments MissingAttachments lists.
+type MissingFilter struct {
+	Role           string // file, video, thumb, voice, image; empty for all
+	Chat           string // substring of the chat's username, alias or contact name
+	Kind           string // the chat's kind: direct, group, ...; empty for all
+	IncludePending bool   // pending attachments too, not only missing ones
+	Since, Until   int64  // message time, Since <= time < Until (Unix seconds); 0 for no bound
+	Sort           string // "time" (newest first, the default) or "chat" (by chat name, then newest first)
+	Limit          int    // 0 for all
+}
+
+// MissingTotals counts what a MissingFilter matches, whatever its Limit.
+type MissingTotals struct {
+	Items int
+	Chats int
+}
+
+const missingFrom = `
+		FROM attachments a
+		JOIN messages m ON m.id = a.message_id
+		LEFT JOIN chats c ON c.source_id = m.source_id AND c.chat = m.chat
+		LEFT JOIN contacts ct ON ct.source_id = m.source_id AND ct.username = m.chat
+		LEFT JOIN chat_prefs p ON p.source_id = m.source_id AND p.chat = m.chat`
+
+// where is the filter as SQL conditions over missingFrom.
+func (f MissingFilter) where() (string, []any) {
 	var conds []string
 	var args []any
-	if includePending {
+	if f.IncludePending {
 		conds = append(conds, "a.status IN ('missing', 'pending')")
 	} else {
 		conds = append(conds, "a.status = 'missing'")
 	}
-	if role != "" {
+	if f.Role != "" {
 		conds = append(conds, "a.role = ?")
-		args = append(args, role)
+		args = append(args, f.Role)
 	}
-	if chatFilter != "" {
-		like := "%" + strings.ToLower(chatFilter) + "%"
+	if f.Chat != "" {
+		like := "%" + strings.ToLower(f.Chat) + "%"
 		conds = append(conds, "(lower(m.chat) LIKE ? OR lower(coalesce(p.alias, '')) LIKE ? OR lower(coalesce(ct.name, '')) LIKE ?)")
 		args = append(args, like, like, like)
 	}
+	if f.Kind != "" {
+		conds = append(conds, "c.kind = ?")
+		args = append(args, f.Kind)
+	}
+	if f.Since != 0 {
+		conds = append(conds, "m.time >= ?")
+		args = append(args, f.Since)
+	}
+	if f.Until != 0 {
+		conds = append(conds, "m.time < ?")
+		args = append(args, f.Until)
+	}
+	return strings.Join(conds, " AND "), args
+}
+
+// MissingAttachments lists individual missing (and, with IncludePending,
+// pending) attachments.
+func (v *Vault) MissingAttachments(ctx context.Context, f MissingFilter) ([]MissingAttachment, error) {
+	where, args := f.where()
+	var order string
+	switch f.Sort {
+	case "", "time":
+		order = "m.time DESC, m.id DESC"
+	case "chat":
+		order = "lower(chat_name), m.source_id, m.chat, m.time DESC, m.id DESC"
+	default:
+		return nil, fmt.Errorf("unknown sort %q (want time or chat)", f.Sort)
+	}
 	limitSQL := ""
-	if limit > 0 {
+	if f.Limit > 0 {
 		limitSQL = " LIMIT ?"
-		args = append(args, limit)
+		args = append(args, f.Limit)
 	}
 	q := `
 		SELECT m.source_id, m.chat,
 		       coalesce(nullif(p.alias, ''), nullif(ct.name, ''), m.chat) AS chat_name,
 		       m.id, m.time, a.role, a.status,
-		       coalesce(a.filename, ''), coalesce(pa.text, ''), coalesce(a.source_path, '')
-		FROM attachments a
-		JOIN messages m ON m.id = a.message_id
+		       coalesce(a.filename, ''), coalesce(pa.text, ''), coalesce(a.source_path, '')` + missingFrom + `
 		LEFT JOIN parsed pa ON pa.message_id = m.id
-		LEFT JOIN contacts ct ON ct.source_id = m.source_id AND ct.username = m.chat
-		LEFT JOIN chat_prefs p ON p.source_id = m.source_id AND p.chat = m.chat
-		WHERE ` + strings.Join(conds, " AND ") + `
-		ORDER BY m.time DESC, m.id DESC` + limitSQL
+		WHERE ` + where + `
+		ORDER BY ` + order + limitSQL
 	rows, err := v.DB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -453,6 +500,17 @@ func (v *Vault) MissingAttachments(ctx context.Context, role, chatFilter string,
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// CountMissing counts the attachments, and the chats they are in, that
+// MissingAttachments would list without a limit.
+func (v *Vault) CountMissing(ctx context.Context, f MissingFilter) (MissingTotals, error) {
+	where, args := f.where()
+	var t MissingTotals
+	err := v.DB.QueryRowContext(ctx, `
+		SELECT count(*), count(DISTINCT m.source_id || ':' || m.chat)`+missingFrom+`
+		WHERE `+where, args...).Scan(&t.Items, &t.Chats)
+	return t, err
 }
 
 // storedAttachmentsForRange loads all stored attachments for a chat time range,

@@ -80,25 +80,62 @@ a file.
 ## Backups
 
 A backup target is a row in `backups`: a directory and a config (age
-recipients, how many copies to keep). A run, after every sync or on
-`chatvault backup`:
+recipients, how many copies to keep, whether media are included and, for an
+encrypted target with media, its media key), JSON in `config`. A run, after
+every sync or on `chatvault backup`:
 
-1. does nothing if the vault has not changed since the target's last copy
-   (schema version, newest run, newest pref change, export and backup
-   targets) and that copy is still there;
-2. snapshots the vault with `VACUUM INTO`, compresses it with zstd and, if the
-   target has recipients, encrypts it with age, to
+1. does nothing to `vault.sqlite` if the vault has not changed since the
+   target's last copy (schema version, newest run, newest stored attachment,
+   newest pref change, export and backup targets) and that copy is still
+   there;
+2. otherwise snapshots the vault with `VACUUM INTO`, compresses it with zstd
+   and, if the target has recipients, encrypts it with age, to
    `vault-<UTC time>.sqlite.zst[.age]` beside a `.sha256` in `sha256sum`
    format, written to a temporary name and renamed;
 3. removes the oldest copies past `keep`; only names it could have written
-   are touched.
+   are touched;
+4. with `include_media`, writes the `media/` files the target does not have
+   yet (below). This step runs even when the copy is skipped: media files are
+   not part of the vault's state, and a target can lose them on its own.
 
 A missing directory is an error, not created, so a backup never lands on the
-local disk under an unmounted drive's path. Layer 1 in `vault.sqlite` is what a
-backup copy holds: `chatvault backup restore` checks the sha256 and SQLite's
-`quick_check`, and any derived data can be rebuilt from it. Archived media
-files under `media/` are stored separately on disk and should be backed up
-alongside the vault (for example via Time Machine or `rsync`).
+local disk under an unmounted drive's path. `chatvault backup restore` checks
+the sha256 and SQLite's `quick_check`, and any derived data can be rebuilt
+from the copy.
+
+### Media
+
+Media files are named by their content and never change, so a target only
+gains files, and each is written once: a run lists the target's directories
+and reads no file it already has. Each file's sha256 is checked against its
+name as it is read; a vault file that does not match is reported and not
+copied. Files are written to a temporary name and renamed.
+
+- **Plain** targets mirror the vault: `media/<xx>/<sha256>.<ext>`, with
+  `media/MANIFEST.sha256` (`sha256sum` format; `cd media && shasum -a 256 -c
+  MANIFEST.sha256` checks it) listing what the target is known to hold. A
+  file in the manifest and on disk is trusted; one on disk but not in the
+  manifest is taken if its size matches the vault's, else written again; one
+  in the manifest but gone is written again.
+- **Encrypted** targets keep each file as `media-age/<xx>/<tag>.age`, where
+  `tag` is HMAC-SHA256 of the file's name (`<sha256>.<ext>`) under the
+  target's `media_key`, made by `backup add` and kept when the target is
+  changed. The names give away neither the content's hash nor its type, only
+  how many files there are and roughly how big; the key is in the vault (and
+  so in its copies), never on the target by itself. A run knows which files
+  the target has from the listing alone, so it needs no identity. Each object
+  decrypts to a line `chatvault-media/1 <sha256>.<ext>` followed by the file,
+  so the objects are their own manifest: restore needs nothing else. Objects
+  are never encrypted again, so after changing a target's recipients keep the
+  old identity for the older objects.
+
+`chatvault backup verify <target or dir>` reads everything: each copy
+against its `.sha256`, each media file against its name, and the plain
+manifest for files that have gone; encrypted media only with `--identity`.
+`chatvault backup restore` puts the media beside a copy into `<to>/media`,
+checking each and leaving out damaged ones; like the copy, it never
+overwrites. A damaged or missing media file on a target is fixed by deleting
+it: the next run writes it again.
 
 ## Changing the schema
 
