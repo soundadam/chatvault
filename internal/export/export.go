@@ -36,6 +36,9 @@ type Config struct {
 	// MediaMode is how files link attachments: relative (empty), clone or
 	// none; see MediaModes.
 	MediaMode string `json:"media_mode,omitempty"`
+	// Accounts limits chats to these accounts, each a source's account
+	// directory ID or self username; empty is every account.
+	Accounts []string `json:"accounts,omitempty"`
 }
 
 // Target is a named export.
@@ -108,6 +111,8 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 		dir = rel
 	}
 	slices.Sort(cfg.Kinds)
+	slices.Sort(cfg.Accounts)
+	cfg.Accounts = slices.Compact(cfg.Accounts)
 	b, _ := json.Marshal(cfg)
 	_, err = v.DB.ExecContext(ctx, `INSERT INTO exports (name, format, dir, config) VALUES (?, ?, ?, ?)
 		ON CONFLICT (name) DO UPDATE SET format = excluded.format, dir = excluded.dir, config = excluded.config,
@@ -231,8 +236,15 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 	for i := range chats {
 		byKey[key(chats[i].SourceID, chats[i].Chat)] = &chats[i]
 	}
+	accounts, err := sourcesOf(ctx, v, t.Config.Accounts)
+	if err != nil {
+		return res, err
+	}
 	include := func(c *vault.Chat) bool {
 		if c.Hidden && !t.Config.Hidden {
+			return false
+		}
+		if accounts != nil && !accounts[c.SourceID] {
 			return false
 		}
 		return len(t.Config.Kinds) == 0 || slices.Contains(t.Config.Kinds, c.Kind)
@@ -771,4 +783,23 @@ func keptAssets(ctx context.Context, v *vault.Vault, t Target, as *assets,
 		}
 	}
 	return keep, rows.Err()
+}
+
+// sourcesOf is the set of sources whose account directory ID or self
+// username is one of accounts; nil when accounts is empty (every source).
+func sourcesOf(ctx context.Context, v *vault.Vault, accounts []string) (map[int64]bool, error) {
+	if len(accounts) == 0 {
+		return nil, nil
+	}
+	srcs, err := v.Sources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]bool{}
+	for _, s := range srcs {
+		if slices.Contains(accounts, s.Account) || (s.Self != "" && slices.Contains(accounts, s.Self)) {
+			out[s.ID] = true
+		}
+	}
+	return out, nil
 }

@@ -381,6 +381,11 @@ func (v *Vault) UpsertAttachments(ctx context.Context, atts []Attachment) (int, 
 
 // MediaSummary returns per-role attachment counts and deduplicated stored bytes.
 func (v *Vault) MediaSummary(ctx context.Context) ([]MediaRoleSummary, int64, error) {
+	return v.MediaSummaryOf(ctx, 0)
+}
+
+// MediaSummaryOf is MediaSummary for one source; 0 is every source.
+func (v *Vault) MediaSummaryOf(ctx context.Context, sourceID int64) ([]MediaRoleSummary, int64, error) {
 	rows, err := v.DB.QueryContext(ctx, `
 		SELECT role,
 		       sum(CASE WHEN status = 'stored'  THEN 1 ELSE 0 END),
@@ -388,6 +393,7 @@ func (v *Vault) MediaSummary(ctx context.Context) ([]MediaRoleSummary, int64, er
 		       sum(CASE WHEN status = 'missing' THEN 1 ELSE 0 END),
 		       coalesce(sum(CASE WHEN status = 'stored' THEN size ELSE 0 END), 0)
 		FROM attachments
+		WHERE ?1 = 0 OR source_id = ?1
 		GROUP BY role
 		ORDER BY CASE role
 			WHEN 'file'  THEN 1
@@ -395,7 +401,7 @@ func (v *Vault) MediaSummary(ctx context.Context) ([]MediaRoleSummary, int64, er
 			WHEN 'thumb' THEN 3
 			WHEN 'voice' THEN 4
 			WHEN 'image' THEN 5
-			ELSE 6 END, role`)
+			ELSE 6 END, role`, sourceID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -416,20 +422,30 @@ func (v *Vault) MediaSummary(ctx context.Context) ([]MediaRoleSummary, int64, er
 		SELECT coalesce(sum(size), 0) FROM (
 			SELECT sha256, max(size) AS size
 			FROM attachments
-			WHERE status = 'stored' AND sha256 IS NOT NULL
+			WHERE status = 'stored' AND sha256 IS NOT NULL AND (?1 = 0 OR source_id = ?1)
 			GROUP BY sha256
-		)`).Scan(&uniqueBytes)
+		)`, sourceID).Scan(&uniqueBytes)
 	return out, uniqueBytes, err
 }
 
 // MissingMediaByChat lists chats with the most missing attachments (optionally
 // filtered to one role).
 func (v *Vault) MissingMediaByChat(ctx context.Context, role string, limit int) ([]MediaChatSummary, error) {
+	return v.MissingMediaByChatOf(ctx, 0, role, limit)
+}
+
+// MissingMediaByChatOf is MissingMediaByChat for one source; 0 is every
+// source.
+func (v *Vault) MissingMediaByChatOf(ctx context.Context, sourceID int64, role string, limit int) ([]MediaChatSummary, error) {
 	var args []any
 	where := "1=1"
 	if role != "" {
 		where = "a.role = ?"
 		args = append(args, role)
+	}
+	if sourceID != 0 {
+		where += " AND a.source_id = ?"
+		args = append(args, sourceID)
 	}
 	limitSQL := ""
 	if limit > 0 {
@@ -477,6 +493,7 @@ type MissingFilter struct {
 	Since, Until   int64  // message time, Since <= time < Until (Unix seconds); 0 for no bound
 	Sort           string // "time" (newest first, the default) or "chat" (by chat name, then newest first)
 	Limit          int    // 0 for all
+	SourceID       int64  // one source (account); 0 for all
 }
 
 // MissingTotals counts what a MissingFilter matches, whatever its Limit.
@@ -513,6 +530,10 @@ func (f MissingFilter) where() (string, []any) {
 	if f.Kind != "" {
 		conds = append(conds, "c.kind = ?")
 		args = append(args, f.Kind)
+	}
+	if f.SourceID != 0 {
+		conds = append(conds, "a.source_id = ?")
+		args = append(args, f.SourceID)
 	}
 	if f.Since != 0 {
 		conds = append(conds, "m.time >= ?")

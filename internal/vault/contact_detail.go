@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -142,6 +143,12 @@ func OneLine(s string, max int) string {
 // exact username, else a unique alias, contact name, remark or WeChat ID
 // (exact, then ignoring case). Several matches are an error that lists them.
 func (v *Vault) ResolveContact(ctx context.Context, arg string) (int64, string, error) {
+	return v.ResolveContactIn(ctx, arg, nil)
+}
+
+// ResolveContactIn is ResolveContact among the contacts of these sources
+// (accounts); none is every source.
+func (v *Vault) ResolveContactIn(ctx context.Context, arg string, sources []int64) (int64, string, error) {
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
 		return 0, "", errors.New("no contact given")
@@ -149,7 +156,7 @@ func (v *Vault) ResolveContact(ctx context.Context, arg string) (int64, string, 
 	if i := strings.IndexByte(arg, ':'); i > 0 {
 		if id, err := strconv.ParseInt(arg[:i], 10, 64); err == nil {
 			arg2 := arg[i+1:]
-			ids, err := v.matchContacts(ctx, "u.source_id = ? AND u.username = ?", id, arg2)
+			ids, err := v.matchContacts(ctx, sources, "u.source_id = ? AND u.username = ?", id, arg2)
 			if err == nil && len(ids) == 1 {
 				return ids[0].SourceID, ids[0].Chat, nil
 			}
@@ -160,7 +167,7 @@ func (v *Vault) ResolveContact(ctx context.Context, arg string) (int64, string, 
 		"(p.alias = ?1 OR ct.name = ?1 OR ct.remark = ?1 OR ct.alias = ?1)",
 		"(lower(p.alias) = lower(?1) OR lower(ct.name) = lower(?1) OR lower(ct.remark) = lower(?1) OR lower(ct.alias) = lower(?1))",
 	} {
-		ids, err := v.matchContacts(ctx, where, arg)
+		ids, err := v.matchContacts(ctx, sources, where, arg)
 		if err != nil {
 			return 0, "", err
 		}
@@ -187,14 +194,16 @@ func (v *Vault) ResolveContact(ctx context.Context, arg string) (int64, string, 
 		if err := rows.Scan(&id); err != nil {
 			return 0, "", err
 		}
-		srcs = append(srcs, id)
+		if len(sources) == 0 || slices.Contains(sources, id) {
+			srcs = append(srcs, id)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, "", err
 	}
 	switch len(srcs) {
 	case 0:
-		return v.resolvePartial(ctx, arg)
+		return v.resolvePartial(ctx, arg, sources)
 	case 1:
 		return srcs[0], arg, nil
 	}
@@ -204,8 +213,8 @@ func (v *Vault) ResolveContact(ctx context.Context, arg string) (int64, string, 
 // resolvePartial is the last resort of ResolveContact: the one contact
 // whose alias, name, remark, nickname or username contains arg, ignoring
 // case.
-func (v *Vault) resolvePartial(ctx context.Context, arg string) (int64, string, error) {
-	ids, err := v.matchContacts(ctx, `(instr(lower(p.alias), lower(?1)) > 0 OR instr(lower(ct.name), lower(?1)) > 0
+func (v *Vault) resolvePartial(ctx context.Context, arg string, sources []int64) (int64, string, error) {
+	ids, err := v.matchContacts(ctx, sources, `(instr(lower(p.alias), lower(?1)) > 0 OR instr(lower(ct.name), lower(?1)) > 0
 		OR instr(lower(ct.remark), lower(?1)) > 0 OR instr(lower(ct.nickname), lower(?1)) > 0
 		OR instr(lower(u.username), lower(?1)) > 0)`, arg)
 	switch {
@@ -228,9 +237,9 @@ func ambiguous(ids []PrefID, arg string) error {
 	return fmt.Errorf("%d contacts match %q: %s (give <source>:<username>)", len(ids), arg, strings.Join(list, ", "))
 }
 
-// matchContacts lists the chats, contacts and prefs rows matching where;
-// when some of them are chats, only those.
-func (v *Vault) matchContacts(ctx context.Context, where string, args ...any) ([]PrefID, error) {
+// matchContacts lists the chats, contacts and prefs rows of sources (none:
+// all) matching where; when some of them are chats, only those.
+func (v *Vault) matchContacts(ctx context.Context, sources []int64, where string, args ...any) ([]PrefID, error) {
 	rows, err := v.DB.QueryContext(ctx, `
 		SELECT u.source_id, u.username, EXISTS (SELECT 1 FROM chats c WHERE c.source_id = u.source_id AND c.chat = u.username)
 		FROM (SELECT source_id, chat AS username FROM chats UNION SELECT source_id, username FROM contacts
@@ -248,6 +257,9 @@ func (v *Vault) matchContacts(ctx context.Context, where string, args ...any) ([
 		var isChat bool
 		if err := rows.Scan(&id.SourceID, &id.Chat, &isChat); err != nil {
 			return nil, err
+		}
+		if len(sources) > 0 && !slices.Contains(sources, id.SourceID) {
+			continue
 		}
 		all = append(all, id)
 		if isChat {

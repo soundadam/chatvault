@@ -31,6 +31,7 @@ type aliasExportOptions struct {
 	top                         int
 	all, unaliased, fillCurrent bool
 	groupMembers, withContext   bool
+	scope                       accountScope
 }
 
 func (app *App) newAliasCommand() *cobra.Command {
@@ -60,7 +61,7 @@ groups) and last_active (YYYY-MM-DD).`,
   chatvault alias export --include-group-members --with-context --unaliased -o people.csv`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.aliasExport(cmd.Context(), o)
+			return app.aliasExport(cmd.Context(), &o)
 		},
 	}
 	exp.Flags().StringVarP(&o.outPath, "out", "o", "", "output CSV file (default stdout)")
@@ -71,8 +72,10 @@ groups) and last_active (YYYY-MM-DD).`,
 	exp.Flags().BoolVar(&o.fillCurrent, "fill-current", false, "pre-fill empty alias cells with the current upstream name")
 	exp.Flags().BoolVar(&o.groupMembers, "include-group-members", false, "add people who only speak in group chats (kind member)")
 	exp.Flags().BoolVar(&o.withContext, "with-context", false, "add read-only shared_groups and last_active columns")
+	o.scope.flag(exp)
 
 	var dryRun bool
+	var scope accountScope
 	imp := &cobra.Command{
 		Use:   "import <file>",
 		Short: "Apply aliases, folders, hidden flags, tags and notes from a CSV file (use - for stdin)",
@@ -87,16 +90,17 @@ Setting an alias also records the upstream name it was reviewed against, so
   chatvault alias import aliases.csv && chatvault export`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return app.aliasImport(cmd.Context(), args[0], dryRun)
+			return app.aliasImport(cmd.Context(), args[0], dryRun, &scope)
 		},
 	}
 	imp.Flags().BoolVar(&dryRun, "dry-run", false, "show what would change without modifying the vault")
+	scope.flag(imp)
 
 	cmd.AddCommand(exp, imp)
 	return cmd
 }
 
-func (app *App) aliasExport(ctx context.Context, o aliasExportOptions) error {
+func (app *App) aliasExport(ctx context.Context, o *aliasExportOptions) error {
 	if o.top < 0 {
 		return errors.New("--top must be >= 0")
 	}
@@ -105,6 +109,9 @@ func (app *App) aliasExport(ctx context.Context, o aliasExportOptions) error {
 		return err
 	}
 	defer v.Close()
+	if err := o.scope.load(ctx, v); err != nil {
+		return err
+	}
 
 	rows, err := v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: o.groupMembers})
 	if err != nil {
@@ -148,7 +155,7 @@ func (app *App) aliasExport(ctx context.Context, o aliasExportOptions) error {
 	written := 0
 	for i := range rows {
 		r := &rows[i]
-		if (r.Hidden && !o.all) || (o.kind != "" && r.Kind != o.kind) || (o.unaliased && r.Alias != "") {
+		if (r.Hidden && !o.all) || (o.kind != "" && r.Kind != o.kind) || (o.unaliased && r.Alias != "") || !o.scope.has(r.SourceID) {
 			continue
 		}
 		if o.top > 0 && written >= o.top {

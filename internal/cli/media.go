@@ -29,7 +29,7 @@ Running "chatvault media" without a subcommand shows the media status summary.`,
 		GroupID: groupSync,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.mediaStatus(cmd.Context(), "", 15)
+			return app.mediaStatus(cmd.Context(), "", 15, &accountScope{})
 		},
 	}
 	cmd.AddCommand(
@@ -43,27 +43,32 @@ Running "chatvault media" without a subcommand shows the media status summary.`,
 func (app *App) newMediaStatusCommand() *cobra.Command {
 	var role string
 	var top int
+	var scope accountScope
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show stored, pending and missing attachment counts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.mediaStatus(cmd.Context(), strings.ToLower(strings.TrimSpace(role)), top)
+			return app.mediaStatus(cmd.Context(), strings.ToLower(strings.TrimSpace(role)), top, &scope)
 		},
 	}
 	cmd.Flags().StringVar(&role, "role", "", "filter per-chat missing breakdown by role: file, video, thumb, voice, image")
 	cmd.Flags().IntVar(&top, "top", 15, "number of chats with the most missing items to show (0 to hide)")
+	scope.flag(cmd)
 	return cmd
 }
 
-func (app *App) mediaStatus(ctx context.Context, role string, top int) error {
+func (app *App) mediaStatus(ctx context.Context, role string, top int, scope *accountScope) error {
 	v, err := app.open(false)
 	if err != nil {
 		return err
 	}
 	defer v.Close()
+	if err := scope.load(ctx, v); err != nil {
+		return err
+	}
 
-	roles, uniqueBytes, err := v.MediaSummary(ctx)
+	roles, uniqueBytes, err := v.MediaSummaryOf(ctx, scope.only)
 	if err != nil {
 		return err
 	}
@@ -96,7 +101,7 @@ func (app *App) mediaStatus(ctx context.Context, role string, top int) error {
 	if top <= 0 {
 		return nil
 	}
-	chats, err := v.MissingMediaByChat(ctx, role, top)
+	chats, err := v.MissingMediaByChatOf(ctx, scope.only, role, top)
 	if err != nil {
 		return err
 	}
@@ -106,9 +111,17 @@ func (app *App) mediaStatus(ctx context.Context, role string, top int) error {
 	fmt.Fprintln(app.Out)
 	fmt.Fprintln(app.Out, "Top chats with missing attachments:")
 	ctw := tabwriter.NewWriter(app.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(ctw, "NAME\tKIND\tMISSING\tPENDING\tSTORED\tCHAT")
+	head := "NAME\tKIND\tMISSING\tPENDING\tSTORED\tCHAT"
+	if scope.multi() {
+		head += "\tACCOUNT"
+	}
+	fmt.Fprintln(ctw, head)
 	for _, c := range chats {
-		fmt.Fprintf(ctw, "%s\t%s\t%d\t%d\t%d\t%s\n", c.Name, c.Kind, c.Missing, c.Pending, c.Stored, c.Chat)
+		fmt.Fprintf(ctw, "%s\t%s\t%d\t%d\t%d\t%s", c.Name, c.Kind, c.Missing, c.Pending, c.Stored, c.Chat)
+		if scope.multi() {
+			fmt.Fprintf(ctw, "\t%s", scope.label(c.SourceID))
+		}
+		fmt.Fprintln(ctw)
 	}
 	return ctw.Flush()
 }
@@ -118,6 +131,7 @@ func (app *App) newMediaMissingCommand() *cobra.Command {
 		f            vault.MissingFilter
 		since, until string
 		asCSV        bool
+		scope        accountScope
 	)
 	cmd := &cobra.Command{
 		Use:   "missing",
@@ -160,6 +174,10 @@ opening them in WeChat so it downloads them, run
 				return err
 			}
 			defer v.Close()
+			if err := scope.load(cmd.Context(), v); err != nil {
+				return err
+			}
+			f.SourceID = scope.only
 			rows, err := v.MissingAttachments(cmd.Context(), f)
 			if err != nil {
 				return err
@@ -229,6 +247,7 @@ opening them in WeChat so it downloads them, run
 	cmd.Flags().BoolVar(&f.IncludePending, "pending", false, "also include pending attachments waiting for a decoder")
 	cmd.Flags().IntVar(&f.Limit, "top", 50, "maximum rows to print (0 for all)")
 	cmd.Flags().BoolVar(&asCSV, "csv", false, "output as CSV (the summary goes to stderr)")
+	scope.flag(cmd)
 	return cmd
 }
 
