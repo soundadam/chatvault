@@ -18,6 +18,7 @@ import (
 	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
 	"github.com/soundadam/chatvault/internal/wechat"
 )
@@ -50,7 +51,8 @@ works on the copies.`,
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&opt.Account, "account", "", "sync only this WeChat account: directory, username or path (default: every account with keys)")
+	cmd.Flags().StringVar(&opt.Platform, "platform", "", "sync only this platform: wechat, qq (default: all configured platforms)")
+	cmd.Flags().StringVar(&opt.Account, "account", "", "sync only this account: directory, username, path or <platform>:<account> (default: every account with keys)")
 	cmd.Flags().BoolVar(&opt.NoMedia, "no-media", false, "skip archiving local media attachments")
 	cmd.Flags().BoolVar(&opt.NoExport, "no-export", false, "stop after parsing; leave exports as they are")
 	cmd.Flags().BoolVar(&opt.NoBackup, "no-backup", false, "do not run the backup targets")
@@ -655,22 +657,21 @@ func (app *App) newKeysCommand() *cobra.Command {
 		Short:   "Manage the database keys",
 		GroupID: groupSetup,
 	}
-	var account string
+	var platform, account string
 	imp := &cobra.Command{
-		Use:   "import [keys.json]",
+		Use:   "import [keyfile]",
 		Short: "Store an account's database keys in the vault",
-		Long: `WeChat 4 encrypts each database with a key. This command takes a
-keys.json you prepared, checks it, tries it on the account's databases
-(reading only), and copies it into the vault (mode 0600). Keys stay valid
-until WeChat is reinstalled or the account logs in afresh; import new ones
-then.
+		Long: `Checks a key file you prepared, tries it against the account's databases
+(reading only), and copies it into the vault (mode 0600). Supports both
+WeChat 4 (keys.json) and macOS NTQQ (qq_key.txt or JSON dbkey).
 
-Without a path it looks for keys.json in the current directory, then in
-~/Downloads, ~/Desktop, ~/Documents and ~.
+Without a path (for WeChat) it looks for keys.json in the current directory,
+then in ~/Downloads, ~/Desktop, ~/Documents and ~.
 
-Accepted forms: ` + wechat.KeyForms + `.`,
+WeChat forms: ` + wechat.KeyForms + `.`,
 		Example: `  chatvault keys import ~/Downloads/keys.json
-  chatvault keys import --account wxid_abc_1a2b keys.json`,
+  chatvault keys import --account wxid_abc_1a2b keys.json
+  chatvault keys import --platform qq ~/Downloads/qq_key.txt`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			from := ""
@@ -684,41 +685,32 @@ Accepted forms: ` + wechat.KeyForms + `.`,
 				from = p
 				fmt.Fprintf(app.Out, "using %s\n", from)
 			}
-			keys, err := wechat.LoadKeys(from)
-			if errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(from); errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("%s: no such file", from)
 			}
+			drv, acct, err := source.FindAccount(platform, account)
 			if err != nil {
 				return err
-			}
-			acct, err := wechat.FindAccount(wechat.Root(), account)
-			if err != nil {
-				return err
-			}
-			opened, missing, err := wechat.KeyCoverage(acct, keys)
-			if err != nil {
-				return err
-			}
-			if len(opened) == 0 {
-				return fmt.Errorf("none of the %d keys in %s opens a database of %s; they may belong to another account (--account) or be out of date; nothing imported", len(keys), from, acct.ID())
 			}
 			v, err := app.open(true)
 			if err != nil {
 				return err
 			}
 			defer v.Close()
-			if _, err := pipeline.ImportKeys(v, acct, from); err != nil {
+			cov, err := drv.ImportKeys(v, acct, from)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(app.Out, "%d keys stored for %s; they open %d of %d databases\n", len(keys), acct.ID(), len(opened), len(opened)+len(missing))
-			for _, m := range missing {
+			fmt.Fprintf(app.Out, "%d keys stored for %s; they open %d of %d databases\n", cov.Keys, acct.ID, len(cov.Opened), len(cov.Opened)+len(cov.Missing))
+			for _, m := range cov.Missing {
 				fmt.Fprintf(app.Out, "  no key for %s (sync skips it)\n", m)
 			}
 			fmt.Fprintln(app.Out, "next: chatvault sync")
 			return nil
 		},
 	}
-	imp.Flags().StringVar(&account, "account", "", "WeChat account directory or username")
+	imp.Flags().StringVar(&platform, "platform", "", "platform: wechat, qq")
+	imp.Flags().StringVar(&account, "account", "", "account directory, username, or <platform>:<account>")
 	cmd.AddCommand(app.newKeysExtractCommand(), imp)
 	return cmd
 }

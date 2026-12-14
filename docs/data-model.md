@@ -21,20 +21,26 @@ A message's identity is `(source_id, chat, msg_key)`. `msg_key` is
 The first form a message is seen in stays in `messages`. When a later sync
 sees the same key with different type or content (a recall, an edit, a
 status change) the new form goes into `revisions`, keyed by its hash, so the
-same change is recorded once. A revision of type 10000 marks the message as
-recalled; the original text is still there.
+same change is recorded once. Each platform's parser decides which revisions
+mark a message as recalled (e.g. type 10000 on WeChat), recording `recalled = 1`
+in `parsed`; the original text is still there.
 
 Shards are merged oldest first, so the oldest form of a message wins.
 
-`content` is kept as WeChat stored it (possibly zstd). Nothing in layer 1 is
-interpreted, so a better parser can always go back to the source.
+`content` is kept as the platform stored it (possibly zstd on WeChat, raw
+Protobuf on NTQQ). Nothing in layer 1 is interpreted, so a better parser can
+always go back to the source.
 
 ## Parsing
 
-`parse.Version` is written into every `parsed` row. When it goes up, `sync`
-reparses every row older than it, and export targets rebuild in full. A new
-message kind or a fix to an existing one is a parser change, not a schema
-change.
+Each platform registers its own `parse.PlatformParser` with an independent
+version (`parse.PlatformVersion(platform)`), written into `parsed.parser`.
+When a platform's parser version goes up, `sync` reparses only rows belonging
+to that platform. A new message kind or a fix to an existing one is a parser
+change, not a schema change.
+
+Read-only SQL contract views (`v_sources`, `v_chats`, `v_messages`,
+`v_attachments`) are documented in [docs/vault-contract.md](vault-contract.md).
 
 ## Search
 

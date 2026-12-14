@@ -10,6 +10,7 @@ import (
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
@@ -78,6 +79,9 @@ func (a accountSel) tag(id int64) string {
 	l := sourceLabel(a.sources, id)
 	if i := slices.IndexFunc(a.sources, func(s vault.Source) bool { return s.ID == id }); i >= 0 && a.sources[i].Self != "" {
 		l = a.sources[i].Self
+		if multiPlatformSources(a.sources) {
+			l = source.PlatformTag(a.sources[i].Platform) + ":" + l
+		}
 	}
 	return ansi.Truncate(l, 12, "…") + "  "
 }
@@ -119,9 +123,19 @@ func accountLines(th tui.Theme, stats []vault.SourceStat, w int) []string {
 	}
 	muted := th.MutedStyle()
 	lines := []string{"", " " + th.Title(scrOverview).Render("Accounts")}
+	multiPlat := false
+	for i := 1; i < len(stats); i++ {
+		if stats[i].Platform != stats[0].Platform {
+			multiPlat = true
+			break
+		}
+	}
 	for _, s := range stats {
 		who := or(s.Account, s.Self)
-		if s.Self != "" && s.Self != who {
+		if multiPlat {
+			who = source.PlatformTag(s.Platform) + " · " + who
+		}
+		if s.Self != "" && s.Self != or(s.Account, s.Self) {
 			who += " " + muted.Render("("+s.Self+")")
 		}
 		synced := "never synced"

@@ -217,20 +217,45 @@ func (r *Run) Contacts(ctx context.Context, cs []UpstreamContact) error {
 	return tx.Commit()
 }
 
-// ChatKind classifies a chat by its username.
+// ChatKind classifies a WeChat chat by its username. Prefer ChatKindFor when
+// the source's platform is known.
 func ChatKind(chat string) string {
-	switch {
-	case strings.HasSuffix(chat, "@chatroom"):
-		return "group"
-	case strings.HasSuffix(chat, "@openim"):
-		return "openim"
-	case strings.HasPrefix(chat, "gh_"):
-		return "official"
-	case strings.HasPrefix(chat, "wxid_") || !strings.ContainsAny(chat, "@"):
-		return "direct"
-	default:
-		return "other"
+	return ChatKindFor("wechat", chat)
+}
+
+// ChatKindFor classifies a chat identifier according to its platform.
+func ChatKindFor(platform, chat string) string {
+	switch platform {
+	case "qq":
+		switch {
+		case strings.HasPrefix(chat, "group:"):
+			return "group"
+		case strings.HasPrefix(chat, "c2c:"):
+			return "direct"
+		case strings.HasPrefix(chat, "system:"):
+			return "system"
+		default:
+			return "other"
+		}
+	default: // wechat
+		switch {
+		case strings.HasSuffix(chat, "@chatroom"):
+			return "group"
+		case strings.HasSuffix(chat, "@openim"):
+			return "openim"
+		case strings.HasPrefix(chat, "gh_"):
+			return "official"
+		case strings.HasPrefix(chat, "wxid_") || !strings.ContainsAny(chat, "@"):
+			return "direct"
+		default:
+			return "other"
+		}
 	}
+}
+
+// IsGroupID reports whether chat looks like a group identifier on platform.
+func IsGroupID(platform, chat string) bool {
+	return ChatKindFor(platform, chat) == "group"
 }
 
 func nullInt(n int64) any {

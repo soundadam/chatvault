@@ -51,6 +51,36 @@ func SchemaVersion() int { return len(migrations) }
 // to date. A vault written by a newer chatvault is refused, not guessed at.
 func Open(dir string) (*Vault, error) { return openAt(dir, len(migrations)) }
 
+// OpenReadOnly opens an existing vault strictly read-only at the SQLite layer
+// (mode=ro, PRAGMA query_only=1): it never creates files, never runs migrations,
+// and SQLite itself rejects any write attempt. A vault written by a newer
+// chatvault is still refused.
+func OpenReadOnly(dir string) (*Vault, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !Exists(dir) {
+		return nil, fmt.Errorf("%s: %w", dir, ErrNoVault)
+	}
+	path := filepath.Join(dir, "vault.sqlite")
+	db, err := sql.Open("sqlite", "file:"+path+
+		"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	var cur int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&cur); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if cur > len(migrations) {
+		db.Close()
+		return nil, &SchemaTooNewError{Vault: cur, Known: len(migrations)}
+	}
+	return &Vault{Dir: dir, DB: db}, nil
+}
+
 // openAt opens the vault and migrates it up to schema version `to` (tests
 // use it to make a vault as an older release left it).
 func openAt(dir string, to int) (*Vault, error) {
@@ -124,6 +154,14 @@ type Source struct {
 	Self     string
 }
 
+// Ref returns the canonical "<platform>:<account>" source identifier.
+func (s Source) Ref() string {
+	if s.Platform == "" {
+		return s.Account
+	}
+	return s.Platform + ":" + s.Account
+}
+
 // EnsureSource returns the source row for platform/account, creating it.
 func (v *Vault) EnsureSource(ctx context.Context, platform, account, self string) (Source, error) {
 	s := Source{Platform: platform, Account: account, Self: self}
@@ -189,7 +227,7 @@ func (r *Run) Finish(ctx context.Context) error {
 	}
 	defer up.Close()
 	for chat := range r.touched {
-		if _, err := up.ExecContext(ctx, r.Source.ID, chat, ChatKind(chat), r.Source.ID, chat); err != nil {
+		if _, err := up.ExecContext(ctx, r.Source.ID, chat, ChatKindFor(r.Source.Platform, chat), r.Source.ID, chat); err != nil {
 			return err
 		}
 	}

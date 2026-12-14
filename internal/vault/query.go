@@ -10,6 +10,8 @@ import (
 // Chat is one conversation with the user's settings applied.
 type Chat struct {
 	SourceID    int64
+	Platform    string
+	Account     string
 	Chat        string
 	Kind        string
 	ContactName string // from the platform's contacts
@@ -35,10 +37,11 @@ func (c *Chat) Name() string {
 // same second are ordered by source and username, so the order is stable.
 func (v *Vault) Chats(ctx context.Context) ([]Chat, error) {
 	rows, err := v.DB.QueryContext(ctx, `
-		SELECT c.source_id, c.chat, c.kind, coalesce(ct.name, ''), coalesce(p.alias, ''),
+		SELECT c.source_id, s.platform, s.account, c.chat, c.kind, coalesce(ct.name, ''), coalesce(p.alias, ''),
 		       coalesce(p.folder, ''), coalesce(p.hidden, 0), c.message_count,
 		       coalesce(c.first_time, 0), coalesce(c.last_time, 0)
 		FROM chats c
+		JOIN sources s ON s.id = c.source_id
 		LEFT JOIN contacts ct ON ct.source_id = c.source_id AND ct.username = c.chat
 		LEFT JOIN chat_prefs p ON p.source_id = c.source_id AND p.chat = c.chat
 		ORDER BY c.last_time DESC, c.source_id, c.chat`)
@@ -49,7 +52,7 @@ func (v *Vault) Chats(ctx context.Context) ([]Chat, error) {
 	var out []Chat
 	for rows.Next() {
 		var c Chat
-		if err := rows.Scan(&c.SourceID, &c.Chat, &c.Kind, &c.ContactName, &c.Alias, &c.Folder,
+		if err := rows.Scan(&c.SourceID, &c.Platform, &c.Account, &c.Chat, &c.Kind, &c.ContactName, &c.Alias, &c.Folder,
 			&c.Hidden, &c.Count, &c.First, &c.Last); err != nil {
 			return nil, err
 		}
@@ -103,8 +106,7 @@ func (v *Vault) Entries(ctx context.Context, sourceID int64, chat string, from, 
 	}
 	rows, err := v.DB.QueryContext(ctx, `
 		SELECT m.id, m.time, coalesce(m.sender, p.sender, ''), coalesce(p.kind, 'pending'),
-		       coalesce(p.text, ''), p.data,
-		       EXISTS (SELECT 1 FROM revisions r WHERE r.message_id = m.id AND r.type = 10000)
+		       coalesce(p.text, ''), p.data, coalesce(p.recalled, 0)
 		FROM messages m LEFT JOIN parsed p ON p.message_id = m.id
 		WHERE m.source_id = ? AND m.chat = ? AND m.time >= ? AND m.time < ?
 		ORDER BY m.time, m.sort_seq, m.id`, sourceID, chat, from, to)

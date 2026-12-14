@@ -130,6 +130,7 @@ func (v *Vault) EnsureSearchIndex(ctx context.Context, progress func(done, total
 type SearchQuery struct {
 	Query         string   // space-separated terms, all of which must occur
 	SourceID      int64    // one source; 0: all
+	Platform      string   // one platform ("wechat", "qq"); "": all
 	Account       string   // one source by its account; "": all
 	Chat          string   // one chat by username
 	ChatKinds     []string // direct, group, official, openim, other
@@ -146,6 +147,7 @@ type SearchQuery struct {
 type SearchHit struct {
 	MessageID           int64    `json:"id"`
 	SourceID            int64    `json:"source_id"`
+	Platform            string   `json:"platform"`
 	Account             string   `json:"account"`
 	Chat                string   `json:"chat"`
 	ChatName            string   `json:"chat_name"`
@@ -208,6 +210,9 @@ func (v *Vault) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 	if q.SourceID != 0 {
 		add("m.source_id = ?", q.SourceID)
 	}
+	if q.Platform != "" {
+		add("s.platform = ?", q.Platform)
+	}
 	if q.Account != "" {
 		add("s.account = ?", q.Account)
 	}
@@ -246,7 +251,7 @@ func (v *Vault) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 	}
 	args = append(args, q.Limit, max(0, q.Offset))
 	rows, err := v.DB.QueryContext(ctx, `
-		SELECT m.id, m.source_id, s.account, coalesce(s.self, ''), m.chat,
+		SELECT m.id, m.source_id, s.platform, s.account, coalesce(s.self, ''), m.chat,
 		       coalesce(nullif(p.alias, ''), nullif(ct.name, ''), m.chat), coalesce(c.kind, ''),
 		       m.time, coalesce(m.sender, pa.sender, ''),
 		       coalesce(nullif(sp.alias, ''), nullif(sct.name, ''), ''),
@@ -271,12 +276,12 @@ func (v *Vault) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 	for rows.Next() {
 		var h SearchHit
 		var self string
-		if err := rows.Scan(&h.MessageID, &h.SourceID, &h.Account, &self, &h.Chat, &h.ChatName, &h.ChatKind,
+		if err := rows.Scan(&h.MessageID, &h.SourceID, &h.Platform, &h.Account, &self, &h.Chat, &h.ChatName, &h.ChatKind,
 			&h.Time, &h.Sender, &h.SenderName, &h.MsgKind, &h.Text, &h.Hidden); err != nil {
 			return nil, err
 		}
 		if h.ChatKind == "" {
-			h.ChatKind = ChatKind(h.Chat)
+			h.ChatKind = ChatKindFor(h.Platform, h.Chat)
 		}
 		h.Self = self != "" && h.Sender == self
 		at[h.MessageID] = len(hits)

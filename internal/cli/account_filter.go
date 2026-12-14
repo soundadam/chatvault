@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
@@ -72,10 +73,18 @@ func (s *accountScope) hint(err error) error {
 	return fmt.Errorf("%w; or narrow it to one account with --account <id> (%s)", err, accountList(s.sources))
 }
 
-// findSource is the source whose account directory ID, self username or
-// number is name; a path counts by its last element.
+// findSource is the source whose "<platform>:<account>", account directory ID,
+// self username or number is name; a path counts by its last element.
 func findSource(sources []vault.Source, name string) (vault.Source, error) {
 	name = strings.TrimSpace(name)
+	if plat, acct := source.ParseRef(name); plat != "" {
+		for _, s := range sources {
+			if strings.EqualFold(s.Platform, plat) && (s.Account == acct || s.Self == acct || strings.EqualFold(s.Account, acct)) {
+				return s, nil
+			}
+		}
+		return vault.Source{}, fmt.Errorf("no account %q in this vault; it has %s", name, accountList(sources))
+	}
 	for _, match := range []func(vault.Source) bool{
 		func(s vault.Source) bool { return s.Account == name },
 		func(s vault.Source) bool { return s.Self == name },
@@ -95,14 +104,33 @@ func findSource(sources []vault.Source, name string) (vault.Source, error) {
 	return vault.Source{}, fmt.Errorf("no account %q in this vault; it has %s", name, accountList(sources))
 }
 
+func multiPlatformSources(sources []vault.Source) bool {
+	var first string
+	for _, s := range sources {
+		if first == "" {
+			first = s.Platform
+		} else if s.Platform != first {
+			return true
+		}
+	}
+	return false
+}
+
 // sourceLabel names a source by its account directory ID, else its
-// username, else its number.
+// username, else its number. When the vault holds multiple platforms, it
+// prefixes the platform tag ("WX · ", "QQ · ").
 func sourceLabel(sources []vault.Source, id int64) string {
 	if i := slices.IndexFunc(sources, func(s vault.Source) bool { return s.ID == id }); i >= 0 {
-		if s := sources[i]; s.Account != "" {
-			return s.Account
-		} else if s.Self != "" {
-			return s.Self
+		s := sources[i]
+		name := s.Account
+		if name == "" {
+			name = s.Self
+		}
+		if name != "" {
+			if multiPlatformSources(sources) {
+				return source.PlatformTag(s.Platform) + ":" + name
+			}
+			return name
 		}
 	}
 	return "source " + strconv.FormatInt(id, 10)

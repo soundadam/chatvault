@@ -209,4 +209,89 @@ CREATE TABLE ui_prefs (
     updated_at INTEGER NOT NULL       -- unix seconds of the last change
 );
 `,
+	// 7: multi-platform parsing contract and stable read-only SQL views.
+	// - parsed.recalled moves recall semantics into the derived layer (backfilled
+	//   for existing WeChat rows without forcing a full reparse).
+	// - exports.parser_versions records per-platform parser versions (JSON map)
+	//   so bumping one platform's parser does not rebuild another platform's files.
+	// - v_sources, v_chats, v_messages, v_attachments form the stable read-only
+	//   SQL contract for external tools and MCP readers (see docs/vault-contract.md).
+	`
+ALTER TABLE parsed ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0;
+UPDATE parsed SET recalled = 1
+ WHERE EXISTS (SELECT 1 FROM revisions r WHERE r.message_id = parsed.message_id AND r.type = 10000);
+
+ALTER TABLE exports ADD COLUMN parser_versions TEXT NOT NULL DEFAULT '';
+
+CREATE VIEW v_sources AS
+SELECT s.id,
+       s.platform,
+       s.account,
+       coalesce(s.self, '') AS self,
+       (SELECT count(*) FROM chats c WHERE c.source_id = s.id) AS chat_count,
+       (SELECT coalesce(sum(message_count), 0) FROM chats c WHERE c.source_id = s.id) AS message_count,
+       (SELECT coalesce(max(finished_at), 0) FROM runs r WHERE r.source_id = s.id) AS last_run_at
+FROM sources s;
+
+CREATE VIEW v_chats AS
+SELECT c.source_id,
+       s.platform,
+       s.account,
+       c.chat,
+       c.kind,
+       coalesce(nullif(p.alias, ''), nullif(ct.name, ''), c.chat) AS display_name,
+       coalesce(p.alias, '') AS alias,
+       coalesce(ct.name, '') AS contact_name,
+       coalesce(p.folder, '') AS folder,
+       coalesce(p.hidden, 0) AS hidden,
+       coalesce(p.tags, '') AS tags,
+       coalesce(p.note, '') AS note,
+       c.message_count,
+       coalesce(c.first_time, 0) AS first_time,
+       coalesce(c.last_time, 0) AS last_time
+FROM chats c
+JOIN sources s ON s.id = c.source_id
+LEFT JOIN contacts ct ON ct.source_id = c.source_id AND ct.username = c.chat
+LEFT JOIN chat_prefs p ON p.source_id = c.source_id AND p.chat = c.chat;
+
+CREATE VIEW v_messages AS
+SELECT m.id,
+       m.source_id,
+       s.platform,
+       s.account,
+       m.chat,
+       coalesce(c.kind, '') AS chat_kind,
+       m.time,
+       coalesce(m.sender, pa.sender, '') AS sender,
+       coalesce(nullif(sp.alias, ''), nullif(sct.name, ''), coalesce(m.sender, pa.sender, '')) AS sender_name,
+       coalesce(pa.kind, 'pending') AS kind,
+       coalesce(pa.text, '') AS text,
+       coalesce(pa.data, '') AS data,
+       coalesce(pa.recalled, 0) AS recalled
+FROM messages m
+JOIN sources s ON s.id = m.source_id
+LEFT JOIN parsed pa ON pa.message_id = m.id
+LEFT JOIN chats c ON c.source_id = m.source_id AND c.chat = m.chat
+LEFT JOIN contacts sct ON sct.source_id = m.source_id AND sct.username = coalesce(m.sender, pa.sender)
+LEFT JOIN chat_prefs sp ON sp.source_id = m.source_id AND sp.chat = coalesce(m.sender, pa.sender);
+
+CREATE VIEW v_attachments AS
+SELECT a.id,
+       a.message_id,
+       a.source_id,
+       s.platform,
+       s.account,
+       m.chat,
+       a.role,
+       a.variant,
+       a.status,
+       coalesce(a.filename, '') AS filename,
+       coalesce(a.ext, '') AS ext,
+       a.size,
+       coalesce(a.rel_path, '') AS rel_path,
+       coalesce(a.sha256, '') AS sha256
+FROM attachments a
+JOIN sources s ON s.id = a.source_id
+JOIN messages m ON m.id = a.message_id;
+`,
 }

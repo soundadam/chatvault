@@ -8,8 +8,9 @@ import (
 	"strings"
 
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/source"
+	_ "github.com/soundadam/chatvault/internal/source/all"
 	"github.com/soundadam/chatvault/internal/vault"
-	"github.com/soundadam/chatvault/internal/wechat"
 )
 
 // step is the next thing to do before the vault holds messages.
@@ -17,7 +18,7 @@ type step int
 
 const (
 	stepNone   step = iota // set up and synced
-	stepWeChat             // no WeChat 4.x account to read
+	stepSource             // no local messaging account found
 	stepKeys               // keys not imported
 	stepSync               // ready, never synced
 )
@@ -25,11 +26,11 @@ const (
 // setup is how far along the way to a first sync this machine is.
 type setup struct {
 	step step
-	// why explains stepWeChat: the error from finding accounts.
+	// why explains stepSource: the error from finding accounts.
 	why error
 }
 
-// diagnose looks at WeChat, the vault and the imported keys, reading only.
+// diagnose looks at local sources, the vault and the imported keys, reading only.
 func (app *App) diagnose(ctx context.Context) setup {
 	if !vault.Exists(app.VaultDir) {
 		return diagnose(ctx, nil)
@@ -44,17 +45,25 @@ func (app *App) diagnose(ctx context.Context) setup {
 
 // diagnose is app.diagnose on an open vault, or none (nil).
 func diagnose(ctx context.Context, v *vault.Vault) setup {
-	accts, err := wechat.Accounts(wechat.Root())
-	if err != nil {
-		return setup{step: stepWeChat, why: err}
+	accts, errs := source.DiscoverAll("")
+	if len(accts) == 0 {
+		why := errs["wechat"]
+		if why == nil {
+			for _, err := range errs {
+				why = err
+				break
+			}
+		}
+		return setup{step: stepSource, why: why}
 	}
 	if v == nil {
 		return setup{step: stepKeys}
 	}
 	keyed := false
 	for _, a := range accts {
-		if _, err := os.Stat(pipeline.KeysPath(v, a)); err == nil {
+		if pipeline.HasKeysFor(v, a) {
 			keyed = true
+			break
 		}
 	}
 	if !keyed {
@@ -69,12 +78,12 @@ func diagnose(ctx context.Context, v *vault.Vault) setup {
 // hint is the next step as a line for the command line, or "".
 func (s setup) hint() string {
 	switch s.step {
-	case stepWeChat:
+	case stepSource:
 		return fmt.Sprintf("%v; then run `chatvault check`", s.why)
 	case stepKeys:
-		return "read the database keys with `chatvault keys extract` (or `chatvault keys import keys.json`), then `chatvault sync`"
+		return "read the database keys with `chatvault keys extract` (or `chatvault keys import <keyfile>`), then `chatvault sync`"
 	case stepSync:
-		return "keys are in; run `chatvault sync` to copy, decrypt and export your messages"
+		return "keys are in; run `chatvault sync` to copy, decrypt and merge your messages"
 	}
 	return ""
 }

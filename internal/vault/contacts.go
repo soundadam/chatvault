@@ -168,8 +168,12 @@ func (v *Vault) groupOnly(ctx context.Context, groups map[PrefID][]SharedGroup, 
 	if err != nil {
 		return nil, err
 	}
+	platforms, err := v.sourcePlatforms(ctx)
+	if err != nil {
+		return nil, err
+	}
 	skip := func(id PrefID) bool {
-		return isChat[id] || id.Chat == "" || id.Chat == self[id.SourceID] || strings.HasSuffix(id.Chat, "@chatroom")
+		return isChat[id] || id.Chat == "" || id.Chat == self[id.SourceID] || IsGroupID(platforms[id.SourceID], id.Chat)
 	}
 	// Every contact or prefs row without a chat; those that never spoke in
 	// a group and have no prefs are dropped below.
@@ -228,7 +232,7 @@ func (v *Vault) groupActivity(ctx context.Context, sourceID int64, username stri
 		args = append(args, sourceID, username)
 	}
 	rows, err := v.DB.QueryContext(ctx, `
-		SELECT a.source_id, a.u, a.chat, a.n, a.first, a.last,
+		SELECT a.source_id, s.platform, a.u, a.chat, a.n, a.first, a.last,
 		       coalesce(nullif(gp.alias, ''), nullif(gc.name, ''), a.chat)
 		FROM (
 			SELECT m.source_id, coalesce(m.sender, p.sender) AS u, m.chat, count(*) AS n, min(m.time) AS first, max(m.time) AS last
@@ -238,6 +242,7 @@ func (v *Vault) groupActivity(ctx context.Context, sourceID int64, username stri
 			WHERE c.kind = 'group' AND coalesce(m.sender, p.sender, '') != ''`+filter+`
 			GROUP BY m.source_id, coalesce(m.sender, p.sender), m.chat
 		) a
+		JOIN sources s ON s.id = a.source_id
 		LEFT JOIN contacts gc ON gc.source_id = a.source_id AND gc.username = a.chat
 		LEFT JOIN chat_prefs gp ON gp.source_id = a.source_id AND gp.chat = a.chat
 		ORDER BY a.n DESC, a.last DESC, a.chat`, args...)
@@ -248,11 +253,12 @@ func (v *Vault) groupActivity(ctx context.Context, sourceID int64, username stri
 	out := map[PrefID][]SharedGroup{}
 	for rows.Next() {
 		var id PrefID
+		var platform string
 		var g SharedGroup
-		if err := rows.Scan(&id.SourceID, &id.Chat, &g.Chat, &g.Messages, &g.First, &g.Last, &g.Name); err != nil {
+		if err := rows.Scan(&id.SourceID, &platform, &id.Chat, &g.Chat, &g.Messages, &g.First, &g.Last, &g.Name); err != nil {
 			return nil, err
 		}
-		if strings.HasSuffix(id.Chat, "@chatroom") {
+		if IsGroupID(platform, id.Chat) {
 			continue
 		}
 		out[id] = append(out[id], g)
@@ -282,6 +288,19 @@ func (v *Vault) selves(ctx context.Context) (map[int64]string, error) {
 	out := map[int64]string{}
 	for _, s := range srcs {
 		out[s.ID] = s.Self
+	}
+	return out, nil
+}
+
+// sourcePlatforms maps each source ID to its platform name.
+func (v *Vault) sourcePlatforms(ctx context.Context) (map[int64]string, error) {
+	srcs, err := v.Sources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]string{}
+	for _, s := range srcs {
+		out[s.ID] = s.Platform
 	}
 	return out, nil
 }

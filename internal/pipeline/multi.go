@@ -1,32 +1,35 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
 	"github.com/soundadam/chatvault/internal/wechat"
 )
 
-// AccountReport is one account's part of a sync: what its decrypt, merge
+// AccountReport is one source's part of a sync: what its decrypt, merge
 // and media stages did.
 type AccountReport struct {
-	Account string // the account directory's name, its source in the vault
-	Self    string // the account's own username
-	Changed []string
-	Failed  []string
-	Added   int
-	Revised int
-	Media   MediaReport
-	Err     error // why the account's part did not finish; nil if it did
+	Platform string // "wechat", "qq", ...
+	Account  string // the account directory's name, its source in the vault
+	Self     string // the account's own username
+	Changed  []string
+	Failed   []string
+	Added    int
+	Revised  int
+	Media    MediaReport
+	Err      error // why the account's part did not finish; nil if it did
 }
 
 // FailedEssential are the account's failed databases sync reads from.
-func (r *AccountReport) FailedEssential() []string { return failedEssential(r.Failed) }
+func (r *AccountReport) FailedEssential() []string { return failedEssentialFor(r.Platform, r.Failed) }
 
 // FailedAuxiliary are the account's failed databases sync does not read.
-func (r *AccountReport) FailedAuxiliary() []string { return failedAuxiliary(r.Failed) }
+func (r *AccountReport) FailedAuxiliary() []string { return failedAuxiliaryFor(r.Platform, r.Failed) }
 
 // total sums the accounts' parts up into r's own fields.
 func (r *Report) total() {
@@ -56,33 +59,90 @@ func (m *MediaReport) add(o MediaReport) {
 	m.Errors += o.Errors
 }
 
-// NoKeysError means several WeChat accounts are on this Mac and none has
-// keys in the vault, so a sync cannot tell which to take. It wraps ErrNoKeys.
+// NoKeysError means several local accounts exist and none has keys in the
+// vault, so a sync cannot tell which to take. It wraps ErrNoKeys.
 type NoKeysError struct {
 	Accounts []string // the local accounts, most recently used first
 }
 
 func (e *NoKeysError) Error() string {
-	return fmt.Sprintf("found %d WeChat accounts (%s) and none has database keys yet; "+
+	return fmt.Sprintf("found %d accounts (%s) and none has database keys yet; "+
 		"set each one to sync up with `chatvault keys extract --account <id>` "+
-		"(or `chatvault keys import --account <id> keys.json`), e.g. --account %s",
+		"(or `chatvault keys import --account <id> <keyfile>`), e.g. --account %s",
 		len(e.Accounts), strings.Join(e.Accounts, ", "), e.Accounts[0])
 }
 
 func (e *NoKeysError) Unwrap() error { return ErrNoKeys }
 
-// HasKeys reports whether keys for acct are in the vault: whether sync is
-// set up for it.
+// HasKeys reports whether keys for a WeChat account are in the vault.
 func HasKeys(v *vault.Vault, acct wechat.Account) bool {
 	_, err := os.Stat(KeysPath(v, acct))
 	return err == nil
 }
 
-// SyncAccounts picks the accounts a sync covers. A name (directory name,
-// username or path) picks that account alone. Without one it takes every
-// local account with keys, most recently used first; with none keyed, the
-// only local account, which, if needKeys, fails with ErrNoKeys; with none
-// keyed among several, a *NoKeysError naming them.
+// HasKeysFor reports whether keys for acct are in the vault.
+func HasKeysFor(v *vault.Vault, acct source.Account) bool {
+	d, ok := source.Get(acct.Platform)
+	if !ok {
+		return false
+	}
+	return d.HasKeys(v, acct)
+}
+
+// SyncSources picks the local sources a sync covers across all registered
+// platforms (or only platform when non-empty). A name (directory ID, username,
+// path, or "<platform>:<account>") picks that source alone. Without one it
+// takes every local source with keys, most recently active first.
+func SyncSources(v *vault.Vault, platform, name string, needKeys bool) ([]source.Account, error) {
+	if name != "" {
+		_, a, err := source.FindAccount(platform, name)
+		if err != nil {
+			return nil, err
+		}
+		return []source.Account{a}, nil
+	}
+	all, errs := source.DiscoverAll(platform)
+	if len(all) == 0 {
+		if platform != "" {
+			if err := errs[platform]; err != nil {
+				return nil, err
+			}
+		}
+		if err := errs["wechat"]; err != nil {
+			return nil, err
+		}
+		var joined []error
+		for _, err := range errs {
+			joined = append(joined, err)
+		}
+		if len(joined) > 0 {
+			return nil, errors.Join(joined...)
+		}
+		return nil, errors.New("no local messaging accounts found")
+	}
+	var out []source.Account
+	for _, a := range all {
+		if HasKeysFor(v, a) {
+			out = append(out, a)
+		}
+	}
+	switch {
+	case len(out) > 0:
+		return out, nil
+	case len(all) == 1 && needKeys:
+		return nil, fmt.Errorf("%s: %w", all[0].ID, ErrNoKeys)
+	case len(all) == 1:
+		return all, nil
+	}
+	ids := make([]string, len(all))
+	for i, a := range all {
+		ids[i] = a.ID
+	}
+	return nil, &NoKeysError{Accounts: ids}
+}
+
+// SyncAccounts picks the WeChat accounts a sync covers (kept for WeChat callers
+// and existing multi-account tests).
 func SyncAccounts(v *vault.Vault, name string, needKeys bool) ([]wechat.Account, error) {
 	return pickAccounts(wechat.Root(), name, func(a wechat.Account) bool { return HasKeys(v, a) }, needKeys)
 }
