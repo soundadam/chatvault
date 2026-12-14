@@ -7,7 +7,6 @@
 package export
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -23,208 +21,6 @@ import (
 	"github.com/soundadam/chatvault/internal/parse"
 	"github.com/soundadam/chatvault/internal/vault"
 )
-
-// Formats are the file formats a target can write: md and txt for people,
-// jsonl and json for tools.
-var Formats = []string{"md", "txt", "jsonl", "json"}
-
-// Config is a target's settings; changing any of them rebuilds the target.
-// Layout and MediaMode keep their defaults empty, so a config saved before
-// either existed reads the same.
-type Config struct {
-	Format string `json:"format"`
-	// Hidden includes chats the user hid.
-	Hidden bool `json:"hidden,omitempty"`
-	// Kinds limits chats to these kinds (direct, group, ...); empty is all.
-	Kinds []string `json:"kinds,omitempty"`
-	// Voice is what voice notes link to: empty or orig for the archived
-	// recording, else a playable copy in that format (see VoiceFormats).
-	Voice string `json:"voice,omitempty"`
-	// MediaMode is how files link attachments: relative (empty), clone or
-	// none; see MediaModes.
-	MediaMode string `json:"media_mode,omitempty"`
-	// Accounts limits chats to these accounts, each a source's account
-	// directory ID or self username; empty is every account.
-	Accounts []string `json:"accounts,omitempty"`
-	// Platforms limits chats to these platforms (wechat, qq, ...); empty is
-	// every platform.
-	Platforms []string `json:"platforms,omitempty"`
-	// Layout is how chat folders are filed: tiered (empty, the default),
-	// <platform>/<account>/<kind>/<folder>/<chat>, or flat,
-	// <folder>/<chat>; see Layouts.
-	Layout string `json:"layout,omitempty"`
-}
-
-// Layouts: how a target files its chats' folders.
-const (
-	// LayoutTiered files each chat under <platform>/<account>/<kind>/, then
-	// the user's folder, if any, then the chat. Platform and account are
-	// always there, so adding an account or a platform moves nothing.
-	LayoutTiered = "tiered"
-	// LayoutFlat files each chat under the user's folder, if any, then the
-	// chat, as before tiered layouts; the same chat ID in two sources gets
-	// the source number added.
-	LayoutFlat = "flat"
-)
-
-// Layouts are the values Config.Layout takes; empty is tiered.
-var Layouts = []string{LayoutTiered, LayoutFlat}
-
-// kindDirs are the chat kinds a tiered layout has a folder for; any other
-// kind is filed under other.
-var kindDirs = []string{"direct", "group", "official", "openim", "system", "other"}
-
-var platformName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-
-// Target is a named export.
-type Target struct {
-	Name   string
-	Dir    string
-	Config Config
-	RunID  int64
-	Parser int // the WeChat parser version, as before per-platform versions
-	// ParserVersions is each platform's parser version when the target was
-	// last written (exports.parser_versions); nil until a run records it.
-	ParserVersions map[string]int
-	PrefsAt        int64
-	MediaAt        int64
-	Updated        int64
-}
-
-// Targets lists the vault's export targets.
-func Targets(ctx context.Context, v *vault.Vault) ([]Target, error) {
-	rows, err := v.DB.QueryContext(ctx, `SELECT name, dir, config, run_id, parser, coalesce(parser_versions, ''),
-		prefs_at, media_at, coalesce(updated_at, 0) FROM exports ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Target
-	for rows.Next() {
-		var t Target
-		var cfg, pv string
-		if err := rows.Scan(&t.Name, &t.Dir, &cfg, &t.RunID, &t.Parser, &pv, &t.PrefsAt, &t.MediaAt, &t.Updated); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(cfg), &t.Config); err != nil {
-			return nil, fmt.Errorf("export %s: %w", t.Name, err)
-		}
-		if pv != "" {
-			if err := json.Unmarshal([]byte(pv), &t.ParserVersions); err != nil {
-				return nil, fmt.Errorf("export %s: parser versions: %w", t.Name, err)
-			}
-		}
-		if !filepath.IsAbs(t.Dir) {
-			t.Dir = filepath.Join(v.Dir, t.Dir)
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-// Save creates or changes a target. A change of directory or config resets
-// it, so the next export rebuilds it whole. A directory inside the vault is
-// stored relative to it, so the vault can be moved.
-func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) error {
-	if !slices.Contains(Formats, cfg.Format) {
-		return fmt.Errorf("unknown format %q (have %s)", cfg.Format, strings.Join(Formats, ", "))
-	}
-	if name == "" || strings.ContainsAny(name, `/\`) {
-		return fmt.Errorf("bad export name %q", name)
-	}
-	if cfg.Voice == "orig" {
-		cfg.Voice = ""
-	}
-	if cfg.Voice != "" && !slices.Contains(VoiceFormats, cfg.Voice) {
-		return fmt.Errorf("unknown voice format %q (have %s)", cfg.Voice, strings.Join(VoiceFormats, ", "))
-	}
-	if cfg.MediaMode == MediaRelative {
-		cfg.MediaMode = "" // the default, so older configs stay equal
-	}
-	if cfg.MediaMode != "" && !slices.Contains(MediaModes, cfg.MediaMode) {
-		return fmt.Errorf("unknown media mode %q (have %s)", cfg.MediaMode, strings.Join(MediaModes, ", "))
-	}
-	if cfg.Layout == LayoutTiered {
-		cfg.Layout = "" // the default, so older configs stay equal
-	}
-	if cfg.Layout != "" && !slices.Contains(Layouts, cfg.Layout) {
-		return fmt.Errorf("unknown layout %q (have %s)", cfg.Layout, strings.Join(Layouts, ", "))
-	}
-	var platforms []string
-	for _, p := range cfg.Platforms {
-		if p = strings.ToLower(strings.TrimSpace(p)); p == "" {
-			continue
-		}
-		if !platformName.MatchString(p) {
-			return fmt.Errorf("bad platform %q", p)
-		}
-		platforms = append(platforms, p)
-	}
-	slices.Sort(platforms)
-	cfg.Platforms = slices.Compact(platforms)
-	if dir == "" {
-		dir = filepath.Join(v.Dir, "export", name)
-	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	if rel, err := filepath.Rel(v.Dir, dir); err == nil && filepath.IsLocal(rel) {
-		dir = rel
-	}
-	slices.Sort(cfg.Kinds)
-	slices.Sort(cfg.Accounts)
-	cfg.Accounts = slices.Compact(cfg.Accounts)
-	b, _ := json.Marshal(cfg)
-	_, err = v.DB.ExecContext(ctx, `INSERT INTO exports (name, format, dir, config) VALUES (?, ?, ?, ?)
-		ON CONFLICT (name) DO UPDATE SET format = excluded.format, dir = excluded.dir, config = excluded.config,
-		run_id = CASE WHEN dir = excluded.dir AND config = excluded.config THEN run_id ELSE 0 END`,
-		name, cfg.Format, dir, string(b))
-	return err
-}
-
-// Rebuild makes the next run of target name rewrite every file, as after
-// installing the tools a playable voice copy needs.
-func Rebuild(ctx context.Context, v *vault.Vault, name string) error {
-	res, err := v.DB.ExecContext(ctx, "UPDATE exports SET run_id = 0 WHERE name = ?", name)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("no export named %q", name)
-	}
-	return nil
-}
-
-// Remove forgets a target, and deletes its files if asked.
-func Remove(ctx context.Context, v *vault.Vault, name string, files bool) error {
-	ts, err := Targets(ctx, v)
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(ts, func(t Target) bool { return t.Name == name })
-	if i < 0 {
-		return fmt.Errorf("no export named %q", name)
-	}
-	if files {
-		paths, err := filesOf(ctx, v, name)
-		if err != nil {
-			return err
-		}
-		for p := range paths {
-			os.Remove(filepath.Join(ts[i].Dir, p))
-		}
-		if _, err := pruneAssets(ts[i].Dir, nil); err != nil {
-			return err
-		}
-		removeEmptyDirs(ts[i].Dir)
-	}
-	if _, err := v.DB.ExecContext(ctx, "DELETE FROM export_files WHERE export = ?", name); err != nil {
-		return err
-	}
-	_, err = v.DB.ExecContext(ctx, "DELETE FROM exports WHERE name = ?", name)
-	return err
-}
 
 // Result says what one export did.
 type Result struct {
@@ -686,70 +482,6 @@ func changedMonths(ctx context.Context, v *vault.Vault, run, mediaAt int64) (map
 	return out, rows.Err()
 }
 
-// chatPaths gives each chat a directory, unique among all chats: in a tiered
-// layout platform/account/kind/folder/username, in a flat one
-// folder/username. The username never changes, unlike the chat's name, so a
-// chat's files stay put when it is renamed; chats.json and each file's title
-// give the name. Chats that would share a directory (in a flat layout, the
-// same username in two sources) get the source ID added.
-func chatPaths(chats []vault.Chat, layout string) map[string]string {
-	sorted := make([]*vault.Chat, len(chats))
-	for i := range chats {
-		sorted[i] = &chats[i]
-	}
-	slices.SortFunc(sorted, func(a, b *vault.Chat) int {
-		if a.SourceID != b.SourceID {
-			return int(a.SourceID - b.SourceID)
-		}
-		return strings.Compare(a.Chat, b.Chat)
-	})
-	byName := map[string][]*vault.Chat{}
-	for _, c := range sorted {
-		p := chatDir(c, layout)
-		byName[strings.ToLower(p)] = append(byName[strings.ToLower(p)], c)
-	}
-	out := map[string]string{}
-	for _, cs := range byName {
-		for i, c := range cs {
-			p := chatDir(c, layout)
-			if i > 0 || len(cs) > 1 {
-				p += fmt.Sprintf(" (%d)", c.SourceID)
-			}
-			out[key(c.SourceID, c.Chat)] = p
-		}
-	}
-	return out
-}
-
-func chatDir(c *vault.Chat, layout string) string {
-	var parts []string
-	if layout != LayoutFlat {
-		parts = append(parts, Clean(platformOf(c)), Clean(c.Account), kindDir(c.Kind))
-	}
-	for _, p := range strings.Split(c.Folder, "/") {
-		if p = Clean(p); p != "" && p != "_" {
-			parts = append(parts, p)
-		}
-	}
-	parts = append(parts, Clean(c.Chat))
-	if strings.EqualFold(parts[0], AssetsDir) {
-		parts[0] += "_" // _assets/ holds clone mode's attachments
-	}
-	return filepath.Join(parts...)
-}
-
-// platformOf is the chat's platform; a chat without one is WeChat's, the
-// only platform before there were several.
-func platformOf(c *vault.Chat) string { return cmp.Or(c.Platform, "wechat") }
-
-// kindDir is the tiered layout's folder for a chat kind.
-func kindDir(kind string) string {
-	if slices.Contains(kindDirs, kind) {
-		return kind
-	}
-	return "other"
-}
-
 // parserVersions is the current parser version of each platform with chats.
 func parserVersions(chats []vault.Chat) map[string]int {
 	out := map[string]int{}
@@ -760,40 +492,6 @@ func parserVersions(chats []vault.Chat) map[string]int {
 		}
 	}
 	return out
-}
-
-// Clean makes s safe as one path element.
-func Clean(s string) string {
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case r < 0x20, r == 0x7f:
-			return -1
-		case strings.ContainsRune(`/\:*?"<>|`, r):
-			return '_'
-		}
-		return r
-	}, s)
-	s = strings.TrimSpace(strings.Trim(s, ". "))
-	if r := []rune(s); len(r) > 80 {
-		s = string(r[:80])
-	}
-	if s == "" {
-		return "_"
-	}
-	return s
-}
-
-func removeEmptyDirs(root string) {
-	var dirs []string
-	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.IsDir() && p != root {
-			dirs = append(dirs, p)
-		}
-		return nil
-	})
-	for _, d := range slices.Backward(dirs) {
-		os.Remove(d) // fails, as wanted, unless empty
-	}
 }
 
 // writeFile writes one chat-month and returns how many messages it holds.
@@ -838,52 +536,6 @@ func senderName(sender string, names map[string]string, self string, c *vault.Ch
 		return names[sender]
 	}
 	return sender
-}
-
-type indexEntry struct {
-	Chat     string `json:"chat"`
-	Source   int64  `json:"source"`
-	Platform string `json:"platform,omitempty"`
-	Account  string `json:"account,omitempty"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Folder   string `json:"folder,omitempty"`
-	Path     string `json:"path"`
-	Messages int    `json:"messages"`
-	First    string `json:"first,omitempty"`
-	Last     string `json:"last,omitempty"`
-}
-
-// writeIndex writes chats.json, a list of the exported chats and where
-// their files are.
-func writeIndex(ctx context.Context, v *vault.Vault, t Target, chats []vault.Chat, paths map[string]string, include func(*vault.Chat) bool) error {
-	var idx []indexEntry
-	for i := range chats {
-		c := &chats[i]
-		if !include(c) {
-			continue
-		}
-		e := indexEntry{Chat: c.Chat, Source: c.SourceID, Platform: platformOf(c), Account: c.Account,
-			Name: c.Name(), Kind: c.Kind, Folder: c.Folder,
-			Path: filepath.ToSlash(paths[key(c.SourceID, c.Chat)]), Messages: c.Count}
-		if c.First > 0 {
-			e.First = time.Unix(c.First, 0).Format(time.RFC3339)
-			e.Last = time.Unix(c.Last, 0).Format(time.RFC3339)
-		}
-		idx = append(idx, e)
-	}
-	b, err := json.MarshalIndent(idx, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(t.Dir, 0o755); err != nil {
-		return err
-	}
-	p := filepath.Join(t.Dir, "chats.json")
-	if err := os.WriteFile(p+".tmp", append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
 }
 
 // keptAssets lists what a clone-mode target links under _assets/: every
