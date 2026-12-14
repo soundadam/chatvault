@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
@@ -26,7 +28,8 @@ func (app *App) newSyncCommand() *cobra.Command {
 		Short: "Copy, decrypt, merge, parse and export what is new",
 		Long: `sync brings the vault and its exports up to date with WeChat. Databases
 that have not changed since the last sync are skipped, as are messages the
-vault already has; exports rewrite only the months that gained messages.
+vault already has; exports rewrite only the months that gained messages, and
+backup targets get a new copy of the vault only if it changed.
 
 WeChat can stay open: sync copies its databases (instantly on APFS) and
 works on the copies.`,
@@ -48,6 +51,7 @@ works on the copies.`,
 	}
 	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username (default: the most recently used)")
 	cmd.Flags().BoolVar(&opt.NoExport, "no-export", false, "stop after parsing; leave exports as they are")
+	cmd.Flags().BoolVar(&opt.NoBackup, "no-backup", false, "do not run the backup targets")
 	return cmd
 }
 
@@ -95,6 +99,32 @@ func printReport(w io.Writer, r *pipeline.Report) {
 	fmt.Fprintf(w, "merge     %d new, %d revised (%s)\n", r.Added, r.Revised, d(pipeline.StageMerge))
 	fmt.Fprintf(w, "parse     %d (%s)\n", r.Parsed, d(pipeline.StageParse))
 	printExports(w, r.Exports)
+	printBackups(w, r.Backups)
+}
+
+func printBackups(w io.Writer, rs []backup.Result) {
+	for _, b := range rs {
+		what := "up to date"
+		if !b.Skipped {
+			what = fmt.Sprintf("%s, %s", filepath.Base(b.File), humanSize(b.Size))
+			if b.Pruned > 0 {
+				what += fmt.Sprintf(", %d older removed", b.Pruned)
+			}
+		}
+		fmt.Fprintf(w, "backup    %s: %s (%s)\n", b.Target, what, b.Took.Round(time.Millisecond))
+	}
+}
+
+func humanSize(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 func printExports(w io.Writer, rs []export.Result) {
@@ -149,6 +179,17 @@ func (app *App) status(ctx context.Context) error {
 	}
 	for _, t := range ts {
 		fmt.Fprintf(app.Out, "export    %s → %s\n", t.Name, t.Dir)
+	}
+	bs, err := backup.Targets(ctx, v)
+	if err != nil {
+		return err
+	}
+	for _, b := range bs {
+		last := "never"
+		if b.Updated > 0 {
+			last = time.Unix(b.Updated, 0).Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(app.Out, "backup    %s → %s (last %s)\n", b.Name, b.Dir, last)
 	}
 	return nil
 }

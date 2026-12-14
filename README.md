@@ -93,9 +93,32 @@ chatvault export                         # 只重写有变化的文件
 
 时间按本机时区写入导出文件。
 
+## 备份
+
+vault 只增不减，丢了就补不回来，建议至少放一份在别的盘或云端。备份目标可以是任何目录，
+包括 Google Drive 桌面版同步的目录（`~/Library/CloudStorage/GoogleDrive-<账号>/My Drive/...`）：
+
+```bash
+# 生成加密用的密钥；这个文件要留在本机或密码管理器里，不能放进备份目录
+chatvault backup keygen ~/.config/chatvault/backup.key
+
+chatvault backup add gdrive \
+  --dir "~/Library/CloudStorage/GoogleDrive-<账号>/My Drive/ChatVault" \
+  --recipients-file ~/.config/chatvault/backup.key --keep 10
+chatvault backup add nas --dir /Volumes/backup/ChatVault --plain   # 不加密要显式写 --plain
+
+chatvault backup              # 立即备份所有目标；之后每次 sync 也会备份（--no-backup 跳过）
+chatvault backup list
+chatvault backup restore vault-20261214T101130Z.sqlite.zst.age \
+  --to ~/restore --identity ~/.config/chatvault/backup.key
+```
+
+每份是 vault 的完整快照（`VACUUM INTO`，zstd 压缩，可选 age 加密），旁边有一个 `.sha256`。vault 没变就不写新的一份，
+超过 `--keep` 份时删掉最旧的。目标目录不存在（比如移动硬盘没插）时报错，不会写到本地同名路径。
+
 ## 安全
 
-密钥和解密副本只在本机，`keys.json` 与 `state.json` 权限 0600；程序不会打印密钥。不要把 vault 目录放进同步盘或仓库。
+密钥和解密副本只在本机，`keys.json` 与 `state.json` 权限 0600；程序不会打印密钥。不要把 vault 目录本身放进同步盘或仓库（SQLite 正在写时被同步会损坏）；要放云端，用上面的 `chatvault backup`，最好加密。
 
 ## 许可
 

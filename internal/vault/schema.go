@@ -137,4 +137,17 @@ CREATE TABLE export_files (
 );
 CREATE INDEX export_files_chat ON export_files (export, source_id, chat, month);
 `,
+	// 2: backup targets.
+	`
+-- Backup targets: a directory that gets a compressed (and, with recipients,
+-- age-encrypted) copy of vault.sqlite whenever the vault changed.
+CREATE TABLE backups (
+    name       TEXT PRIMARY KEY,
+    dir        TEXT NOT NULL,
+    config     TEXT NOT NULL,        -- JSON: recipients, keep
+    state      TEXT NOT NULL DEFAULT '',  -- what the vault held at the last backup
+    last_file  TEXT,
+    updated_at INTEGER
+);
+`,
 }

@@ -361,7 +361,13 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.setStatus("sync: "+msg.err.Error(), true)
 		} else if r := msg.rep; r != nil {
-			m.setStatus(fmt.Sprintf("synced: %d new, %d revised, %d databases changed", r.Added, r.Revised, len(r.Changed)), false)
+			status := fmt.Sprintf("synced: %d new, %d revised, %d databases changed", r.Added, r.Revised, len(r.Changed))
+			for _, b := range r.Backups {
+				if !b.Skipped {
+					status += ", backed up to " + b.Target
+				}
+			}
+			m.setStatus(status, false)
 		}
 		return m, tea.Batch(cmd, m.load())
 	case tea.KeyPressMsg:
