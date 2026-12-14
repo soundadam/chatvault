@@ -313,17 +313,9 @@ func (v *Vault) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 		}
 	}
 	for i := range hits {
-		h := &hits[i]
-		h.Snippet = SearchSnippet(h.Text, terms, 80)
-		if len(terms) > 0 && len(MatchSpans(h.Snippet, terms)) == 0 {
-			// The match is in a filename.
-			for _, f := range h.AttachmentFilenames {
-				if len(MatchSpans(f, terms)) > 0 {
-					h.Snippet = SearchSnippet(h.Text, nil, 60) + " [" + f + "]"
-					break
-				}
-			}
-		}
+		// The text around the first match; a match in a filename is in
+		// AttachmentFilenames.
+		hits[i].Snippet = SearchSnippet(hits[i].Text, terms, 80)
 	}
 	return hits, nil
 }

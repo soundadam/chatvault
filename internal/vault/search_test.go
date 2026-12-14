@@ -183,8 +183,8 @@ func TestSearchTermsAndFilters(t *testing.T) {
 	if hits, _ := v.Search(ctx, SearchQuery{Query: "final.pdf", HasMedia: true}); !slices.Equal(hitIDs(hits), []int64{fileID}) {
 		t.Fatalf("new filename: %v", hitIDs(hits))
 	}
-	if hits, _ := v.Search(ctx, SearchQuery{Query: "final.pdf"}); !strings.Contains(hits[0].Snippet, "[final.pdf]") {
-		t.Fatalf("filename snippet %q", hits[0].Snippet)
+	if hits, _ := v.Search(ctx, SearchQuery{Query: "final.pdf"}); hits[0].Snippet != "[文件] 季度总结" {
+		t.Fatalf("filename hit's snippet %q", hits[0].Snippet)
 	}
 
 	// Reparsing (a parser bump) replaces index rows, never doubles them.
