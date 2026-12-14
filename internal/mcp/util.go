@@ -17,6 +17,7 @@ const (
 	maxMaxChars     = 4000 // the most max_chars may ask for
 	maxDataBytes    = 2000 // a message's data JSON larger than this is left out
 	maxSharedGroups = 10   // shared groups listed per contact
+	maxFormerNames  = 10   // former names listed per contact
 )
 
 // clampLimit is n within 1..maxLimit, def when n is not positive.

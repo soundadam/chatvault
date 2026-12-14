@@ -77,7 +77,7 @@ func (s *Server) sourceMap(ctx context.Context) (map[int64]vault.Source, error) 
 // ---- find_contacts ----
 
 type findContactsIn struct {
-	Query               string `json:"query,omitempty" jsonschema:"text to find (case-insensitive substring) in alias, remark, nickname, contact name, WeChat/QQ ID, username, tags, note or folder; empty lists the most active"`
+	Query               string `json:"query,omitempty" jsonschema:"text to find (case-insensitive substring) in alias, remark, nickname, contact name, WeChat/QQ ID, username, tags, note, folder or a former remark/nickname; empty lists the most active"`
 	SourceID            int64  `json:"source_id,omitempty" jsonschema:"only this account (see list_sources)"`
 	Platform            string `json:"platform,omitempty" jsonschema:"only this platform: wechat or qq"`
 	Account             string `json:"account,omitempty" jsonschema:"only this account, by its account name"`
@@ -125,7 +125,8 @@ type contactOut struct {
 	GroupMessages    int              `json:"group_messages"`
 	First            string           `json:"first,omitempty"`
 	Last             string           `json:"last,omitempty"`
-	MatchedFields    []string         `json:"matched_fields,omitempty"`
+	FormerNames      []string         `json:"former_names,omitempty" jsonschema:"earlier remarks and nicknames the platform showed for this person, newest first (at most 10)"`
+	MatchedFields    []string         `json:"matched_fields,omitempty" jsonschema:"the fields query matched; former_names when it matched a name the person had before"`
 	SharedGroups     []sharedGroupOut `json:"shared_groups,omitempty" jsonschema:"group chats the person speaks in, most active first (at most 10)"`
 	SharedGroupCount int              `json:"shared_group_count,omitempty"`
 	AlsoAs           []identityRef    `json:"also_as,omitempty" jsonschema:"possibly the same person under another username or account"`
@@ -163,11 +164,18 @@ func (s *Server) findContacts(ctx context.Context, _ *sdk.CallToolRequest, in fi
 	if err != nil {
 		return nil, out, err
 	}
+	former, err := s.v.NameHistory(ctx)
+	if err != nil {
+		return nil, out, err
+	}
 	q := strings.ToLower(strings.TrimSpace(in.Query))
 	type match struct {
 		c      *vault.Contact
 		fields []string
 		exact  bool
+		// formerOnly: only a former name matched; these come after every
+		// match on a current field, so earlier pages stay as they were.
+		formerOnly bool
 	}
 	var found []match
 	for i := range all {
@@ -198,22 +206,30 @@ func (s *Server) findContacts(ctx context.Context, _ *sdk.CallToolRequest, in fi
 					m.exact = true
 				}
 			}
+			if slices.ContainsFunc(former[vault.PrefID{SourceID: c.SourceID, Chat: c.Username}], func(n string) bool {
+				return strings.Contains(strings.ToLower(n), q)
+			}) {
+				m.formerOnly = len(m.fields) == 0
+				m.fields = append(m.fields, "former_names")
+			}
 			if len(m.fields) == 0 {
 				continue
 			}
 		}
 		found = append(found, m)
 	}
-	// Exact matches first; otherwise ContactList's order (most active first).
-	slices.SortStableFunc(found, func(a, b match) int {
+	// Exact matches first, matches on former names only last; otherwise
+	// ContactList's order (most active first).
+	rank := func(m match) int {
 		switch {
-		case a.exact == b.exact:
+		case m.exact:
 			return 0
-		case a.exact:
-			return -1
+		case m.formerOnly:
+			return 2
 		}
 		return 1
-	})
+	}
+	slices.SortStableFunc(found, func(a, b match) int { return rank(a) - rank(b) })
 	out.Total = len(found)
 	start := min(max(in.Offset, 0), len(found))
 	end := min(start+limit, len(found))
@@ -248,7 +264,10 @@ func (s *Server) findContacts(ctx context.Context, _ *sdk.CallToolRequest, in fi
 			DirectMessages: c.DirectMessages, GroupMessages: c.GroupMessages,
 			First: iso(c.First), Last: iso(c.Last), MatchedFields: m.fields,
 		}
-		gs := groups[vault.PrefID{SourceID: c.SourceID, Chat: c.Username}]
+		id := vault.PrefID{SourceID: c.SourceID, Chat: c.Username}
+		fn := former[id]
+		co.FormerNames = fn[:min(len(fn), maxFormerNames)]
+		gs := groups[id]
 		co.SharedGroupCount = len(gs)
 		for _, g := range gs[:min(len(gs), maxSharedGroups)] {
 			co.SharedGroups = append(co.SharedGroups, sharedGroupOut{

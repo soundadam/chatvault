@@ -33,6 +33,21 @@ than internal base tables. Columns in these views are additive-only:
 - **`v_messages`**: `id, source_id, platform, account, chat, chat_kind, time, sender, sender_name, kind, text, data, recalled`
 - **`v_attachments`**: `id, message_id, source_id, platform, account, chat, role, variant, status, filename, ext, size, rel_path, sha256`
 
+Read-only readers inside chatvault, such as `chatvault mcp`, use the query
+methods on `*vault.Vault`
+(`ListChats`, `FindChats`, `MessageByID`, `MessagesAround`,
+`MessagesInPeriod`, `LatestMessages`, `RecalledMessages`,
+`AttachmentsForMessages`, `AttachmentDetails`, `UserVersion`) instead of
+writing SQL; they read the views above, so they work on a vault opened with
+`OpenReadOnly`. `chatvault mcp` holds no SQL of its own.
+
+A contact's **former names** (earlier remarks and nicknames, newest first,
+without the current ones) have no view, since adding one would take a schema
+migration. `Vault.FormerNames` (one contact) and `Vault.NameHistory` (all)
+derive them read-only from `contact_history`: WeChat's `remark` and
+`nick_name`, QQ's `remark` and `nick`, and a QQ group's `name`. The MCP
+`find_contacts` tool searches and returns them as `former_names`.
+
 Secrets (`keys.json`, database page keys) are **never** stored in
 `vault.sqlite`; they live strictly inside `sources/<platform>/<account>/` with
 `0600` permissions.

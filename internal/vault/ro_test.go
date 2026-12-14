@@ -9,7 +9,7 @@ import (
 )
 
 // seedReadOnly is seedContacts plus prefs, a chat with ties in time, an
-// attachment, a recalled message, renamed contacts, and the
+// attachment, a recalled message, renamed contacts (WeChat and QQ), and the
 // vault reopened with OpenReadOnly. ids maps (source, server_id) to message
 // ids.
 func seedReadOnly(t *testing.T) (*contactSeed, *Vault, map[[2]int64]int64) {
@@ -38,6 +38,19 @@ func seedReadOnly(t *testing.T) (*contactSeed, *Vault, map[[2]int64]int64) {
 	sub := "work"
 	must(s.v.SetPref(ctx, s.src.ID, "room1@chatroom", Pref{Folder: &sub}))
 	must(s.v.SetPref(ctx, s.src.ID, "wxid_dave", Pref{Hidden: &hidden}))
+
+	// A QQ account whose friend changed nickname and group its name.
+	qq, err := s.v.EnsureSource(ctx, "qq", "10001", "10001")
+	must(err)
+	q := &contactSeed{v: s.v, src: qq}
+	qqPerson := func(nick string) UpstreamContact {
+		return UpstreamContact{Username: "c2c:20002", Nickname: nick, Raw: map[string]any{"uin": "20002", "nick": nick}}
+	}
+	qqGroup := func(name string) UpstreamContact {
+		return UpstreamContact{Username: "group:300", Nickname: name, Raw: map[string]any{"group_code": "300", "name": name}}
+	}
+	q.run(t, []UpstreamContact{qqPerson("小明"), qqGroup("老群名")}, nil)
+	q.run(t, []UpstreamContact{qqPerson("明明"), qqGroup("新群名")}, nil)
 
 	ids := map[[2]int64]int64{}
 	rows, err := s.v.DB.Query("SELECT source_id, server_id, id FROM messages")
@@ -269,5 +282,41 @@ func TestReadOnlyAttachments(t *testing.T) {
 	}
 	if ds, _ = ro.AttachmentDetails(ctx, AttachmentFilter{}); ds != nil {
 		t.Fatalf("empty filter = %+v", ds)
+	}
+}
+
+func TestReadOnlyFormerNames(t *testing.T) {
+	s, ro, _ := seedReadOnly(t)
+	ctx := context.Background()
+	qq, err := ro.Sources(ctx)
+	if err != nil || len(qq) != 2 {
+		t.Fatalf("sources = %v, %v", qq, err)
+	}
+	for _, c := range []struct {
+		src  int64
+		user string
+		want []string
+	}{
+		{s.src.ID, "wxid_alice", []string{"AliceR", "AliceNick"}},
+		{s.src.ID, "wxid_lurker", []string{"Lurky"}},
+		{s.src.ID, "wxid_bob", nil},
+		{s.src.ID, "nobody", nil},
+		{qq[1].ID, "c2c:20002", []string{"小明"}},
+		{qq[1].ID, "group:300", []string{"老群名"}},
+	} {
+		got, err := ro.FormerNames(ctx, c.src, c.user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("FormerNames(%s) = %q, want %q", c.user, got, c.want)
+		}
+	}
+	all, err := ro.NameHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := all[PrefID{s.src.ID, "wxid_alice"}]; !slices.Equal(got, []string{"AliceR", "AliceNick"}) {
+		t.Fatalf("NameHistory alice = %q", got)
 	}
 }

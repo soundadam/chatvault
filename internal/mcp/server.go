@@ -24,7 +24,7 @@ import (
 const Instructions = `chatvault: read-only access to the user's personal WeChat/QQ message archive (an append-only SQLite vault). Nothing here can change the vault.
 
 How to look things up:
-1. A person is named → call find_contacts first. Confirm who it is (source_id + username), their aliases/remark/nickname, tags and the groups they speak in; one person can have a different username per account or platform, or appear only as a group member.
+1. A person is named → call find_contacts first. Confirm who it is (source_id + username), their aliases/remark/nickname (and former_names: it also finds people by a name they used before), tags and the groups they speak in; one person can have a different username per account or platform, or appear only as a group member.
 2. Call search_messages to find anchor messages (terms are AND-ed substrings; narrow with source_id, chat, sender, since/until, msg_kinds, role).
 3. Call get_messages with around_message_id (+before/after) for the context of an anchor, or month / since+until for a period. Never page through whole chats.
 
@@ -103,8 +103,9 @@ func (s *Server) addTools() {
 	sdk.AddTool(s.srv, &sdk.Tool{
 		Name:  "find_contacts",
 		Title: "Find people and chats",
-		Description: "Finds people, groups and group-only speakers by alias, remark, nickname, contact name, WeChat/QQ ID, username, tag or note. " +
-			"Returns their identity (source_id + username, every name field), activity and the group chats they speak in (shared groups). " +
+		Description: "Finds people, groups and group-only speakers by alias, remark, nickname, contact name, WeChat/QQ ID, username, tag, note, " +
+			"or a remark/nickname they had before (matched_fields: former_names; such matches come last). " +
+			"Returns their identity (source_id + username, every name field, former_names), activity and the group chats they speak in (shared groups). " +
 			"Call it first whenever a person is named, to confirm who is meant before searching. Default limit 20, max 100.",
 		Annotations: readOnly,
 	}, s.findContacts)
