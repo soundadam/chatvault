@@ -355,8 +355,8 @@ func (app *App) newShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return v.Entries(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
-				_, err := fmt.Fprintln(app.Out, formatEntry(e, c, names, src.Self))
+			return v.EntriesWithMedia(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
+				_, err := fmt.Fprintln(app.Out, formatEntry(e, c, names, src.Self, nil))
 				return err
 			})
 		},
@@ -365,7 +365,9 @@ func (app *App) newShowCommand() *cobra.Command {
 	return cmd
 }
 
-func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self string) string {
+// formatEntry is one message on one line, as "01-02 15:04  who: text",
+// followed by a badge per attachment drawn with style (nil: plain text).
+func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self string, style badgeStyle) string {
 	who := e.Sender
 	switch {
 	case e.Sender == "":
@@ -381,6 +383,9 @@ func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self st
 	text := strings.ReplaceAll(e.Text, "\n", " ⏎ ")
 	if e.Kind == "system" || e.Kind == "recall" {
 		return fmt.Sprintf("%s  · %s", t, text)
+	}
+	if b := attachmentBadges(e.Attachments, e.Text, style); b != "" {
+		text += " " + b
 	}
 	if e.Recalled {
 		text += " [已撤回]"

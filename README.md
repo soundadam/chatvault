@@ -74,9 +74,17 @@ chatvault media missing --role file --top 50
 chatvault media sync --rescan --export
 chatvault media sync --upgrade-thumbs --export   # 在微信里点开过原图后，把只存了缩略图的图片升级为原图/高清图（只升不降）
 
-# 交互界面：浏览、过滤、改别名/文件夹、隐藏、同步
+# 交互界面：浏览、过滤、改别名/文件夹、隐藏、同步、打开附件
 chatvault            # 在终端里直接运行即可，等同 chatvault ui
 ```
+
+交互界面里，列表第二行是媒体概况（已归档多少、多大，几个待解码、几个缺失）；同步时进度行会显示
+`media 1200/5000 (24%)` 这样的媒体进度，完成后的状态行附上本次归档、待解码与缺失的数目。
+聊天页和 `chatvault show` 在带附件的消息后面加一个标记：已归档的写格式或文件名与大小（图片写 HD / std / thumb），
+如 `[pdf · 1.2 MB]`；还没归档的写 `pending`（在磁盘上但还没解码）或 `missing`（微信本地没有），界面里显示为灰色。
+聊天页按 `tab` / `shift+tab` 在本月带附件的消息间移动并高亮，`enter` 用默认应用打开附件（macOS 上是 `open`），
+`O` 在 Finder 里显示它，`esc` 取消选择；缺失或待解码的附件会提示怎么补。任一页按 `M` 相当于
+`chatvault media sync --rescan --export`：在微信里下载了旧文件、图片后用它补归档。窄终端下帮助栏只留最要紧的几个键。
 
 整理与导出：
 
