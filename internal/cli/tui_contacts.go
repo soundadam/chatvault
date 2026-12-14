@@ -38,6 +38,9 @@ type contactsScreen struct {
 	editFor   string // alias, folder, tags, note; "" when not editing
 	folderAt  int    // folder completion: index into folders
 	selectKey contactKey
+
+	kf  kindFilter // the scope pills
+	hay []string   // parallel to all: the text / searches
 }
 
 type contactKey struct {
@@ -50,6 +53,9 @@ type (
 		seq      int
 		contacts []vault.Contact
 		folders  []string
+		history  map[vault.PrefID][]string
+		view     vault.ViewFilter
+		hasView  bool
 		err      error
 	}
 	contactDetailMsg struct {
@@ -61,8 +67,9 @@ type (
 
 func newContactsScreen() *contactsScreen {
 	return &contactsScreen{
-		search: newInput("/ ", "name, alias, username, folder, tag or note"),
+		search: newInput("/ ", "words in a name, old name, alias, username, folder, tag or note"),
 		input:  newInput("", ""),
+		kf:     newContactsFilter(),
 	}
 }
 
@@ -78,8 +85,14 @@ func (s *contactsScreen) open(m *uiModel) tea.Cmd {
 		if err != nil {
 			return contactsLoadedMsg{seq: seq, err: err}
 		}
-		folders, err := v.Folders(ctx)
-		return contactsLoadedMsg{seq: seq, contacts: cs, folders: folders, err: err}
+		msg := contactsLoadedMsg{seq: seq, contacts: cs}
+		if msg.folders, msg.err = v.Folders(ctx); msg.err == nil {
+			msg.history, msg.err = v.NameHistory(ctx)
+		}
+		if msg.err == nil {
+			msg.view, msg.hasView, msg.err = v.ViewFilter(ctx, vault.ViewContacts)
+		}
+		return msg
 	}
 }
 
@@ -93,6 +106,14 @@ func (s *contactsScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 			s.selectKey = contactKey{c.SourceID, c.Username}
 		}
 		s.all, s.folders, s.err, s.loaded = msg.contacts, msg.folders, msg.err, true
+		s.kf.loadedPref(msg.view, msg.hasView)
+		s.hay = make([]string, len(s.all))
+		for i := range s.all {
+			c := &s.all[i]
+			s.hay[i] = haystack(append([]string{c.Name, c.Alias, c.Username, c.UpstreamName, c.Remark, c.Nickname,
+				c.PlatformID, c.Folder, strings.Join(c.Tags, ","), c.Note},
+				msg.history[vault.PrefID{SourceID: c.SourceID, Chat: c.Username}]...)...)
+		}
 		s.applyFilter()
 		return s.loadDetail(m), true
 	case contactDetailMsg:
@@ -107,8 +128,8 @@ func (s *contactsScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// matchContact reports whether c belongs in view and matches the search.
-func matchContact(c *vault.Contact, view, q string) bool {
+// matchContact reports whether c belongs in view.
+func matchContact(c *vault.Contact, view string) bool {
 	switch view {
 	case "unaliased":
 		if c.Alias != "" || c.Hidden {
@@ -127,17 +148,19 @@ func matchContact(c *vault.Contact, view, q string) bool {
 			return false
 		}
 	}
-	if q == "" {
-		return true
-	}
-	q = strings.ToLower(q)
-	for _, f := range []string{c.Name, c.Alias, c.Username, c.UpstreamName, c.Remark, c.Nickname, c.PlatformID,
-		c.Folder, strings.Join(c.Tags, ","), c.Note} {
-		if strings.Contains(strings.ToLower(f), q) {
-			return true
-		}
-	}
-	return false
+	return true
+}
+
+// inScope reports whether contact i passes the scope pills.
+func (s *contactsScreen) inScope(i int) bool {
+	c := &s.all[i]
+	return s.kf.allows(c.Kind, c.Hidden, c.Messages())
+}
+
+// keep reports whether contact i is in scope, in view and has every
+// search word.
+func (s *contactsScreen) keep(i int, view string, terms []string) bool {
+	return s.inScope(i) && matchContact(&s.all[i], view) && (i >= len(s.hay) || termsMatch(s.hay[i], terms))
 }
 
 func (s *contactsScreen) applyFilter() {
@@ -146,11 +169,11 @@ func (s *contactsScreen) applyFilter() {
 		keep = contactKey{c.SourceID, c.Username}
 	}
 	s.selectKey = contactKey{}
-	q := strings.TrimSpace(s.search.Value())
+	terms := queryTerms(s.search.Value())
 	s.shown, s.cursor = s.shown[:0], 0
 	for i := range s.all {
 		c := &s.all[i]
-		if !matchContact(c, contactViews[s.viewAt], q) {
+		if !s.keep(i, contactViews[s.viewAt], terms) {
 			continue
 		}
 		if (contactKey{c.SourceID, c.Username}) == keep {
@@ -194,8 +217,9 @@ func (s *contactsScreen) split(m *uiModel) split {
 // contactsSplit gives the list room for its row of views and badges.
 func contactsSplit(w int) split { return splitBody(w, 56, 64) }
 
-// contactsHead is how many lines the list pane shows above the contacts.
-const contactsHead = 2
+// contactsHead is how many lines the list pane shows above the contacts:
+// the views, the scope pills and the search or breakdown.
+const contactsHead = 3
 
 func (s *contactsScreen) rows(m *uiModel) int {
 	return max(1, tui.InnerRows(m.bodyHeight())-contactsHead)
@@ -229,6 +253,12 @@ func (s *contactsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		return s.editKey(m, k)
 	case s.searching:
 		return s.searchKey(m, k)
+	case s.kf.focus:
+		if s.kf.handleKey(m, k.String()) {
+			s.applyFilter()
+			return s.loadDetail(m)
+		}
+		return nil
 	}
 	page := max(1, s.rows(m)-1)
 	c := s.selected()
@@ -263,6 +293,8 @@ func (s *contactsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	case "/":
 		s.searching = true
 		return s.search.Focus()
+	case "F":
+		s.kf.focus = true
 	case "n":
 		return s.next(m, 1)
 	case "p":

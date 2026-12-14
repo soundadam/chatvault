@@ -29,7 +29,7 @@ func (s *contactsScreen) view(m *uiModel, w, h int) string {
 // and if that is still too wide only the shown view is named.
 func (s *contactsScreen) viewTabs(m *uiModel, w int) (string, []tui.Hit) {
 	th := m.theme
-	q := strings.TrimSpace(s.search.Value())
+	terms := queryTerms(s.search.Value())
 	labels := func(counts, others bool) []string {
 		out := make([]string, len(contactViews))
 		for i, v := range contactViews {
@@ -40,7 +40,7 @@ func (s *contactsScreen) viewTabs(m *uiModel, w int) (string, []tui.Hit) {
 			if counts || i == s.viewAt {
 				n := 0
 				for j := range s.all {
-					if matchContact(&s.all[j], v, q) {
+					if s.keep(j, v, terms) {
 						n++
 					}
 				}
@@ -104,14 +104,15 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	th := m.theme
 	in := tui.Inner(w)
 	tabs, _ := s.viewTabs(m, in)
-	lines := []string{tabs}
+	pills, _ := s.kf.render(th, in, th.Accent(scrContacts))
+	lines := []string{tabs, pills}
 	switch {
 	case s.editFor != "":
 		lines = append(lines, " "+s.input.View())
 	case s.searching || s.search.Value() != "":
 		lines = append(lines, " "+s.search.View())
 	default:
-		lines = append(lines, " "+th.MutedStyle().Render("● alias set  ○ none · [ ] view · n/p next to triage"))
+		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown()+" · ● alias set  ○ none · [ ] view · n/p next to triage"))
 	}
 	switch {
 	case s.err != nil:
@@ -119,7 +120,7 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	case !s.loaded:
 		lines = append(lines, " "+th.MutedStyle().Render("loading…"))
 	case len(s.shown) == 0:
-		lines = append(lines, " "+th.MutedStyle().Render("Nobody here. [ and ] change the view."))
+		lines = append(lines, " "+th.MutedStyle().Render("Nobody here. [ and ] change the view, F the scope."))
 	}
 	for i, end := s.off(m), s.off(m)+s.rows(m); i < len(s.shown) && i < end; i++ {
 		c := &s.all[s.shown[i]]
@@ -150,7 +151,32 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	if len(s.shown) > s.rows(m) {
 		info = fmt.Sprintf("%d/%d", s.cursor+1, len(s.shown))
 	}
-	return tui.Panel{Title: "Contacts", Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrContacts)}.Render(th, w, h)
+	title := "Contacts"
+	if s.kf.active() {
+		title = fmt.Sprintf("Contacts · %s · %d/%d", s.kf.summary(), len(s.shown), len(s.all))
+	}
+	return tui.Panel{Title: title, Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrContacts)}.Render(th, w, h)
+}
+
+// breakdown counts the contacts with a chat of their own, the group-only
+// speakers, and those the scope pills leave out.
+func (s *contactsScreen) breakdown() string {
+	var chats, groupOnly, out int
+	for i := range s.all {
+		switch {
+		case !s.inScope(i):
+			out++
+		case s.all[i].GroupOnly:
+			groupOnly++
+		default:
+			chats++
+		}
+	}
+	b := fmt.Sprintf("%d with chats · %d group-only", chats, groupOnly)
+	if out > 0 {
+		b += fmt.Sprintf(" · %d filtered out", out)
+	}
+	return b
 }
 
 // inspector is the selected contact's identity card.
@@ -258,6 +284,13 @@ func (s *contactsScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 		}
 		return nil
 	}
+	if e.y == 2 { // the scope pills
+		if s.kf.click(m.theme, tui.Inner(sp.leftW), e.x-1) {
+			s.applyFilter()
+			return s.loadDetail(m)
+		}
+		return nil
+	}
 	row := e.y - 1 - contactsHead
 	if i := s.off(m) + row; row >= 0 && i < len(s.shown) {
 		if i == s.cursor {
@@ -281,9 +314,12 @@ func (s *contactsScreen) help(m *uiModel) []tui.Hint {
 		return hs
 	}
 	if s.searching {
-		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}}
+		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}, {Text: "words AND", Rank: 1}}
 	}
-	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "[ ] view", Rank: 1}, {Text: "a alias", Rank: 0},
+	if s.kf.focus {
+		return s.kf.help()
+	}
+	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "[ ] view", Rank: 1}, {Text: "F scope", Rank: 3}, {Text: "a alias", Rank: 0},
 		{Text: "f folder", Rank: 3}, {Text: "t tags", Rank: 4}, {Text: "N note", Rank: 5}, {Text: "h hide", Rank: 6},
 		{Text: "v reviewed", Rank: 2}, {Text: "n/p next", Rank: 2}, {Text: "/ search", Rank: 3}, {Text: "q quit", Rank: 0}}
 }
@@ -291,7 +327,9 @@ func (s *contactsScreen) help(m *uiModel) []tui.Hint {
 func (s *contactsScreen) guide() tui.Section {
 	return tui.Section{Title: "Contacts", Keys: []tui.Key{
 		{Keys: "[ ]", What: "view: all, unaliased, drifted, collisions, group-only"},
-		{Keys: "/", What: "search name, alias, username, folder, tag or note"},
+		{Keys: "/", What: "search: every word must match a name, old name, alias, username, folder, tag or note"},
+		{Keys: "F", What: "scope pills: kinds, group-only, hidden, size; space toggles"},
+		filterGuide[1],
 		{Keys: "n / p", What: "next / previous unaliased or drifted contact"},
 		{Keys: "a", What: "alias (starts from the upstream name); locks the name in exports"},
 		{Keys: "f", What: "folder (tab cycles the vault's folders)"},
