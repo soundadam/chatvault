@@ -77,11 +77,17 @@ chatvault media missing --role file --top 0 --csv > missing.csv   # stdout 只�
 chatvault media sync --rescan --export
 chatvault media sync --upgrade-thumbs --export   # 在微信里点开过原图后，把只存了缩略图的图片升级为原图/高清图（只升不降）
 
+# 全文搜索消息与附件文件名（不区分大小写，各词都要出现；一两个字的词也能搜）
+chatvault search 发票
+chatvault search budget pdf --kind group --since 2026-01-01 --until 2026-03-31
+chatvault search --role file --chat 老张           # 只看某个聊天里的文件
+chatvault search 合同 --format json | jq '.[].chat_name'   # 格式：table（默认）、text、json
+
 # 交互界面：浏览、过滤、改别名/文件夹、隐藏、同步、打开附件
 chatvault            # 在终端里直接运行即可，等同 chatvault ui
 ```
 
-交互界面分四页，顶栏可点击切换，也可按数字键（输入框里用 `alt+1`–`alt+4`）：
+交互界面分五页，顶栏可点击切换，也可按数字键（输入框里用 `alt+1`–`alt+5`）：
 
 1. **Chats**：聊天列表与阅读器。终端宽度 ≥ 96 列时左右分栏，左边列表、右边实时预览所选聊天的最新一个月；
    更窄时单栏，`enter` 进入、`esc` 返回。列表里按 `tab`/`enter` 把焦点交给右边的阅读器，`esc` 交回列表。
@@ -93,8 +99,12 @@ chatvault            # 在终端里直接运行即可，等同 chatvault ui
    `n` / `p` 跳到下一个/上一个没有别名或有漂移的联系人。
 3. **Media**：所有附件，最新的在前。`f` 按状态筛选（全部、已归档、缺失、待解码），`t` 按类型筛选
    （图片、视频、文件、语音）；右边是所选附件的聊天、日期、清晰度、大小、状态和库内路径。
-   `enter` 用默认应用打开，`O` 在 Finder 里显示。
+   `enter` 用默认应用打开，`O` 在 Finder 里显示。`/` 按文件名、消息内容或聊天名搜索，`esc` 清除。
 4. **Overview**：库的概况，包括消息、聊天、联系人与媒体总数及占比条，导出目标、备份目标和最近几次同步。
+5. **Search**：全文搜索（输入框外任何页面按 `ctrl+k` 直接跳来）。边打字边搜，结果最新在前、命中词高亮；
+   `c` 按聊天类型、`t` 按附件类型筛选，`H` 连隐藏的聊天一起搜。宽终端右边显示命中消息当天的上下文。
+   `enter`（或再点一次）跳到 Chats 里那条消息所在的月份，滚动到它并高亮。旧库第一次打开时在后台建索引，
+   状态行显示进度；建好之前搜到的结果可能不全。
 
 鼠标可以点标签页、点行选中（再点一次打开）、点窗格切换焦点，滚轮滚动光标下的窗格。
 任何时候（输入框外）按 `?` 或 `F1` 打开快捷键说明，`esc` 关闭。`s` 同步，`M` 重扫缺失与待解码的媒体
