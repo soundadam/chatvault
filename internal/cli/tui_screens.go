@@ -3,6 +3,7 @@ package cli
 import (
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
@@ -144,3 +145,14 @@ func or(s, def string) string {
 
 // oneLine is s with its line breaks and runs of spaces made single spaces.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// newInput is a text input with a steady cursor: no blink ticks while
+// typing.
+func newInput(prompt, placeholder string) textinput.Model {
+	ti := textinput.New()
+	st := ti.Styles()
+	st.Cursor.Blink = false
+	ti.SetStyles(st)
+	ti.Prompt, ti.Placeholder = prompt, placeholder
+	return ti
+}

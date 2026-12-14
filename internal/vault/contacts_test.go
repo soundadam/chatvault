@@ -339,6 +339,7 @@ func TestContactDetailAndResolve(t *testing.T) {
 	for arg, want := range map[string]string{
 		"wxid_alice": "wxid_alice", "Ally": "wxid_alice", "ally": "wxid_alice", "AliceR": "wxid_alice",
 		"Lurky": "wxid_lurker", "wxid_ghost": "wxid_ghost", "1:wxid_dave": "wxid_dave", "Family": "room1@chatroom",
+		"lic": "wxid_alice", "dave": "wxid_dave", // a unique part, as a last resort
 	} {
 		_, u, err := s.v.ResolveContact(ctx, arg)
 		if err != nil || u != want {
@@ -347,6 +348,12 @@ func TestContactDetailAndResolve(t *testing.T) {
 	}
 	if _, _, err := s.v.ResolveContact(ctx, "BOB"); err == nil || !strings.Contains(err.Error(), "wxid_dave") {
 		t.Fatalf("ambiguous bob: %v", err)
+	}
+	if _, _, err := s.v.ResolveContact(ctx, "wxid_"); err == nil || !strings.Contains(err.Error(), "contacts match") {
+		t.Fatalf("ambiguous part: %v", err)
+	}
+	if _, _, err := s.v.ResolveContact(ctx, "zzz"); err == nil || !strings.Contains(err.Error(), "no chat or contact") {
+		t.Fatalf("no match: %v", err)
 	}
 }
 

@@ -45,11 +45,9 @@ func (app *App) runUI(ctx context.Context) error {
 
 func newUIModel(ctx context.Context, app *App, v *vault.Vault) *uiModel {
 	m := &uiModel{app: app, ctx: ctx, v: v, updater: tuiv2.New(app.Identity), theme: tui.NewTheme(true)}
-	m.filter = textinput.New()
-	m.filter.Prompt = "/ "
-	m.filter.Placeholder = "name, username or folder"
-	m.input = textinput.New()
-	m.screens = []screen{chatsScreen{}, &contactsScreen{}, &mediaScreen{}, &overviewScreen{}}
+	m.filter = newInput("/ ", "name, username or folder")
+	m.input = newInput("", "")
+	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, &overviewScreen{}}
 	return m
 }
 

@@ -60,7 +60,15 @@ func Modal(t Theme, title string, sections []Section, footer string, bg string, 
 		}
 		lines = append(lines, " "+Fg(t.Brand).Bold(true).Render(s.Title))
 		for _, k := range s.Keys {
-			lines = append(lines, "   "+Fg(t.Text).Bold(true).Render(Fit(k.Keys, kw))+"  "+Fg(t.Muted).Render(k.What))
+			// Wrap what a key does under itself when the screen is narrow.
+			whatW := max(10, w-2-3-kw-2-1)
+			for j, l := range strings.Split(ansi.Wrap(k.What, whatW, ""), "\n") {
+				keys := Fit(k.Keys, kw)
+				if j > 0 {
+					keys = Fit("", kw)
+				}
+				lines = append(lines, "   "+Fg(t.Text).Bold(true).Render(keys)+"  "+Fg(t.Muted).Render(l))
+			}
 		}
 	}
 	lines = append(lines, "", " "+t.MutedStyle().Render(footer))

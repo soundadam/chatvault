@@ -20,7 +20,7 @@ func settle(m *uiModel, cmd tea.Cmd) {
 		for _, c := range msg {
 			settle(m, c)
 		}
-	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, overviewMsg:
+	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, overviewMsg, contactsLoadedMsg, contactDetailMsg:
 		_, next := m.Update(msg)
 		settle(m, next)
 	}

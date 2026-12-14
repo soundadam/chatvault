@@ -170,11 +170,7 @@ func (v *Vault) ResolveContact(ctx context.Context, arg string) (int64, string, 
 		case 1:
 			return ids[0].SourceID, ids[0].Chat, nil
 		}
-		var list []string
-		for _, id := range ids[:min(len(ids), 8)] {
-			list = append(list, fmt.Sprintf("%d:%s", id.SourceID, id.Chat))
-		}
-		return 0, "", fmt.Errorf("%d contacts match %q: %s (give <source>:<username>)", len(ids), arg, strings.Join(list, ", "))
+		return 0, "", ambiguous(ids, arg)
 	}
 	// A group-only speaker known only from the messages it sent.
 	rows, err := v.DB.QueryContext(ctx, `SELECT DISTINCT m.source_id FROM messages m
@@ -198,11 +194,38 @@ func (v *Vault) ResolveContact(ctx context.Context, arg string) (int64, string, 
 	}
 	switch len(srcs) {
 	case 0:
-		return 0, "", fmt.Errorf("no chat or contact matches %q", arg)
+		return v.resolvePartial(ctx, arg)
 	case 1:
 		return srcs[0], arg, nil
 	}
 	return 0, "", fmt.Errorf("%q spoke in groups of %d sources (give <source>:<username>)", arg, len(srcs))
+}
+
+// resolvePartial is the last resort of ResolveContact: the one contact
+// whose alias, name, remark, nickname or username contains arg, ignoring
+// case.
+func (v *Vault) resolvePartial(ctx context.Context, arg string) (int64, string, error) {
+	ids, err := v.matchContacts(ctx, `(instr(lower(p.alias), lower(?1)) > 0 OR instr(lower(ct.name), lower(?1)) > 0
+		OR instr(lower(ct.remark), lower(?1)) > 0 OR instr(lower(ct.nickname), lower(?1)) > 0
+		OR instr(lower(u.username), lower(?1)) > 0)`, arg)
+	switch {
+	case err != nil:
+		return 0, "", err
+	case len(ids) == 1:
+		return ids[0].SourceID, ids[0].Chat, nil
+	case len(ids) > 1:
+		return 0, "", ambiguous(ids, arg)
+	}
+	return 0, "", fmt.Errorf("no chat or contact matches %q", arg)
+}
+
+// ambiguous says which contacts arg matched.
+func ambiguous(ids []PrefID, arg string) error {
+	var list []string
+	for _, id := range ids[:min(len(ids), 8)] {
+		list = append(list, fmt.Sprintf("%d:%s", id.SourceID, id.Chat))
+	}
+	return fmt.Errorf("%d contacts match %q: %s (give <source>:<username>)", len(ids), arg, strings.Join(list, ", "))
 }
 
 // matchContacts lists the chats, contacts and prefs rows matching where;
