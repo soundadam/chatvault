@@ -14,3 +14,4 @@ internal/qq/qq_test.go
 internal/qq/driver.go
 internal/cli/extract.go
 internal/cli/extract_test.go
+internal/pipeline/scope_real_test.go
