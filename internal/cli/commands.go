@@ -50,7 +50,7 @@ works on the copies.`,
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username (default: the most recently used)")
+	cmd.Flags().StringVar(&opt.Account, "account", "", "sync only this WeChat account: directory, username or path (default: every account with keys)")
 	cmd.Flags().BoolVar(&opt.NoMedia, "no-media", false, "skip archiving local media attachments")
 	cmd.Flags().BoolVar(&opt.NoExport, "no-export", false, "stop after parsing; leave exports as they are")
 	cmd.Flags().BoolVar(&opt.NoBackup, "no-backup", false, "do not run the backup targets")
@@ -90,23 +90,12 @@ func printReport(w io.Writer, r *pipeline.Report) {
 		return
 	}
 	d := func(s string) string { return r.Durations[s].Round(time.Millisecond).String() }
+	if len(r.Accounts) > 1 {
+		printMultiReport(w, r)
+		return
+	}
 	fmt.Fprintf(w, "account   %s\n", r.Account)
-	essential, aux := r.FailedEssential(), r.FailedAuxiliary()
-	failed := ""
-	if len(essential) > 0 {
-		failed = fmt.Sprintf(", %d failed", len(essential))
-	}
-	fmt.Fprintf(w, "decrypt   %d changed%s (%s)\n", len(r.Changed), failed, d(pipeline.StageDecrypt))
-	for _, f := range essential {
-		fmt.Fprintf(w, "          no key for %s\n", f)
-	}
-	if len(essential) > 0 {
-		fmt.Fprintln(w, "          the rest synced; for these, import a fresh keys.json (`chatvault keys import`)")
-	}
-	if len(aux) > 0 {
-		fmt.Fprintf(w, "          skipped %d unused database%s no key opens (%s); nothing synced is missing\n",
-			len(aux), plural(len(aux)), strings.Join(aux, ", "))
-	}
+	printDecrypt(w, r.Changed, r.FailedEssential(), r.FailedAuxiliary(), d(pipeline.StageDecrypt))
 	fmt.Fprintf(w, "merge     %d new, %d revised (%s)\n", r.Added, r.Revised, d(pipeline.StageMerge))
 	fmt.Fprintf(w, "parse     %d (%s)\n", r.Parsed, d(pipeline.StageParse))
 	if md, ok := r.Durations[pipeline.StageMedia]; ok {

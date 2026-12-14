@@ -273,10 +273,15 @@ and the thumbnail stays in media/.`,
 			t := time.Now()
 			rep, err := pipeline.SyncMedia(cmd.Context(), v, opt, p.event)
 			p.clear()
+			if len(rep.Accounts) > 1 {
+				printMediaSync(app.Out, rep, time.Since(t)) // what the other accounts did
+			}
 			if err != nil {
 				return err
 			}
-			printMediaReport(app.Out, rep, time.Since(t))
+			if len(rep.Accounts) <= 1 {
+				printMediaSync(app.Out, rep, time.Since(t))
+			}
 			if runExp {
 				es, err := pipeline.Export(cmd.Context(), v, p.event)
 				p.clear()
@@ -288,7 +293,7 @@ and the thumbnail stays in media/.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username")
+	cmd.Flags().StringVar(&opt.Account, "account", "", "only this WeChat account: directory, username or path (default: every account with keys)")
 	cmd.Flags().BoolVar(&opt.RescanMedia, "rescan", false, "re-check previously audited missing and pending attachments")
 	cmd.Flags().BoolVar(&opt.UpgradeThumbs, "upgrade-thumbs", false, "replace images archived only as a thumbnail with the standard or HD original when it is now on disk")
 	cmd.Flags().BoolVar(&runExp, "export", false, "update export targets after archiving media")
@@ -298,12 +303,7 @@ and the thumbnail stays in media/.`,
 // printMediaReport prints the media stage's counts and, when attachments
 // were left pending, why and what to do about it.
 func printMediaReport(w io.Writer, rep pipeline.MediaReport, took time.Duration) {
-	upgraded := ""
-	if rep.Upgraded > 0 {
-		upgraded = fmt.Sprintf(", %d upgraded", rep.Upgraded)
-	}
-	fmt.Fprintf(w, "media     %d stored%s, %d pending, %d missing (%d checked, %s)\n",
-		rep.Stored, upgraded, rep.Pending, rep.Missing, rep.Checked, took.Round(time.Millisecond))
+	fmt.Fprintln(w, mediaLine(rep, took.Round(time.Millisecond).String()))
 	if rep.Errors > 0 {
 		fmt.Fprintf(w, "          %d could not be read (left pending; the errors are above)\n", rep.Errors)
 	}

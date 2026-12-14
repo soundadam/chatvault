@@ -44,8 +44,8 @@ type Event struct {
 
 // Options say what to sync.
 type Options struct {
-	// Account picks a WeChat account by directory name or username; empty
-	// takes the only (or most recently used) one.
+	// Account picks a WeChat account by directory name, username or path;
+	// empty takes every account with keys (see SyncAccounts).
 	Account     string
 	ToolVersion string
 	// NoMedia skips the media archiving stage.
@@ -75,9 +75,10 @@ type MediaReport struct {
 	Errors   int
 }
 
-// Report is the outcome of a sync.
+// Report is the outcome of a sync. Account, Changed, Failed, Added, Revised
+// and Media sum up every account synced; Accounts has each one's part.
 type Report struct {
-	Account   string
+	Account   string   // the accounts synced, comma-separated
 	Changed   []string // databases with a new plain copy
 	Failed    []string // databases no key opened
 	Added     int
@@ -87,6 +88,7 @@ type Report struct {
 	Exports   []export.Result
 	Backups   []backup.Result
 	Durations map[string]time.Duration
+	Accounts  []AccountReport
 }
 
 // EssentialDB reports whether sync reads the database at rel (relative to the
@@ -107,13 +109,17 @@ var shardDB = regexp.MustCompile(`^message/(message|media)_\d+\.db$`)
 
 // FailedEssential are the failed databases sync reads from; their data is
 // not in this sync.
-func (r *Report) FailedEssential() []string {
-	return slices.DeleteFunc(slices.Clone(r.Failed), func(s string) bool { return !EssentialDB(s) })
-}
+func (r *Report) FailedEssential() []string { return failedEssential(r.Failed) }
 
 // FailedAuxiliary are the failed databases sync does not read.
-func (r *Report) FailedAuxiliary() []string {
-	return slices.DeleteFunc(slices.Clone(r.Failed), EssentialDB)
+func (r *Report) FailedAuxiliary() []string { return failedAuxiliary(r.Failed) }
+
+func failedEssential(failed []string) []string {
+	return slices.DeleteFunc(slices.Clone(failed), func(s string) bool { return !EssentialDB(s) })
+}
+
+func failedAuxiliary(failed []string) []string {
+	return slices.DeleteFunc(slices.Clone(failed), EssentialDB)
 }
 
 // KeysPath is where a source's database keys live.
@@ -124,19 +130,112 @@ func KeysPath(v *vault.Vault, acct wechat.Account) string {
 // ErrNoKeys means keys have not been imported for the account.
 var ErrNoKeys = errors.New("no database keys yet; import them with `chatvault keys import keys.json`")
 
-// Sync runs every stage.
+// Sync runs every stage for the accounts SyncAccounts picks: each account's
+// databases are decrypted and merged in turn, then the shared stages (parse,
+// media per account, export, backup) run once. With several accounts, one
+// that fails does not stop the others; its error is in its AccountReport and
+// in the returned error.
 func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)) (*Report, error) {
 	if progress == nil {
 		progress = func(Event) {}
 	}
 	rep := &Report{Durations: map[string]time.Duration{}}
-	acct, err := wechat.FindAccount(wechat.Root(), opt.Account)
+	accts, err := SyncAccounts(v, opt.Account, true)
 	if err != nil {
 		return rep, err
 	}
-	rep.Account = acct.ID()
-	if err := acct.CheckLayout(); err != nil {
+	rep.Account = accts[0].ID()
+	var runs int
+	if err := v.DB.QueryRowContext(ctx, "SELECT count(*) FROM runs").Scan(&runs); err != nil {
 		return rep, err
+	}
+	type ready struct {
+		acct  wechat.Account
+		src   vault.Source
+		plain string
+		at    int // index into rep.Accounts
+	}
+	var ok []ready
+	var errs []error
+	// fail records an account's error; it reports whether the sync stops,
+	// as it does when only one account syncs or the sync was cancelled.
+	fail := func(at int, err error) bool {
+		rep.Accounts[at].Err = err
+		if len(accts) == 1 || ctx.Err() != nil {
+			return true
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", accts[at].ID(), err))
+		return false
+	}
+	for i, acct := range accts {
+		rep.Accounts = append(rep.Accounts, AccountReport{Account: acct.ID(), Self: acct.Username()})
+		src, plain, err := prepareAccount(ctx, v, acct, opt, &rep.Accounts[i], rep.Durations, progress)
+		if err != nil {
+			if fail(i, err) {
+				rep.total()
+				return rep, err
+			}
+			continue
+		}
+		ok = append(ok, ready{acct, src, plain, i})
+	}
+	rep.total()
+	if len(ok) == 0 {
+		return rep, errors.Join(errs...)
+	}
+	if runs == 0 {
+		if err := defaultTargets(ctx, v); err != nil {
+			return rep, err
+		}
+	}
+
+	t := time.Now()
+	rep.Parsed, err = v.Reparse(ctx, func(done, total int) {
+		progress(Event{Stage: StageParse, Done: done, Total: total})
+	})
+	rep.Durations[StageParse] = time.Since(t)
+	if err != nil {
+		return rep, err
+	}
+
+	if !opt.NoMedia {
+		t = time.Now()
+		for _, r := range ok {
+			ar := &rep.Accounts[r.at]
+			ar.Media, err = syncMediaForAccount(ctx, v, r.src, r.acct, r.plain, opt, progress)
+			if err != nil && fail(r.at, err) {
+				rep.total()
+				return rep, err
+			}
+		}
+		rep.Durations[StageMedia] = time.Since(t)
+		rep.total()
+	}
+
+	if !opt.NoExport {
+		t = time.Now()
+		rep.Exports, err = Export(ctx, v, progress)
+		rep.Durations[StageExport] = time.Since(t)
+		if err != nil {
+			return rep, errors.Join(append(errs, err)...)
+		}
+	}
+	if opt.NoBackup {
+		return rep, errors.Join(errs...)
+	}
+	t = time.Now()
+	rep.Backups, err = Backup(ctx, v, false, progress)
+	rep.Durations[StageBackup] = time.Since(t)
+	return rep, errors.Join(append(errs, err)...)
+}
+
+// prepareAccount decrypts acct's changed databases and merges them into the
+// vault, filling in ar and adding to durations. It returns the account's
+// source and the directory of its plain copies, which media archiving reads.
+func prepareAccount(ctx context.Context, v *vault.Vault, acct wechat.Account, opt Options, ar *AccountReport,
+	durations map[string]time.Duration, progress func(Event)) (vault.Source, string, error) {
+	if err := acct.CheckLayout(); err != nil {
+		return vault.Source{}, "", err
 	}
 	dir := v.SourceDir("wechat", acct.ID())
 	p := wechat.Paths{
@@ -147,18 +246,18 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 	}
 	keys, err := wechat.LoadKeys(p.Keys)
 	if errors.Is(err, os.ErrNotExist) {
-		return rep, fmt.Errorf("%s: %w", acct.ID(), ErrNoKeys)
+		return vault.Source{}, "", fmt.Errorf("%s: %w", acct.ID(), ErrNoKeys)
 	}
 	if err != nil {
-		return rep, err
+		return vault.Source{}, "", err
 	}
 	st, err := wechat.LoadState(p.State)
 	if err != nil {
-		return rep, err
+		return vault.Source{}, "", err
 	}
 
 	t := time.Now()
-	rep.Changed, rep.Failed, err = wechat.Prepare(ctx, acct, p, st, keys, func(e wechat.Event) {
+	ar.Changed, ar.Failed, err = wechat.Prepare(ctx, acct, p, st, keys, func(e wechat.Event) {
 		ev := Event{Stage: StageDecrypt, Item: e.DB, Done: e.Done, Total: e.Total, Err: e.Err}
 		if ev.Err != nil && !EssentialDB(e.DB) {
 			// Sync reads nothing from it; the report sums such databases
@@ -170,69 +269,24 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 	if serr := st.Save(p.State); err == nil {
 		err = serr
 	}
-	rep.Durations[StageDecrypt] = time.Since(t)
+	durations[StageDecrypt] += time.Since(t)
 	if err != nil {
-		return rep, err
+		return vault.Source{}, "", err
 	}
 
 	t = time.Now()
+	defer func() { durations[StageMerge] += time.Since(t) }()
 	src, err := v.EnsureSource(ctx, "wechat", acct.ID(), acct.Username())
 	if err != nil {
-		return rep, err
+		return src, "", err
 	}
-	var runs int
-	if err := v.DB.QueryRowContext(ctx, "SELECT count(*) FROM runs").Scan(&runs); err != nil {
-		return rep, err
-	}
-	if err := merge(ctx, v, src, acct, p, st, opt.ToolVersion, rep, progress); err != nil {
-		return rep, err
-	}
-	if runs == 0 {
-		if err := defaultTargets(ctx, v); err != nil {
-			return rep, err
-		}
-	}
-	rep.Durations[StageMerge] = time.Since(t)
-
-	t = time.Now()
-	rep.Parsed, err = v.Reparse(ctx, func(done, total int) {
-		progress(Event{Stage: StageParse, Done: done, Total: total})
-	})
-	rep.Durations[StageParse] = time.Since(t)
-	if err != nil {
-		return rep, err
-	}
-
-	if !opt.NoMedia {
-		t = time.Now()
-		rep.Media, err = syncMediaForAccount(ctx, v, src, acct, p.Plain, opt, progress)
-		rep.Durations[StageMedia] = time.Since(t)
-		if err != nil {
-			return rep, err
-		}
-	}
-
-	if !opt.NoExport {
-		t = time.Now()
-		rep.Exports, err = Export(ctx, v, progress)
-		rep.Durations[StageExport] = time.Since(t)
-		if err != nil {
-			return rep, err
-		}
-	}
-	if opt.NoBackup {
-		return rep, nil
-	}
-	t = time.Now()
-	rep.Backups, err = Backup(ctx, v, false, progress)
-	rep.Durations[StageBackup] = time.Since(t)
-	return rep, err
+	return src, p.Plain, merge(ctx, v, src, acct, p, st, opt.ToolVersion, ar, progress)
 }
 
 // merge takes in the contacts and every message shard not yet merged in its
 // current form.
 func merge(ctx context.Context, v *vault.Vault, src vault.Source, acct wechat.Account, p wechat.Paths,
-	st *wechat.State, toolVersion string, rep *Report, progress func(Event)) error {
+	st *wechat.State, toolVersion string, rep *AccountReport, progress func(Event)) error {
 	var shards []string
 	for rel, d := range st.DBs {
 		if d.Plain && !d.Merged && wechat.MessageDB(rel) {
@@ -357,22 +411,41 @@ func Backup(ctx context.Context, v *vault.Vault, force bool, progress func(Event
 	return out, errors.Join(errs...)
 }
 
-// SyncMedia archives local media assets for one WeChat account without
-// re-running database decryption or message ingestion.
-func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)) (MediaReport, error) {
+// SyncMedia archives local media assets for the accounts SyncAccounts picks
+// (keys are not needed with one local account) without re-running database
+// decryption or message ingestion. The report's Media is the total; with
+// several accounts, one that fails does not stop the others.
+func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)) (*Report, error) {
 	if progress == nil {
 		progress = func(Event) {}
 	}
-	acct, err := wechat.FindAccount(wechat.Root(), opt.Account)
+	rep := &Report{Durations: map[string]time.Duration{}}
+	accts, err := SyncAccounts(v, opt.Account, false)
 	if err != nil {
-		return MediaReport{}, err
+		return rep, err
 	}
-	src, err := v.EnsureSource(ctx, "wechat", acct.ID(), acct.Username())
-	if err != nil {
-		return MediaReport{}, err
+	t := time.Now()
+	defer func() { rep.Durations[StageMedia] = time.Since(t) }()
+	var errs []error
+	for _, acct := range accts {
+		ar := AccountReport{Account: acct.ID(), Self: acct.Username()}
+		src, err := v.EnsureSource(ctx, "wechat", acct.ID(), acct.Username())
+		if err == nil {
+			plainDir := filepath.Join(v.SourceDir("wechat", acct.ID()), "plain")
+			ar.Media, err = syncMediaForAccount(ctx, v, src, acct, plainDir, opt, progress)
+		}
+		ar.Err = err
+		rep.Accounts = append(rep.Accounts, ar)
+		if err != nil {
+			if len(accts) == 1 || ctx.Err() != nil {
+				rep.total()
+				return rep, err
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", acct.ID(), err))
+		}
 	}
-	plainDir := filepath.Join(v.SourceDir("wechat", acct.ID()), "plain")
-	return syncMediaForAccount(ctx, v, src, acct, plainDir, opt, progress)
+	rep.total()
+	return rep, errors.Join(errs...)
 }
 
 func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, acct wechat.Account,

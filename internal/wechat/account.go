@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Root is where WeChat 4.x keeps one directory per logged-in account.
@@ -121,9 +122,38 @@ func FindAccount(root, name string) (Account, error) {
 		return Account{}, fmt.Errorf("no account %q under %s; the accounts are %s", name, root, accountIDs(all))
 	}
 	if len(all) != 1 {
-		return Account{}, fmt.Errorf("found %d accounts under %s (%s); pick one with --account", len(all), root, accountIDs(all))
+		return Account{}, fmt.Errorf("found %d accounts under %s (%s); pick one with --account", len(all), root, accountIDs(ByRecentActivity(all)))
 	}
 	return all[0], nil
+}
+
+// LastActive is when WeChat last wrote to the account's databases: the
+// modification time of db_storage/message, else of db_storage, else of the
+// account directory; zero when none can be read.
+func (a Account) LastActive() time.Time {
+	for _, p := range []string{filepath.Join(a.DBDir(), "message"), a.DBDir(), a.Dir} {
+		if st, err := os.Stat(p); err == nil {
+			return st.ModTime()
+		}
+	}
+	return time.Time{}
+}
+
+// ByRecentActivity returns the accounts most recently used first (by
+// LastActive), ties broken by ID, leaving as unchanged.
+func ByRecentActivity(as []Account) []Account {
+	out := slices.Clone(as)
+	when := make(map[string]time.Time, len(out))
+	for _, a := range out {
+		when[a.Dir] = a.LastActive()
+	}
+	slices.SortStableFunc(out, func(a, b Account) int {
+		if c := when[b.Dir].Compare(when[a.Dir]); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID(), b.ID())
+	})
+	return out
 }
 
 func accountIDs(as []Account) string {
