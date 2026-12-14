@@ -377,30 +377,104 @@ func filesOf(ctx context.Context, v *vault.Vault, name string) (map[string]fileR
 }
 
 // changedChats are chats whose every file may need rewriting: their prefs
-// or contact entry changed since the target's last export.
+// or contact entry changed since the target's last export, or a sender who
+// spoke in a group chat had their display name change.
 func changedChats(ctx context.Context, v *vault.Vault, t Target) (map[string]bool, error) {
 	out := map[string]bool{}
-	for _, q := range []struct {
-		sql string
-		arg int64
-	}{
-		{"SELECT source_id, chat FROM chat_prefs WHERE updated_at > ?", t.PrefsAt},
-		{"SELECT source_id, username FROM contacts WHERE run_id > ?", t.RunID},
-	} {
-		rows, err := v.DB.QueryContext(ctx, q.sql, q.arg)
-		if err != nil {
+	sendersBySource := map[int64][]string{}
+	addSender := func(sourceID int64, u string) {
+		if u == "" || strings.HasSuffix(u, "@chatroom") {
+			return
+		}
+		sendersBySource[sourceID] = append(sendersBySource[sourceID], u)
+	}
+
+	// User prefs changed (alias, folder, hidden): always dirty the chat itself;
+	// if it is a person, also dirty group chats where they spoke.
+	rows, err := v.DB.QueryContext(ctx, "SELECT source_id, chat FROM chat_prefs WHERE updated_at > ?", t.PrefsAt)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id int64
+		var chat string
+		if err := rows.Scan(&id, &chat); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		for rows.Next() {
-			var id int64
-			var chat string
-			if err := rows.Scan(&id, &chat); err != nil {
-				rows.Close()
+		out[key(id, chat)] = true
+		addSender(id, chat)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Upstream contacts changed: skip those locked by a user alias in
+	// chat_prefs, because their display name did not change.
+	rows, err = v.DB.QueryContext(ctx, `
+		SELECT ct.source_id, ct.username
+		FROM contacts ct
+		LEFT JOIN chat_prefs p ON p.source_id = ct.source_id AND p.chat = ct.username
+		WHERE ct.run_id > ? AND coalesce(p.alias, '') = ''`, t.RunID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id int64
+		var username string
+		if err := rows.Scan(&id, &username); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out[key(id, username)] = true
+		addSender(id, username)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Any group chat where a renamed sender spoke must be rewritten so all
+	// months show the same display name.
+	for sourceID, senders := range sendersBySource {
+		slices.Sort(senders)
+		senders = slices.Compact(senders)
+		const chunk = 400
+		for i := 0; i < len(senders); i += chunk {
+			part := senders[i:min(i+chunk, len(senders))]
+			ph := strings.Repeat("?,", len(part))
+			ph = ph[:len(ph)-1]
+			args := make([]any, 0, 1+2*len(part))
+			args = append(args, sourceID)
+			for _, s := range part {
+				args = append(args, s)
+			}
+			for _, s := range part {
+				args = append(args, s)
+			}
+			q := `SELECT DISTINCT m.chat
+				FROM messages m
+				JOIN chats c ON c.source_id = m.source_id AND c.chat = m.chat AND c.kind = 'group'
+				LEFT JOIN parsed p ON p.message_id = m.id
+				WHERE m.source_id = ? AND (m.sender IN (` + ph + `) OR (m.sender IS NULL AND p.sender IN (` + ph + `)))`
+			grows, err := v.DB.QueryContext(ctx, q, args...)
+			if err != nil {
 				return nil, err
 			}
-			out[key(id, chat)] = true
+			for grows.Next() {
+				var chat string
+				if err := grows.Scan(&chat); err != nil {
+					grows.Close()
+					return nil, err
+				}
+				out[key(sourceID, chat)] = true
+			}
+			grows.Close()
+			if err := grows.Err(); err != nil {
+				return nil, err
+			}
 		}
-		rows.Close()
 	}
 	return out, nil
 }

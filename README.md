@@ -24,25 +24,31 @@ brew install --cask soundadam/tap/chatvault
 只支持 **Mac 版微信 4.x**（数据在 `~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files`）。
 微信 3.x 的数据 chatvault 不读，`check` 会直接说明。
 
-**导入 key 是第一次同步之前必须做的一步**，三步走：
+**读取或导入 key 是第一次同步之前必须做的一步**，三步走：
 
 ```bash
 chatvault check                 # 看缺什么：微信账号、key、vault，每个 FAIL 下面都写了怎么办
-chatvault keys import keys.json # 导入你准备好的 keys.json；会先试一遍能打开几个数据库
+chatvault keys extract          # 在本机读取当前登录微信账号的数据库 key（已有 keys.json 可改用 keys import）
 chatvault sync                  # 复制、解密、合并、导出
 ```
 
 不知道下一步做什么时，`chatvault check`、`chatvault status` 和交互界面的空白页都会给出下一条命令。
 
-## 导入 key
+## 获取与导入 key
 
-微信的数据库用 SQLCipher 加密，chatvault 从 `keys.json` 读取 key。文件格式是
-`{"keys": ["<64 位 hex>", ...]}`，也接受按数据库分组的
-`{"message/message_0.db": {"enc_key": "<64 位 hex>"}, ...}`：
+微信的数据库用 SQLCipher 加密。最直接的方式是在本机终端运行：
+
+```bash
+chatvault keys extract   # 首次会准备本地辅助环境并引导操作，读取后直接写入 vault
+chatvault check          # 逐个数据库检查 key 能否打开
+```
+
+如果你已经用其他工具准备好了 `keys.json`（格式为 `{"keys": ["<64 位 hex>", ...]}` 或按库分组的
+`{"message/message_0.db": {"enc_key": "<64 位 hex>"}, ...}`），也可以直接导入：
 
 ```bash
 chatvault keys import keys.json
-chatvault check          # 逐个数据库检查 key 能否打开
+chatvault check
 ```
 
 不给路径时，`keys import` 依次在当前目录、`~/Downloads`、`~/Desktop`、`~/Documents`、`~` 找 `keys.json`。
@@ -52,8 +58,8 @@ key 跟着账号数据走，不跟微信版本走：重新登录后、或 `check
 ## 用法
 
 ```bash
-# 一次性：导入数据库 key（见上一节）
-chatvault keys import keys.json
+# 一次性：读取或导入数据库 key（见上一节）
+chatvault keys extract
 
 # 复制、解密、合并、解析、导出
 chatvault sync
@@ -69,6 +75,11 @@ chatvault chats 家                       # 列出聊天（编号可直接用于
 chatvault chat set 家人群 --folder family --alias 家人
 chatvault chat set 某公众号 --hide
 chatvault show 家人 --month 2026-10      # 在终端里看一个月
+
+# 批量统一/锁定联系人与群别名（设置后单聊与群聊都会生效，不受微信上游改名影响）
+chatvault alias export --top 200 --fill-current -o aliases.csv
+chatvault alias import aliases.csv --dry-run
+chatvault alias import aliases.csv
 
 chatvault export list
 chatvault export add groups --format md --kind group --dir ~/Documents/群聊

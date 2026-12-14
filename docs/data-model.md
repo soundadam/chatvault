@@ -52,10 +52,13 @@ An export run:
 
 1. rebuilds everything when the target is new, its directory or config changed,
    or the parser version moved;
-2. otherwise rewrites every month of a chat whose prefs or contact changed
-   since `prefs_at`, or whose recorded files are not at its path now (so a
-   change of layout moves them), and the months that gained messages or
-   revisions since `run_id`;
+2. otherwise rewrites every month of a chat whose prefs or unlocked contact
+   changed since `prefs_at` / `run_id`, any group chat where a renamed sender
+   spoke, or whose recorded files are not at its path now (so a change of
+   layout moves them), and the months that gained messages or revisions since
+   `run_id`. Once a contact has a user `alias` in `chat_prefs`, it overrides
+   the upstream contact name in both direct and group chats, and later
+   upstream renames do not trigger rewrites;
 3. deletes files it no longer produces and empty folders.
 
 Files are written to a temporary name and renamed, so a reader never sees half
