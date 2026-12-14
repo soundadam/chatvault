@@ -125,6 +125,12 @@ func printBackups(w io.Writer, rs []backup.Result) {
 				what += fmt.Sprintf(", %d older removed", b.Pruned)
 			}
 		}
+		switch {
+		case b.MediaAdded > 0:
+			what += fmt.Sprintf("; media +%d files, %s", b.MediaAdded, humanSize(b.MediaBytes))
+		case b.Media:
+			what += "; media up to date"
+		}
 		fmt.Fprintf(w, "backup    %s: %s (%s)\n", b.Target, what, b.Took.Round(time.Millisecond))
 	}
 }
