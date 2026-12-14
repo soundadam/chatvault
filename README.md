@@ -61,8 +61,13 @@ key 跟着账号数据走，不跟微信版本走：重新登录后、或 `check
 # 一次性：读取或导入数据库 key（见上一节）
 chatvault keys extract
 
-# 复制、解密、合并、解析、导出
+# 复制、解密、合并、解析、归档本地媒体、导出
 chatvault sync
+
+# 单独归档本地媒体与审计缺失附件（文件、视频、语音等）
+chatvault media status
+chatvault media missing --role file --top 50
+chatvault media sync --rescan --export
 
 # 交互界面：浏览、过滤、改别名/文件夹、隐藏、同步
 chatvault            # 在终端里直接运行即可，等同 chatvault ui
@@ -92,6 +97,7 @@ chatvault export                         # 只重写有变化的文件
 ```
 ~/Documents/ChatVault/
   vault.sqlite                  # 唯一的真相
+  media/<sha256前2位>/...       # 按内容哈希去重归档的文件、视频、语音等媒体
   sources/wechat/<账号>/        # 快照、解密副本、state.json、keys.json（0600）
   export/md/<文件夹>/<聊天 ID>/2026-10.md
   export/jsonl/...              # 每个导出目标还有 chats.json 索引

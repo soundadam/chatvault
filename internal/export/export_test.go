@@ -378,3 +378,116 @@ func TestGroupAliasAndUpstreamRenameStability(t *testing.T) {
 		t.Fatalf("alice alias lost after upstream rename:\n%s", got)
 	}
 }
+
+func TestExportAttachmentsAndIncrementalMediaUpdate(t *testing.T) {
+	ctx := context.Background()
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	src, _ := v.EnsureSource(ctx, "wechat", "me_0001", "wxid_me")
+
+	sync(t, v, src, "wxid_alice",
+		vault.Message{
+			ServerID: 1, LocalType: 49 | (6 << 32), Time: at("2026-09-10 10:00"), Sender: "wxid_alice",
+			Content: []byte(`<msg><appmsg><title>plan.pdf</title><type>6</type><appattach><fileext>pdf</fileext></appattach></appmsg></msg>`),
+		},
+		vault.Message{
+			ServerID: 2, LocalType: 1, Time: at("2026-10-10 10:00"), Sender: "wxid_alice",
+			Content: []byte("plain october message"),
+		},
+	)
+	if err := Save(ctx, v, "md", "", Config{Format: "md"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(ctx, v, "jsonl", "", Config{Format: "jsonl"}); err != nil {
+		t.Fatal(err)
+	}
+
+	ts, _ := Targets(ctx, v)
+	for _, tgt := range ts {
+		if _, err := Run(ctx, v, tgt, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Store an attachment for the September file message only.
+	var msgID int64
+	if err := v.DB.QueryRowContext(ctx, "SELECT id FROM messages WHERE server_id = 1").Scan(&msgID); err != nil {
+		t.Fatal(err)
+	}
+	shaHex, relPath, size, err := v.StoreMediaBytes([]byte("pdf-payload"), "pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.UpsertAttachments(ctx, []vault.Attachment{{
+		MessageID: msgID, SourceID: src.ID, Role: "file", Variant: "orig",
+		Status: vault.MediaStored, SHA256: shaHex, Ext: "pdf", Filename: "plan.pdf",
+		Size: size, RelPath: relPath,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Incremental export should rewrite ONLY September (1 file), leaving October untouched.
+	ts, _ = Targets(ctx, v)
+	for _, tgt := range ts {
+		r, err := Run(ctx, v, tgt, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Full || r.Written != 1 {
+			t.Fatalf("target %s incremental media export = %+v, want Written=1 Full=false", tgt.Name, r)
+		}
+	}
+
+	// Running again with no new attachments does nothing.
+	ts, _ = Targets(ctx, v)
+	for _, tgt := range ts {
+		r, err := Run(ctx, v, tgt, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Written != 0 || r.Removed != 0 {
+			t.Fatalf("target %s second export = %+v, want 0 changes", tgt.Name, r)
+		}
+	}
+
+	// Check Markdown link resolves to the actual stored file in vault/media/.
+	mdPath := filepath.Join(v.Dir, "export", "md", "wxid_alice", "2026-09.md")
+	mdData, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRel := "../../../" + relPath
+	if !strings.Contains(string(mdData), "[plan.pdf](<"+wantRel+">)") {
+		t.Fatalf("markdown missing expected attachment link %q:\n%s", wantRel, mdData)
+	}
+	resolved := filepath.Clean(filepath.Join(filepath.Dir(mdPath), filepath.FromSlash(wantRel)))
+	if _, err := os.Stat(resolved); err != nil {
+		t.Fatalf("relative markdown link does not resolve on disk (%s): %v", resolved, err)
+	}
+
+	// Check JSONL includes structured attachment metadata.
+	jsonlPath := filepath.Join(v.Dir, "export", "jsonl", "wxid_alice", "2026-09.jsonl")
+	jsonlData, err := os.ReadFile(jsonlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		Attachments []struct {
+			Role      string `json:"role"`
+			Filename  string `json:"filename"`
+			Path      string `json:"path"`
+			VaultPath string `json:"vault_path"`
+		} `json:"attachments"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(jsonlData))), &rec); err != nil {
+		t.Fatalf("unmarshal jsonl: %v\n%s", err, jsonlData)
+	}
+	if len(rec.Attachments) != 1 || rec.Attachments[0].Role != "file" ||
+		rec.Attachments[0].Filename != "plan.pdf" || rec.Attachments[0].Path != wantRel ||
+		rec.Attachments[0].VaultPath != relPath {
+		t.Fatalf("jsonl attachments = %+v", rec.Attachments)
+	}
+}

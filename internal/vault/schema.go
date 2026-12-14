@@ -150,4 +150,27 @@ CREATE TABLE backups (
     updated_at INTEGER
 );
 `,
+	// 3: media attachments and incremental export tracking for stored assets.
+	`
+CREATE TABLE attachments (
+    id          INTEGER PRIMARY KEY,
+    message_id  INTEGER NOT NULL REFERENCES messages(id),
+    source_id   INTEGER NOT NULL REFERENCES sources(id),
+    role        TEXT NOT NULL,            -- file, video, thumb, voice, image
+    variant     TEXT NOT NULL DEFAULT '', -- hd, std, thumb, orig
+    status      TEXT NOT NULL,            -- stored, pending, missing
+    sha256      TEXT,                     -- lowercase hex digest when stored
+    ext         TEXT,                     -- lowercase extension without leading dot
+    filename    TEXT,                     -- display filename when known
+    size        INTEGER NOT NULL DEFAULT 0,
+    rel_path    TEXT,                     -- relative to vault dir, e.g. media/ab/abcdef....pdf
+    source_path TEXT,                     -- relative path inside the platform account dir
+    updated_at  INTEGER NOT NULL,
+    UNIQUE (message_id, role)
+);
+CREATE INDEX attachments_source_status ON attachments (source_id, role, status);
+CREATE INDEX attachments_updated ON attachments (updated_at);
+
+ALTER TABLE exports ADD COLUMN media_at INTEGER NOT NULL DEFAULT 0;
+`,
 }

@@ -40,12 +40,13 @@ type Target struct {
 	RunID   int64
 	Parser  int
 	PrefsAt int64
+	MediaAt int64
 	Updated int64
 }
 
 // Targets lists the vault's export targets.
 func Targets(ctx context.Context, v *vault.Vault) ([]Target, error) {
-	rows, err := v.DB.QueryContext(ctx, "SELECT name, dir, config, run_id, parser, prefs_at, coalesce(updated_at, 0) FROM exports ORDER BY name")
+	rows, err := v.DB.QueryContext(ctx, "SELECT name, dir, config, run_id, parser, prefs_at, media_at, coalesce(updated_at, 0) FROM exports ORDER BY name")
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +55,7 @@ func Targets(ctx context.Context, v *vault.Vault) ([]Target, error) {
 	for rows.Next() {
 		var t Target
 		var cfg string
-		if err := rows.Scan(&t.Name, &t.Dir, &cfg, &t.RunID, &t.Parser, &t.PrefsAt, &t.Updated); err != nil {
+		if err := rows.Scan(&t.Name, &t.Dir, &cfg, &t.RunID, &t.Parser, &t.PrefsAt, &t.MediaAt, &t.Updated); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(cfg), &t.Config); err != nil {
@@ -152,9 +153,10 @@ type fileRow struct {
 func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Result, error) {
 	start := time.Now()
 	res := Result{Target: t.Name}
-	var lastRun, prefsAt int64
+	var lastRun, prefsAt, mediaAt int64
 	if err := v.DB.QueryRowContext(ctx, `SELECT coalesce((SELECT max(id) FROM runs), 0),
-		coalesce((SELECT max(updated_at) FROM chat_prefs), 0)`).Scan(&lastRun, &prefsAt); err != nil {
+		coalesce((SELECT max(updated_at) FROM chat_prefs), 0),
+		coalesce((SELECT max(updated_at) FROM attachments WHERE status = 'stored'), 0)`).Scan(&lastRun, &prefsAt, &mediaAt); err != nil {
 		return res, err
 	}
 	res.Full = t.RunID == 0 || t.Parser != parse.Version
@@ -177,7 +179,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			moved[k] = true
 		}
 	}
-	if !res.Full && t.RunID >= lastRun && t.PrefsAt >= prefsAt && len(moved) == 0 {
+	if !res.Full && t.RunID >= lastRun && t.PrefsAt >= prefsAt && t.MediaAt >= mediaAt && len(moved) == 0 {
 		return res, nil
 	}
 	byKey := map[string]*vault.Chat{}
@@ -209,7 +211,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		for k := range moved {
 			whole[k] = true
 		}
-		months, err := changedMonths(ctx, v, t.RunID)
+		months, err := changedMonths(ctx, v, t.RunID, t.MediaAt)
 		if err != nil {
 			return res, err
 		}
@@ -308,8 +310,8 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		chatsWritten[u.chat] = true
 	}
 	res.Chats = len(chatsWritten)
-	_, err = v.DB.ExecContext(ctx, "UPDATE exports SET run_id = ?, parser = ?, prefs_at = ?, updated_at = ? WHERE name = ?",
-		lastRun, parse.Version, prefsAt, time.Now().Unix(), t.Name)
+	_, err = v.DB.ExecContext(ctx, "UPDATE exports SET run_id = ?, parser = ?, prefs_at = ?, media_at = ?, updated_at = ? WHERE name = ?",
+		lastRun, parse.Version, prefsAt, mediaAt, time.Now().Unix(), t.Name)
 	res.Took = time.Since(start)
 	return res, err
 }
@@ -479,12 +481,16 @@ func changedChats(ctx context.Context, v *vault.Vault, t Target) (map[string]boo
 	return out, nil
 }
 
-// changedMonths are the months with messages added or revised after run.
-func changedMonths(ctx context.Context, v *vault.Vault, run int64) (map[string]map[time.Time]bool, error) {
+// changedMonths are the months with messages added or revised after run, or
+// newly stored media attachments after mediaAt.
+func changedMonths(ctx context.Context, v *vault.Vault, run, mediaAt int64) (map[string]map[time.Time]bool, error) {
 	rows, err := v.DB.QueryContext(ctx, `
 		SELECT source_id, chat, time FROM messages WHERE run_id > ?
 		UNION
-		SELECT m.source_id, m.chat, m.time FROM revisions r JOIN messages m ON m.id = r.message_id WHERE r.run_id > ?`, run, run)
+		SELECT m.source_id, m.chat, m.time FROM revisions r JOIN messages m ON m.id = r.message_id WHERE r.run_id > ?
+		UNION
+		SELECT m.source_id, m.chat, m.time FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.status = 'stored' AND a.updated_at > ?`,
+		run, run, mediaAt)
 	if err != nil {
 		return nil, err
 	}
@@ -597,7 +603,7 @@ func writeFile(ctx context.Context, v *vault.Vault, path, format string, c *vaul
 	if err != nil {
 		return 0, err
 	}
-	w := newWriter(f, format, c)
+	w := newWriter(f, format, c, v.Dir, path)
 	n := 0
 	err = v.Entries(ctx, c.SourceID, c.Chat, month.Unix(), month.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
 		n++

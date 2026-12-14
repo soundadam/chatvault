@@ -24,6 +24,7 @@ const (
 	StageDecrypt = "decrypt"
 	StageMerge   = "merge"
 	StageParse   = "parse"
+	StageMedia   = "media"
 	StageExport  = "export"
 	StageBackup  = "backup"
 )
@@ -43,10 +44,26 @@ type Options struct {
 	// takes the only (or most recently used) one.
 	Account     string
 	ToolVersion string
+	// NoMedia skips the media archiving stage.
+	NoMedia bool
+	// RescanMedia re-checks previously audited missing/pending media rows.
+	RescanMedia bool
+	// ImageDecoder optionally decodes platform-specific image assets.
+	ImageDecoder wechat.AssetDecoder
 	// NoExport skips the export stage.
 	NoExport bool
 	// NoBackup skips the backup stage.
 	NoBackup bool
+}
+
+// MediaReport is the outcome of the media archiving stage.
+type MediaReport struct {
+	Checked int
+	Stored  int
+	Pending int
+	Missing int
+	Changed int
+	Errors  int
 }
 
 // Report is the outcome of a sync.
@@ -57,6 +74,7 @@ type Report struct {
 	Added     int
 	Revised   int
 	Parsed    int
+	Media     MediaReport
 	Exports   []export.Result
 	Backups   []backup.Result
 	Durations map[string]time.Duration
@@ -141,6 +159,15 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 	rep.Durations[StageParse] = time.Since(t)
 	if err != nil {
 		return rep, err
+	}
+
+	if !opt.NoMedia {
+		t = time.Now()
+		rep.Media, err = syncMediaForAccount(ctx, v, src, acct, p.Plain, opt.RescanMedia, opt.ImageDecoder, progress)
+		rep.Durations[StageMedia] = time.Since(t)
+		if err != nil {
+			return rep, err
+		}
 	}
 
 	if !opt.NoExport {
@@ -286,6 +313,93 @@ func Backup(ctx context.Context, v *vault.Vault, force bool, progress func(Event
 		out = append(out, r)
 	}
 	return out, errors.Join(errs...)
+}
+
+// SyncMedia archives local media assets for one WeChat account without
+// re-running database decryption or message ingestion.
+func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)) (MediaReport, error) {
+	if progress == nil {
+		progress = func(Event) {}
+	}
+	acct, err := wechat.FindAccount(wechat.Root(), opt.Account)
+	if err != nil {
+		return MediaReport{}, err
+	}
+	src, err := v.EnsureSource(ctx, "wechat", acct.ID(), acct.Username())
+	if err != nil {
+		return MediaReport{}, err
+	}
+	plainDir := filepath.Join(v.SourceDir("wechat", acct.ID()), "plain")
+	return syncMediaForAccount(ctx, v, src, acct, plainDir, opt.RescanMedia, opt.ImageDecoder, progress)
+}
+
+func syncMediaForAccount(ctx context.Context, v *vault.Vault, src vault.Source, acct wechat.Account,
+	plainDir string, rescan bool, dec wechat.AssetDecoder, progress func(Event)) (MediaReport, error) {
+	var rep MediaReport
+	cands, err := v.PendingMedia(ctx, src.ID, rescan, dec != nil)
+	if err != nil {
+		return rep, err
+	}
+	if len(cands) == 0 {
+		return rep, nil
+	}
+	idx, err := wechat.OpenMediaIndex(ctx, acct, plainDir)
+	if err != nil {
+		return rep, err
+	}
+	defer idx.Close()
+
+	const batchSize = 500
+	batch := make([]vault.Attachment, 0, batchSize)
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		n, err := v.UpsertAttachments(ctx, batch)
+		rep.Changed += n
+		batch = batch[:0]
+		return err
+	}
+
+	total := len(cands)
+	for i, c := range cands {
+		if err := ctx.Err(); err != nil {
+			_ = flush()
+			return rep, err
+		}
+		atts, err := idx.Resolve(ctx, v, c, dec)
+		if err != nil {
+			rep.Errors++
+			progress(Event{Stage: StageMedia, Item: c.Kind, Done: i + 1, Total: total, Err: err})
+			if len(atts) == 0 {
+				continue
+			}
+		}
+		rep.Checked++
+		for _, a := range atts {
+			switch a.Status {
+			case vault.MediaStored:
+				rep.Stored++
+			case vault.MediaPending:
+				rep.Pending++
+			case vault.MediaMissing:
+				rep.Missing++
+			}
+			batch = append(batch, a)
+		}
+		if len(batch) >= batchSize {
+			if err := flush(); err != nil {
+				return rep, err
+			}
+		}
+		if (i+1)%50 == 0 || i+1 == total {
+			progress(Event{Stage: StageMedia, Item: c.Kind, Done: i + 1, Total: total})
+		}
+	}
+	if err := flush(); err != nil {
+		return rep, err
+	}
+	return rep, nil
 }
 
 // ImportKeys copies a keys file into the account's source directory, readable

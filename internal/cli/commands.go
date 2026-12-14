@@ -50,6 +50,7 @@ works on the copies.`,
 		},
 	}
 	cmd.Flags().StringVar(&opt.Account, "account", "", "WeChat account directory or username (default: the most recently used)")
+	cmd.Flags().BoolVar(&opt.NoMedia, "no-media", false, "skip archiving local media attachments")
 	cmd.Flags().BoolVar(&opt.NoExport, "no-export", false, "stop after parsing; leave exports as they are")
 	cmd.Flags().BoolVar(&opt.NoBackup, "no-backup", false, "do not run the backup targets")
 	return cmd
@@ -98,6 +99,10 @@ func printReport(w io.Writer, r *pipeline.Report) {
 	}
 	fmt.Fprintf(w, "merge     %d new, %d revised (%s)\n", r.Added, r.Revised, d(pipeline.StageMerge))
 	fmt.Fprintf(w, "parse     %d (%s)\n", r.Parsed, d(pipeline.StageParse))
+	if md, ok := r.Durations[pipeline.StageMedia]; ok {
+		fmt.Fprintf(w, "media     %d stored, %d pending, %d missing (%s)\n",
+			r.Media.Stored, r.Media.Pending, r.Media.Missing, md.Round(time.Millisecond))
+	}
 	printExports(w, r.Exports)
 	printBackups(w, r.Backups)
 }
@@ -163,6 +168,10 @@ func (app *App) status(ctx context.Context) error {
 	fmt.Fprintf(app.Out, "vault     %s\n", v.Dir)
 	fmt.Fprintf(app.Out, "messages  %d in %d chats (%d revised forms kept)\n", s.Messages, s.Chats, s.Revisions)
 	fmt.Fprintf(app.Out, "contacts  %d\n", s.Contacts)
+	if s.MediaStored+s.MediaPending+s.MediaMissing > 0 {
+		fmt.Fprintf(app.Out, "media     %d stored (%s), %d pending, %d missing\n",
+			s.MediaStored, humanSize(s.MediaBytes), s.MediaPending, s.MediaMissing)
+	}
 	last := "never"
 	if s.LastRun > 0 {
 		last = time.Unix(s.LastRun, 0).Format("2006-01-02 15:04")

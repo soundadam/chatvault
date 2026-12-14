@@ -5,6 +5,7 @@
 // Layout of the vault directory:
 //
 //	vault.sqlite                      messages, contacts, derived and user tables
+//	media/<sha256[:2]>/<sha256>.<ext> content-addressed archived media assets
 //	sources/<platform>/<account>/     keys.json, state.json, snapshot/, plain/
 //	export/<target>/                  default home of export targets
 package vault

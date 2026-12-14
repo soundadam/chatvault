@@ -208,25 +208,27 @@ func Run(ctx context.Context, v *vault.Vault, t Target, force bool, progress Pro
 	return res, err
 }
 
-// vaultState sums up what a copy would hold: the runs (every import), the
-// user's chat prefs, and the export and backup settings. Parsed rows are not
-// in it; they are rebuilt from the runs.
+// vaultState sums up what a copy would hold: the runs (every import), archived
+// attachment records, the user's chat prefs, and the export and backup
+// settings. Parsed rows are not in it; they are rebuilt from the runs.
 func vaultState(ctx context.Context, v *vault.Vault) (string, error) {
-	var runID, runEnd, prefsAt, prefs int64
+	var runID, runEnd, prefsAt, prefs, mediaAt, mediaStored int64
 	var exports, backups string
 	err := v.DB.QueryRowContext(ctx, `SELECT
 		(SELECT coalesce(max(id), 0) FROM runs),
 		(SELECT coalesce(max(finished_at), 0) FROM runs),
 		(SELECT coalesce(max(updated_at), 0) FROM chat_prefs),
 		(SELECT count(*) FROM chat_prefs),
+		(SELECT coalesce(max(updated_at), 0) FROM attachments WHERE status = 'stored'),
+		(SELECT count(*) FROM attachments WHERE status = 'stored'),
 		(SELECT coalesce(group_concat(name || '|' || dir || '|' || config, ';'), '') FROM (SELECT * FROM exports ORDER BY name)),
 		(SELECT coalesce(group_concat(name || '|' || dir || '|' || config, ';'), '') FROM (SELECT * FROM backups ORDER BY name))`,
-	).Scan(&runID, &runEnd, &prefsAt, &prefs, &exports, &backups)
+	).Scan(&runID, &runEnd, &prefsAt, &prefs, &mediaAt, &mediaStored, &exports, &backups)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.Sum256([]byte(exports + "\n" + backups))
-	return fmt.Sprintf("v%d r%d/%d p%d/%d %x", vault.SchemaVersion(), runID, runEnd, prefsAt, prefs, h[:8]), nil
+	return fmt.Sprintf("v%d r%d/%d m%d/%d p%d/%d %x", vault.SchemaVersion(), runID, runEnd, mediaAt, mediaStored, prefsAt, prefs, h[:8]), nil
 }
 
 // snapshot writes a consistent copy of the vault next to it and returns its

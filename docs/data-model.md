@@ -5,7 +5,7 @@ writer, so any layer above the first can be thrown away and rebuilt.
 
 | layer | tables | written by | may be rebuilt |
 |---|---|---|---|
-| 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history` | `sync` (merge) | never: only added to |
+| 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media) | never: only added to |
 | 2 derived | `chats`, `parsed` | `sync` (parse) | yes, from layer 1 |
 | 3 user | `chat_prefs`, `exports`, `export_files`, `backups` | `chat set`, `export add`, `backup add`, export and backup runs | no |
 
@@ -36,6 +36,18 @@ reparses every row older than it, and export targets rebuild in full. A new
 message kind or a fix to an existing one is a parser change, not a schema
 change.
 
+## Media attachments
+
+`attachments` tracks archived media assets per `(message_id, role)` (`file`,
+`video`, `thumb`, `voice`, `image`). Stored files live under
+`media/<sha256[:2]>/<sha256>.<ext>` inside the vault directory, deduplicated by
+SHA-256 and copied with APFS `clonefile` on macOS.
+
+Once an attachment reaches `status = 'stored'`, later syncs never downgrade it
+to `missing` even if WeChat clears its local cache. Unchanged attachment rows
+keep their existing `updated_at` timestamp so incremental exports only rewrite
+months that gained newly stored media.
+
 ## Exports
 
 An export target is a row in `exports`: a format, a directory and a config
@@ -55,10 +67,11 @@ An export run:
 2. otherwise rewrites every month of a chat whose prefs or unlocked contact
    changed since `prefs_at` / `run_id`, any group chat where a renamed sender
    spoke, or whose recorded files are not at its path now (so a change of
-   layout moves them), and the months that gained messages or revisions since
-   `run_id`. Once a contact has a user `alias` in `chat_prefs`, it overrides
-   the upstream contact name in both direct and group chats, and later
-   upstream renames do not trigger rewrites;
+   layout moves them), and the months that gained messages, revisions, or
+   newly stored media attachments since `run_id` / `media_at`. Once a contact
+   has a user `alias` in `chat_prefs`, it overrides the upstream contact name
+   in both direct and group chats, and later upstream renames do not trigger
+   rewrites;
 3. deletes files it no longer produces and empty folders.
 
 Files are written to a temporary name and renamed, so a reader never sees half
@@ -81,9 +94,11 @@ recipients, how many copies to keep). A run, after every sync or on
    are touched.
 
 A missing directory is an error, not created, so a backup never lands on the
-local disk under an unmounted drive's path. Layer 1 is the only thing a copy
-must hold: `chatvault backup restore` checks the sha256 and SQLite's
-`quick_check`, and any derived data can be rebuilt from it.
+local disk under an unmounted drive's path. Layer 1 in `vault.sqlite` is what a
+backup copy holds: `chatvault backup restore` checks the sha256 and SQLite's
+`quick_check`, and any derived data can be rebuilt from it. Archived media
+files under `media/` are stored separately on disk and should be backed up
+alongside the vault (for example via Time Machine or `rsync`).
 
 ## Changing the schema
 
