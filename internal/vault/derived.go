@@ -57,6 +57,13 @@ func (v *Vault) Reparse(ctx context.Context, progress func(done, total int)) (in
 			tx.Rollback()
 			return done, err
 		}
+		// The search index follows parsed in the same transaction.
+		fts, err := tx.PrepareContext(ctx, ftsUpsert+"p.message_id = ?")
+		if err != nil {
+			up.Close()
+			tx.Rollback()
+			return done, err
+		}
 		for _, r := range batch {
 			res := parse.Message(r.typ, r.sub, r.content, ChatKind(r.chat) == "group")
 			var data any
@@ -64,6 +71,7 @@ func (v *Vault) Reparse(ctx context.Context, progress func(done, total int)) (in
 				b, err := json.Marshal(res.Data)
 				if err != nil {
 					up.Close()
+					fts.Close()
 					tx.Rollback()
 					return done, err
 				}
@@ -71,11 +79,19 @@ func (v *Vault) Reparse(ctx context.Context, progress func(done, total int)) (in
 			}
 			if _, err := up.ExecContext(ctx, r.id, parse.Version, res.Kind, res.Text, data, nullStr(res.Sender)); err != nil {
 				up.Close()
+				fts.Close()
+				tx.Rollback()
+				return done, err
+			}
+			if _, err := fts.ExecContext(ctx, r.id); err != nil {
+				up.Close()
+				fts.Close()
 				tx.Rollback()
 				return done, err
 			}
 		}
 		up.Close()
+		fts.Close()
 		if err := tx.Commit(); err != nil {
 			return done, err
 		}

@@ -9,6 +9,7 @@ import (
 type MediaQuery struct {
 	Status string // stored, pending, missing
 	Role   string // image, video, file, voice, thumb
+	Query  string // space-separated terms, each in the filename, chat name or message text
 	Limit  int    // newest first; 0: 1000
 }
 
@@ -31,6 +32,12 @@ func (v *Vault) MediaItems(ctx context.Context, q MediaQuery) ([]MediaItem, erro
 	}
 	if q.Role != "" {
 		where, args = append(where, "a.role = ?"), append(args, q.Role)
+	}
+	for _, t := range SearchTerms(q.Query) {
+		pat := "%" + likeEscape(t) + "%"
+		where = append(where, `(a.filename LIKE ? ESCAPE '\' OR pa.text LIKE ? ESCAPE '\'
+			OR p.alias LIKE ? ESCAPE '\' OR ct.name LIKE ? ESCAPE '\' OR m.chat LIKE ? ESCAPE '\')`)
+		args = append(args, pat, pat, pat, pat, pat)
 	}
 	cond := ""
 	if len(where) > 0 {

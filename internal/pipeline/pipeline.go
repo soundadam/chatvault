@@ -198,6 +198,12 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 	rep.Parsed, err = v.Reparse(ctx, func(done, total int) {
 		progress(Event{Stage: StageParse, Done: done, Total: total})
 	})
+	if err == nil {
+		// A vault from before the search index gets it filled once.
+		_, err = v.EnsureSearchIndex(ctx, func(done, total int) {
+			progress(Event{Stage: StageParse, Done: done, Total: total, Item: "search index"})
+		})
+	}
 	rep.Durations[StageParse] = time.Since(t)
 	if err != nil {
 		return rep, err

@@ -182,4 +182,21 @@ ALTER TABLE chat_prefs ADD COLUMN note TEXT;          -- free-form user note
 ALTER TABLE chat_prefs ADD COLUMN reviewed_name TEXT; -- contacts.name when last reviewed
 ALTER TABLE chat_prefs ADD COLUMN reviewed_at INTEGER; -- unix seconds of that review
 `,
+	// 5: full-text search index. Derived (layer 2) like parsed: one row per
+	// parsed message, rowid = messages.id, kept current by Reparse and
+	// UpsertAttachments. An existing vault's rows are indexed in batches by
+	// EnsureSearchIndex; until search_state.complete is 1, Search scans.
+	`
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+    text,   -- parsed.text
+    files,  -- the message's attachment filenames, space-separated
+    content = '', contentless_delete = 1, tokenize = 'trigram'
+);
+CREATE TABLE search_state (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    upto     INTEGER NOT NULL DEFAULT 0, -- parsed rows through this message_id are indexed
+    complete INTEGER NOT NULL DEFAULT 0  -- 1 once every parsed row is
+);
+INSERT INTO search_state (id, upto, complete) SELECT 1, 0, NOT EXISTS (SELECT 1 FROM parsed);
+`,
 }

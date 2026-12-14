@@ -6,7 +6,7 @@ writer, so any layer above the first can be thrown away and rebuilt.
 | layer | tables | written by | may be rebuilt |
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media) | never: only added to |
-| 2 derived | `chats`, `parsed` | `sync` (parse) | yes, from layer 1 |
+| 2 derived | `chats`, `parsed`, `messages_fts`, `search_state` | `sync` (parse, media) | yes, from layer 1 |
 | 3 user | `chat_prefs`, `exports`, `export_files`, `backups` | `chat set`, `contacts set`, `alias import`, `export add`, `backup add`, export and backup runs | no |
 
 The tables and their columns are commented in
@@ -35,6 +35,31 @@ interpreted, so a better parser can always go back to the source.
 reparses every row older than it, and export targets rebuild in full. A new
 message kind or a fix to an existing one is a parser change, not a schema
 change.
+
+## Search
+
+`messages_fts` is a contentless FTS5 table with the `trigram` tokenizer, one
+row per `parsed` row (`rowid` = `messages.id`): the message's readable text
+and its attachments' filenames, space-separated. `Reparse` writes a message's
+row in the same transaction as its `parsed` row, and `UpsertAttachments`
+rewrites it when an attachment's filename changes, so neither layer 1 nor the
+exports are touched by indexing.
+
+A vault from before the index (schema 4) has its rows indexed by
+`EnsureSearchIndex`: in batches of 2000 messages, one transaction each,
+remembering how far it got in `search_state.upto`, so it can stop and resume.
+`sync` runs it after parsing, `chatvault search` before searching, and the
+TUI in the background at start. `search_state.complete` turns 1 once every
+parsed row is in; a vault created with the index starts complete.
+
+A search's terms are split on spaces and must all occur (AND), ignoring
+case, in the text or a filename. Terms of three or more characters are
+looked up in the index (`MATCH`, each term a quoted string); trigrams cannot
+find a shorter term (`发票`, `合同`), so those, and every term while the
+index is still being filled, are matched with `LIKE` on `parsed.text` and
+`attachments.filename`. Hits come newest first; hidden chats are left out
+unless asked for. The index can be dropped and rebuilt: empty `messages_fts`
+and set `search_state` to `upto = 0, complete = 0`.
 
 ## Media attachments
 
