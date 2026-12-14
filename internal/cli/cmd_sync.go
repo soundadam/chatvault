@@ -46,6 +46,7 @@ works on the copies.`,
 	cmd.Flags().BoolVar(&opt.NoMedia, "no-media", false, "skip archiving local media attachments")
 	cmd.Flags().BoolVar(&opt.NoExport, "no-export", false, "stop after parsing; leave exports as they are")
 	cmd.Flags().BoolVar(&opt.NoBackup, "no-backup", false, "do not run the backup targets")
+	addCatalogFlag(cmd, &opt)
 	return cmd
 }
 

@@ -10,7 +10,8 @@ backups to external destinations (`chatvault backup add --recipients-file ...`).
 1. **Single writer, append-only Layer 1**: Only `chatvault` writes to
    `vault.sqlite`. Imported raw data (`sources`, `runs`, `messages`,
    `revisions`, `contacts`, `contact_history`, `attachments`) is never deleted
-   or overwritten.
+   or overwritten. Narrowing the sync scope (`chatvault scope`) only stops
+   new messages of a chat from being stored; it never removes old ones.
 2. **Physical read-only access for readers**: Internal readers such as
    `chatvault mcp` open the vault through `vault.OpenReadOnly`, which uses
    `file:<path>?mode=ro&_pragma=query_only(1)`. External scripts, DuckDB, and
@@ -32,6 +33,15 @@ than internal base tables. Columns in these views are additive-only:
 - **`v_chats`**: `source_id, platform, account, chat, kind, display_name, alias, contact_name, folder, hidden, tags, note, message_count, first_time, last_time`
 - **`v_messages`**: `id, source_id, platform, account, chat, chat_kind, time, sender, sender_name, kind, text, data, recalled`
 - **`v_attachments`**: `id, message_id, source_id, platform, account, chat, role, variant, status, filename, ext, size, rel_path, sha256`
+- **`v_chat_scope`** (schema v8): `source_id, platform, account, chat, kind, mode, mark, in_scope, message_count, seen, skipped, last_time`.
+  One row per chat a source knows from its messages, its chat list
+  (`sync --catalog`) or a scope mark. `mode` is the source's sync scope
+  (`all` or `selected`), `mark` is `include`, `exclude` or empty, and
+  `in_scope` is 1 when `sync` stores the chat's new messages. An
+  out-of-scope chat can still have `message_count > 0`, because excluding
+  never deletes what the vault has (see
+  [Selective sync](data-model.md#selective-sync)). `skipped` is 1 while
+  messages left out by the scope await a backfill.
 
 Read-only readers inside chatvault, such as `chatvault mcp`, use the query
 methods on `*vault.Vault`

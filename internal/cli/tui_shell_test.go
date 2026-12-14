@@ -21,7 +21,7 @@ func settle(m *uiModel, cmd tea.Cmd) {
 			settle(m, c)
 		}
 	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, overviewMsg, contactsLoadedMsg, contactDetailMsg,
-		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg:
+		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg, scopeLoadedMsg:
 		_, next := m.Update(msg)
 		settle(m, next)
 	}
@@ -57,7 +57,7 @@ func TestUIScreensFitWideAndNarrow(t *testing.T) {
 	settle(m, m.load())
 	for _, size := range [][2]int{{140, 40}, {96, 24}, {95, 24}, {80, 20}, {60, 16}, {44, 12}, {20, 8}} {
 		resize(m, size[0], size[1])
-		for _, scr := range []string{"1", "2", "3", "4", "5"} {
+		for _, scr := range []string{"1", "2", "3", "4", "5", "6"} {
 			press(m, scr)
 			if m.typing() {
 				press(m, "esc") // the Search input takes the keys when empty

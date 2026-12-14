@@ -62,6 +62,9 @@ type Options struct {
 	NoExport bool
 	// NoBackup skips the backup stage.
 	NoBackup bool
+	// Catalog stores contacts and the chat list only, no messages, so the
+	// sync scope can be chosen first (see scope.go).
+	Catalog bool
 }
 
 // MediaReport is the outcome of the media archiving stage.
@@ -182,6 +185,7 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 		progress = func(Event) {}
 	}
 	rep := &Report{Durations: map[string]time.Duration{}}
+	ctx, opt = catalogMode(ctx, opt)
 	accts, err := SyncSources(v, opt.Platform, opt.Account, true)
 	if err != nil {
 		return rep, err
@@ -241,9 +245,17 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 		src, err := v.EnsureSource(ctx, acct.Platform, acct.ID, acct.Self)
 		if err == nil {
 			var mres source.MergeResult
-			mres, err = d.Merge(ctx, v, src, acct, prep.PlainDir, opt.ToolVersion, forward)
+			var backfilled func() error
+			if backfilled, err = scopeMerge(ctx, v, src, progress); err == nil {
+				mres, err = d.Merge(ctx, v, src, acct, prep.PlainDir, opt.ToolVersion, forward)
+			}
 			rep.Accounts[i].Added = mres.Added
 			rep.Accounts[i].Revised = mres.Revised
+			// A database no key opened was not re-read: keep the backfill
+			// pending so the next sync reads the source in full again.
+			if err == nil && len(prep.Failed) == 0 {
+				err = backfilled()
+			}
 		}
 		rep.Durations[StageMerge] += time.Since(t)
 		if err != nil {

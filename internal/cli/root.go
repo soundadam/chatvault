@@ -31,7 +31,7 @@ const (
 // ignored.
 var rootGroups = map[string]string{
 	"ui": groupStart, "check": groupStart, "status": groupStart,
-	"sync": groupSync, "media": groupSync,
+	"sync": groupSync, "media": groupSync, "scope": groupSync,
 	"chats": groupBrowse, "show": groupBrowse, "search": groupBrowse,
 	"chat": groupBrowse, "contacts": groupBrowse, "alias": groupBrowse,
 	"export": groupOutput, "backup": groupOutput, "mcp": groupOutput,
@@ -133,6 +133,7 @@ otherwise.`,
 	root.AddCommand(
 		app.newSyncCommand(),
 		app.newMediaCommand(),
+		app.newScopeCommand(),
 		app.newExportCommand(),
 		app.newBackupCommand(),
 		app.newStatusCommand(),

@@ -197,6 +197,7 @@ type Run struct {
 	Added   int
 	Revised int
 	touched map[string]bool
+	scope   runScope // which chats it stores; see scope.go
 	v       *Vault
 }
 
@@ -206,6 +207,9 @@ func (v *Vault) BeginRun(ctx context.Context, src Source, toolVersion string) (*
 	err := v.DB.QueryRowContext(ctx,
 		"INSERT INTO runs (source_id, started_at, tool_version) VALUES (?, ?, ?) RETURNING id",
 		src.ID, time.Now().Unix(), toolVersion).Scan(&r.ID)
+	if err == nil {
+		err = r.loadScope(ctx)
+	}
 	return r, err
 }
 
@@ -230,6 +234,9 @@ func (r *Run) Finish(ctx context.Context) error {
 		if _, err := up.ExecContext(ctx, r.Source.ID, chat, ChatKindFor(r.Source.Platform, chat), r.Source.ID, chat); err != nil {
 			return err
 		}
+	}
+	if err := r.finishCatalog(ctx, tx); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE runs SET finished_at = ?, added = ?, revised = ? WHERE id = ?",
 		time.Now().Unix(), r.Added, r.Revised, r.ID); err != nil {
