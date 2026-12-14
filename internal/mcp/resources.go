@@ -1,0 +1,115 @@
+package mcp
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+//go:embed guide.md
+var guide string
+
+// Resource URIs.
+const (
+	uriOverview = "chatvault://overview"
+	uriSources  = "chatvault://sources"
+	uriGuide    = "chatvault://guide"
+)
+
+func (s *Server) addResources() {
+	s.srv.AddResource(&sdk.Resource{
+		URI:         uriOverview,
+		Name:        "overview",
+		Title:       "Vault overview",
+		Description: "What the vault holds: accounts, chat kinds, message and media counts, and whether the search index is complete.",
+		MIMEType:    "text/markdown",
+	}, s.readOverview)
+	s.srv.AddResource(&sdk.Resource{
+		URI:         uriSources,
+		Name:        "sources",
+		Title:       "Accounts",
+		Description: "The imported accounts as JSON (the same as the list_sources tool).",
+		MIMEType:    "application/json",
+	}, s.readSources)
+	s.srv.AddResource(&sdk.Resource{
+		URI:         uriGuide,
+		Name:        "guide",
+		Title:       "How to query chatvault",
+		Description: "The retrieval workflow, output limits, citation format, conventions and the read-only SQL views.",
+		MIMEType:    "text/markdown",
+	}, func(_ context.Context, req *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+		return text(uriGuide, "text/markdown", guide), nil
+	})
+}
+
+func text(uri, mime, body string) *sdk.ReadResourceResult {
+	return &sdk.ReadResourceResult{Contents: []*sdk.ResourceContents{{URI: uri, MIMEType: mime, Text: body}}}
+}
+
+func (s *Server) readOverview(ctx context.Context, _ *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+	st, err := s.v.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	srcs, err := s.sources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kinds, err := s.v.ChatKinds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	indexed, err := s.v.SearchIndexComplete(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	b.WriteString("# chatvault overview\n\n")
+	fmt.Fprintf(&b, "%d accounts, %d chats, %d messages. Last sync: %s.\n\n", st.Sources, st.Chats, st.Messages, orNever(iso(st.LastRun)))
+	if len(srcs) > 0 {
+		b.WriteString("## Accounts\n\n| source_id | platform | account | chats | messages | last sync |\n|---|---|---|---|---|---|\n")
+		for _, src := range srcs {
+			fmt.Fprintf(&b, "| %d | %s | %s | %d | %d | %s |\n", src.SourceID, src.Platform, src.Account, src.Chats, src.Messages, orNever(src.LastSync))
+		}
+		b.WriteString("\n")
+	}
+	if len(kinds) > 0 {
+		b.WriteString("## Chats by kind\n\n| kind | chats | messages |\n|---|---|---|\n")
+		for _, k := range kinds {
+			fmt.Fprintf(&b, "| %s | %d | %d |\n", k.Kind, k.Chats, k.Messages)
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "## Media\n\n%d files archived (%d MB), %d not archived yet, %d missing from the source.\n\n",
+		st.MediaStored, st.MediaBytes>>20, st.MediaPending, st.MediaMissing)
+	if indexed {
+		b.WriteString("The search index is complete.\n")
+	} else {
+		b.WriteString("The search index is incomplete: search still works, more slowly (`chatvault search` completes it).\n")
+	}
+	b.WriteString("\nSee chatvault://guide for how to query.\n")
+	return text(uriOverview, "text/markdown", b.String()), nil
+}
+
+func orNever(s string) string {
+	if s == "" {
+		return "never"
+	}
+	return s
+}
+
+func (s *Server) readSources(ctx context.Context, _ *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+	srcs, err := s.sources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.MarshalIndent(map[string]any{"sources": srcs}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return text(uriSources, "application/json", string(body)), nil
+}
