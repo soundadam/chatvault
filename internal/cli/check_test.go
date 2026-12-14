@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/qq"
+	"github.com/soundadam/chatvault/internal/source"
+	sourceall "github.com/soundadam/chatvault/internal/source/all"
 	"github.com/soundadam/chatvault/internal/vault"
 	"github.com/soundadam/chatvault/internal/wechat"
 )
@@ -50,7 +53,7 @@ func importFakeKeys(t *testing.T, dir string, a wechat.Account) {
 		t.Fatal(err)
 	}
 	defer v.Close()
-	p := pipeline.KeysPath(v, a)
+	p := pipeline.KeysPathFor(v, source.Account{Platform: "wechat", ID: a.ID(), Root: a.Dir})
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +63,10 @@ func importFakeKeys(t *testing.T, dir string, a wechat.Account) {
 }
 
 func TestCheckKeysAcrossAccounts(t *testing.T) {
-	old := keyCoverage
-	t.Cleanup(func() { keyCoverage = old })
+	sourceall.Register()
+	t.Cleanup(func() { sourceall.WeChatDriver.KeyCoverageHook = nil })
 	essentialMissing := false
-	keyCoverage = func(a wechat.Account, keys [][]byte) ([]string, []string, error) {
+	sourceall.WeChatDriver.KeyCoverageHook = func(a wechat.Account, keys [][]byte) ([]string, []string, error) {
 		if essentialMissing {
 			return []string{"contact/contact.db"}, []string{"message/message_0.db", "session/session.db"}, nil
 		}
@@ -122,5 +125,22 @@ func TestCheckSingleAccountWithoutKeys(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "FAIL  keys for wxid_solo_0001: not imported") ||
 		!strings.Contains(out, "run `chatvault keys extract` (or `chatvault keys import keys.json`)") {
 		t.Fatalf("single account (%d):\n%s", code, out)
+	}
+}
+
+func TestCheckNoPlatformInstalled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(qq.EnvRoot, filepath.Join(home, "no-qq"))
+	if !strings.HasPrefix(wechat.Root(), home) {
+		t.Skip("WeChat root does not follow HOME here")
+	}
+	code, out, _ := runCLI(t.TempDir(), "", "check")
+	// Neither platform has local data: one failure, the first platform's
+	// reason, and no per-platform error line.
+	if code == 0 || strings.Count(out, "FAIL") != 1 ||
+		!strings.Contains(out, "FAIL  no WeChat 4.x data at ") ||
+		strings.Contains(out, "WeChat 4.x: ") || strings.Contains(out, "NTQQ") {
+		t.Fatalf("nothing installed (%d):\n%s", code, out)
 	}
 }
