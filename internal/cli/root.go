@@ -107,6 +107,7 @@ piped, it prints the vault's status. The vault is ~/Documents/ChatVault unless
 	)
 	root.AddCommand(
 		app.newSyncCommand(),
+		app.newMediaCommand(),
 		app.newExportCommand(),
 		app.newBackupCommand(),
 		app.newStatusCommand(),

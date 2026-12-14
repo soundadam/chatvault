@@ -285,18 +285,23 @@ func (v *Vault) Names(ctx context.Context, sourceID int64) (map[string]string, e
 
 // Entry is one message as exports and the UI show it.
 type Entry struct {
-	ID       int64           `json:"id"`
-	Time     int64           `json:"ts"`
-	Sender   string          `json:"sender,omitempty"`
-	Kind     string          `json:"kind"`
-	Text     string          `json:"text"`
-	Data     json.RawMessage `json:"data,omitempty"`
-	Recalled bool            `json:"recalled,omitempty"`
+	ID          int64           `json:"id"`
+	Time        int64           `json:"ts"`
+	Sender      string          `json:"sender,omitempty"`
+	Kind        string          `json:"kind"`
+	Text        string          `json:"text"`
+	Data        json.RawMessage `json:"data,omitempty"`
+	Recalled    bool            `json:"recalled,omitempty"`
+	Attachments []Attachment    `json:"attachments,omitempty"`
 }
 
 // Entries calls fn for each message of a chat with from <= time < to, in
 // order. Messages not parsed yet come with kind "pending".
 func (v *Vault) Entries(ctx context.Context, sourceID int64, chat string, from, to int64, fn func(*Entry) error) error {
+	atts, err := v.storedAttachmentsForRange(ctx, sourceID, chat, from, to)
+	if err != nil {
+		return err
+	}
 	rows, err := v.DB.QueryContext(ctx, `
 		SELECT m.id, m.time, coalesce(m.sender, p.sender, ''), coalesce(p.kind, 'pending'),
 		       coalesce(p.text, ''), p.data,
@@ -318,6 +323,7 @@ func (v *Vault) Entries(ctx context.Context, sourceID int64, chat string, from, 
 		if data.Valid {
 			e.Data = json.RawMessage(data.String)
 		}
+		e.Attachments = atts[e.ID]
 		if err := fn(&e); err != nil {
 			return err
 		}
@@ -372,6 +378,8 @@ func (v *Vault) Source(ctx context.Context, id int64) (Source, error) {
 type Stats struct {
 	Sources, Chats, Messages, Revisions, Contacts, Runs int
 	LastRun                                             int64
+	MediaStored, MediaPending, MediaMissing             int
+	MediaBytes                                          int64
 }
 
 func (v *Vault) Stats(ctx context.Context) (Stats, error) {
@@ -379,7 +387,15 @@ func (v *Vault) Stats(ctx context.Context) (Stats, error) {
 	err := v.DB.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM sources), (SELECT count(*) FROM chats), (SELECT count(*) FROM messages),
 		(SELECT count(*) FROM revisions), (SELECT count(*) FROM contacts), (SELECT count(*) FROM runs),
-		(SELECT coalesce(max(finished_at), 0) FROM runs)`).
-		Scan(&s.Sources, &s.Chats, &s.Messages, &s.Revisions, &s.Contacts, &s.Runs, &s.LastRun)
+		(SELECT coalesce(max(finished_at), 0) FROM runs),
+		(SELECT count(*) FROM attachments WHERE status = 'stored'),
+		(SELECT count(*) FROM attachments WHERE status = 'pending'),
+		(SELECT count(*) FROM attachments WHERE status = 'missing'),
+		(SELECT coalesce(sum(size), 0) FROM (
+			SELECT sha256, max(size) AS size FROM attachments
+			WHERE status = 'stored' AND sha256 IS NOT NULL GROUP BY sha256
+		))`).
+		Scan(&s.Sources, &s.Chats, &s.Messages, &s.Revisions, &s.Contacts, &s.Runs, &s.LastRun,
+			&s.MediaStored, &s.MediaPending, &s.MediaMissing, &s.MediaBytes)
 	return s, err
 }
