@@ -288,9 +288,8 @@ func (m *uiModel) View() tea.View {
 	s := m.screens[m.active]
 	nav, _ := m.nav()
 	help := append(s.help(m), tui.Hint{Text: "? keys", Rank: 1}, tui.Hint{Text: fmt.Sprintf("1-%d screens", len(m.screens)), Rank: 6})
-	if m.active != scrOverview {
-		help = append(help, m.acct.hint()...)
-	}
+	// A picks what the lists show and what s syncs, so the Overview names it too.
+	help = append(help, m.acct.hint()...)
 	if m.typing() {
 		help = s.help(m)
 	}
@@ -310,7 +309,7 @@ func (m *uiModel) guideSections() []tui.Section {
 		{Keys: "1 2 3 4 5", What: "Chats, Contacts, Media, Overview, Search (alt+1-5 while typing)"},
 		{Keys: "ctrl+k", What: "search messages"},
 		{Keys: "click", What: "a tab, a row or a pane; the wheel scrolls"},
-		{Keys: "s", What: "sync now"},
+		{Keys: "s", What: "sync now (every configured source, or the one A shows)"},
 		{Keys: "M", What: "rescan missing and pending media"},
 	}}
 	global.Keys = append(global.Keys, m.acct.guideKey()...)

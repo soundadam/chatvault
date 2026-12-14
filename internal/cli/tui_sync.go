@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
 )
@@ -16,23 +17,62 @@ type (
 		ch chan tea.Msg
 	}
 	syncDoneMsg struct {
-		rep   *pipeline.Report
-		media bool // a media rescan, not a full sync
-		err   error
+		rep  *pipeline.Report
+		kind syncKind
+		err  error
 	}
 )
 
+// syncKind is what a background run on the progress line does.
+type syncKind int
+
+const (
+	syncFull   syncKind = iota // s: copy, decrypt, merge, parse, media, export, backup
+	syncMedia                  // M: rescan media, then export
+	syncExport                 // e on the Overview: the export targets alone
+)
+
+// tuiSync runs a sync; a variable so tests do not read local archives.
+var tuiSync = pipeline.Sync
+
+// tuiExport brings every export target up to date; a variable for tests.
+var tuiExport = func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
+	rep := &pipeline.Report{}
+	var err error
+	rep.Exports, err = pipeline.Export(ctx, v, progress)
+	return rep, err
+}
+
+// syncOptions are what s syncs: the source A shows, or with all of them
+// shown, every configured one.
+func (m *uiModel) syncOptions() pipeline.Options {
+	opt := pipeline.Options{ToolVersion: m.app.Identity.Version}
+	if src, ok := m.acct.selected(); ok {
+		opt.Platform, opt.Account = or(src.Platform, "wechat"), src.Account
+	}
+	return opt
+}
+
 func (m *uiModel) startSync() tea.Cmd {
-	return m.runSync(false, func(ctx context.Context, v *vault.Vault, version string, progress func(pipeline.Event)) (*pipeline.Report, error) {
-		return pipeline.Sync(ctx, v, pipeline.Options{ToolVersion: version}, progress)
+	opt := m.syncOptions()
+	cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
+		return tuiSync(ctx, v, opt, progress)
 	})
+	if opt.Account != "" {
+		m.syncLine = "starting · " + m.acct.name() + " only"
+	}
+	return cmd
 }
 
 // startRescan re-checks missing and pending media, as
 // `chatvault media sync --rescan --export` does.
-func (m *uiModel) startRescan() tea.Cmd { return m.runSync(true, rescanMedia) }
+func (m *uiModel) startRescan() tea.Cmd { return m.runSync(syncMedia, rescanMedia) }
 
-func (m *uiModel) runSync(media bool, run func(context.Context, *vault.Vault, string, func(pipeline.Event)) (*pipeline.Report, error)) tea.Cmd {
+// startExport brings the export targets up to date, as `chatvault export`
+// does.
+func (m *uiModel) startExport() tea.Cmd { return m.runSync(syncExport, tuiExport) }
+
+func (m *uiModel) runSync(kind syncKind, run func(context.Context, *vault.Vault, string, func(pipeline.Event)) (*pipeline.Report, error)) tea.Cmd {
 	m.syncing = true
 	m.syncLine = "starting"
 	m.syncErrs = 0
@@ -46,7 +86,7 @@ func (m *uiModel) runSync(media bool, run func(context.Context, *vault.Vault, st
 			default: // the screen is behind; drop progress, not results
 			}
 		})
-		ch <- syncDoneMsg{rep: rep, media: media, err: err}
+		ch <- syncDoneMsg{rep: rep, kind: kind, err: err}
 		close(ch)
 	}()
 	return waitSync(ch)
@@ -78,11 +118,14 @@ func (m *uiModel) updateSync(msg tea.Msg) tea.Cmd {
 		return waitSync(msg.ch)
 	case syncDoneMsg:
 		m.syncing = false
-		what := map[bool]string{false: "sync: ", true: "media rescan: "}[msg.media]
-		if msg.err != nil {
+		what := map[syncKind]string{syncFull: "sync: ", syncMedia: "media rescan: ", syncExport: "export: "}[msg.kind]
+		switch {
+		case msg.err != nil:
 			m.setStatus(what+msg.err.Error(), true)
-		} else if msg.rep != nil {
-			m.setStatus(syncSummary(msg.rep, msg.media), false)
+		case msg.rep != nil && msg.kind == syncExport:
+			m.setStatus(exportSummary(msg.rep.Exports), false)
+		case msg.rep != nil:
+			m.setStatus(syncSummary(msg.rep, msg.kind == syncMedia), false)
 		}
 		cmds := []tea.Cmd{m.load()}
 		if m.chat != nil && len(m.months) > 0 {
@@ -152,6 +195,25 @@ func syncSummary(r *pipeline.Report, media bool) string {
 		if !b.Skipped {
 			s += ", backed up to " + b.Target
 		}
+	}
+	return s
+}
+
+// exportSummary is the status line after e on the Overview.
+func exportSummary(rs []export.Result) string {
+	if len(rs) == 0 {
+		return "exported: no export targets"
+	}
+	s := "exported:"
+	for i, r := range rs {
+		if i > 0 {
+			s += ";"
+		}
+		what := "up to date"
+		if r.Written > 0 || r.Removed > 0 {
+			what = fmt.Sprintf("%d files written, %d removed", r.Written, r.Removed)
+		}
+		s += " " + r.Target + " " + what
 	}
 	return s
 }

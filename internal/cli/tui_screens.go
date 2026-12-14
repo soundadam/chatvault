@@ -10,7 +10,7 @@ import (
 )
 
 // screen is one tab of the workspace. The shell draws the navigation bar
-// and the footer, handles the global keys (1-5, ctrl+k, ?, s, M, ctrl+c) and gives
+// and the footer, handles the global keys (1-5, ctrl+k, ?, s, M, A, ctrl+c) and gives
 // a screen the rest: its keys, clicks within its body, and the messages its
 // own commands produce.
 type screen interface {
@@ -112,7 +112,7 @@ func (chatsScreen) help(m *uiModel) []tui.Hint {
 	}
 	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "enter open", Rank: 0}, {Text: "o files", Rank: 3},
 		{Text: "/ filter", Rank: 4}, {Text: "F kinds", Rank: 4}, {Text: "a alias", Rank: 5}, {Text: "f folder", Rank: 6}, {Text: "h hide", Rank: 7},
-		{Text: "H hidden", Rank: 8}, {Text: "s sync", Rank: 2}, {Text: "M media rescan", Rank: 9}, {Text: "q quit", Rank: 0}}
+		{Text: "H hidden", Rank: 8}, {Text: m.acct.syncHint(), Rank: 2}, {Text: "M media rescan", Rank: 9}, {Text: "q quit", Rank: 0}}
 }
 
 func (chatsScreen) guide() tui.Section {
