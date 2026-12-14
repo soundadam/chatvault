@@ -141,3 +141,44 @@ func TestRoundTripProfiles(t *testing.T) {
 		})
 	}
 }
+
+func TestDecryptPreallocatedZeroPages(t *testing.T) {
+	p := NTQQ
+	hdr := append([]byte("QQ_NT DB HMAC_SHA1"), make([]byte, 1024-len("QQ_NT DB HMAC_SHA1"))...)
+	pass := []byte("ntqq_zero_pages!")
+	plainSrc := makeReservedSQLite(t, p, `
+		CREATE TABLE msgs (id INTEGER PRIMARY KEY, body TEXT);
+		INSERT INTO msgs VALUES (1, 'ok');
+	`)
+	encPath := filepath.Join(t.TempDir(), "enc.db")
+	if err := EncryptFileWithProfile(plainSrc, encPath, pass, hdr, p); err != nil {
+		t.Fatal(err)
+	}
+	// Append 3 pre-allocated all-zero pages, matching SQLITE_FCNTL_CHUNK_SIZE behavior.
+	encBytes, err := os.ReadFile(encPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encBytes = append(encBytes, make([]byte, 3*p.PageSize)...)
+	if err := os.WriteFile(encPath, encBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	page1 := encBytes[p.HeaderOffset : p.HeaderOffset+int64(p.PageSize)]
+	pageKey, ok := MatchKeyWithProfile(page1, [][]byte{pass}, p)
+	if !ok {
+		t.Fatal("passphrase did not match")
+	}
+	decPath := filepath.Join(t.TempDir(), "dec.db")
+	if err := DecryptFileWithProfile(encPath, decPath, pageKey, p); err != nil {
+		t.Fatalf("DecryptFileWithProfile with zero tail pages: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+decPath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var body string
+	if err := db.QueryRow("SELECT body FROM msgs WHERE id = 1").Scan(&body); err != nil || body != "ok" {
+		t.Fatalf("query = (%q, %v), want (ok, nil)", body, err)
+	}
+}

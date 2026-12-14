@@ -149,6 +149,38 @@ def _read_key_args(frame, triple):
     return ptr_reg.GetValueAsUnsigned(0), len_reg.GetValueAsUnsigned(0) & 0xFFFFFFFF
 
 
+_STATE = {}
+
+
+def on_key_hit(frame, bp_loc, *rest):
+    """Synchronous breakpoint callback: capture key args and auto-continue (return False)."""
+    st = _STATE
+    if not st or not frame or not frame.IsValid():
+        return False
+    proc = frame.GetThread().GetProcess()
+    if not proc or not proc.IsValid():
+        return False
+    pkey, nkey = _read_key_args(frame, st.get("triple", ""))
+    if pkey == 0 or nkey == 0 or nkey > 128:
+        return False
+    rerr = lldb.SBError()
+    raw = proc.ReadMemory(pkey, nkey, rerr)
+    if not rerr.Success() or not raw:
+        return False
+    try:
+        val = raw.decode("ascii")
+        if not all(0x20 <= ord(c) <= 0x7E for c in val):
+            val = raw.hex()
+    except UnicodeDecodeError:
+        val = raw.hex()
+    if val and val not in st["seen"]:
+        st["seen"].add(val)
+        st["keys"].append(val)
+        _atomic_write_keys(st["out_path"], st["keys"])
+        print(f"[+] captured candidate key #{len(st['keys'])} (len={len(raw)})", flush=True)
+    return False
+
+
 def run_capture(debugger, command, result, internal_dict):
     cfg_path = os.environ.get("CHATVAULT_QQ_CONFIG", "")
     if not cfg_path or not os.path.exists(cfg_path):
@@ -174,12 +206,15 @@ def run_capture(debugger, command, result, internal_dict):
     signal.signal(signal.SIGTERM, _on_sig)
 
     debugger.SetAsync(True)
-    listener = debugger.GetListener()
+    # Use a dedicated SBListener so LLDB's own CLI driver cannot steal
+    # eBroadcastBitStateChanged events and leave the target frozen on a stop.
+    listener = lldb.SBListener("chatvault_qq")
     error = lldb.SBError()
 
     if mode == "attach":
         target = debugger.CreateTarget("")
         attach_info = lldb.SBAttachInfo(attach_pid)
+        attach_info.SetListener(listener)
         process = target.Attach(attach_info, error)
         if not error.Success() or not process.IsValid():
             print(f"ERROR: attach to PID {attach_pid} failed: {error.GetCString()}", flush=True)
@@ -197,6 +232,7 @@ def run_capture(debugger, command, result, internal_dict):
             args.append(f"--user-data-dir={user_data_dir}")
         launch_info = lldb.SBLaunchInfo(args)
         launch_info.SetLaunchFlags(lldb.eLaunchFlagNone)
+        launch_info.SetListener(listener)
         # Silence Electron/Chromium's noisy console logs so the user only sees
         # chatvault's own status messages.
         launch_info.AddOpenFileAction(1, os.devnull, False, True)
@@ -213,8 +249,16 @@ def run_capture(debugger, command, result, internal_dict):
     triple = target.GetTriple() or ""
     hooked_modules = set()
     key_bp_ids = set()
+    key_bp_addrs = set()
     seen_keys = set()
     captured_keys = []
+    _STATE.clear()
+    _STATE.update({
+        "triple": triple,
+        "out_path": out_path,
+        "seen": seen_keys,
+        "keys": captured_keys,
+    })
 
     def try_hook_module(mod):
         if not mod or not mod.IsValid():
@@ -243,41 +287,50 @@ def run_capture(debugger, command, result, internal_dict):
         if bp.IsValid() and bp.GetNumLocations() > 0:
             hooked_modules.add(real_path)
             key_bp_ids.add(bp.GetID())
+            key_bp_addrs.add(bp_addr)
             print(f"[+] armed nt_sqlite3_key_v2 breakpoint in wrapper.node", flush=True)
 
     def scan_modules():
         for i in range(target.GetNumModules()):
             try_hook_module(target.GetModuleAtIndex(i))
 
-    def record_stop(proc):
+    fatal_repeats = {"pc": 0, "count": 0}
+
+    def handle_stop(proc):
+        """Process a stopped event; returns False if the target hit a fatal crash."""
+        hit_bp = False
+        fatal_pc = 0
         for i in range(proc.GetNumThreads()):
             th = proc.GetThreadAtIndex(i)
-            if th.GetStopReason() != lldb.eStopReasonBreakpoint:
-                continue
-            bp_id = th.GetStopReasonDataAtIndex(0)
-            if bp_id not in key_bp_ids:
-                continue
-            frame = th.GetFrameAtIndex(0)
-            if not frame.IsValid():
-                continue
-            pkey, nkey = _read_key_args(frame, triple)
-            if pkey == 0 or nkey == 0 or nkey > 128:
-                continue
-            rerr = lldb.SBError()
-            raw = proc.ReadMemory(pkey, nkey, rerr)
-            if not rerr.Success() or not raw:
-                continue
-            try:
-                val = raw.decode("ascii")
-                if not all(0x20 <= ord(c) <= 0x7E for c in val):
-                    val = raw.hex()
-            except UnicodeDecodeError:
-                val = raw.hex()
-            if val and val not in seen_keys:
-                seen_keys.add(val)
-                captured_keys.append(val)
-                _atomic_write_keys(out_path, captured_keys)
-                print(f"[+] captured candidate key #{len(captured_keys)} (len={len(raw)})", flush=True)
+            reason = th.GetStopReason()
+            frame = th.GetFrameAtIndex(0) if th.GetNumFrames() > 0 else None
+            pc = frame.GetPC() if (frame and frame.IsValid()) else 0
+            if reason == lldb.eStopReasonBreakpoint:
+                bp_id = th.GetStopReasonDataAtIndex(0)
+                if bp_id in key_bp_ids or pc in key_bp_addrs:
+                    hit_bp = True
+                    if frame and frame.IsValid():
+                        on_key_hit(frame, None)
+            elif reason == lldb.eStopReasonException:
+                if pc in key_bp_addrs:
+                    hit_bp = True
+                    if frame and frame.IsValid():
+                        on_key_hit(frame, None)
+                elif pc != 0:
+                    fatal_pc = pc
+        if hit_bp:
+            fatal_repeats["pc"] = 0
+            fatal_repeats["count"] = 0
+            return True
+        if fatal_pc != 0:
+            if fatal_pc == fatal_repeats["pc"]:
+                fatal_repeats["count"] += 1
+            else:
+                fatal_repeats["pc"] = fatal_pc
+                fatal_repeats["count"] = 1
+            if fatal_repeats["count"] >= 3:
+                return False
+        return True
 
     scan_modules()
     if process.GetState() == lldb.eStateStopped:
@@ -292,6 +345,12 @@ def run_capture(debugger, command, result, internal_dict):
         if not listener.WaitForEvent(1, event):
             if not hooked_modules:
                 scan_modules()
+            if process.GetState() == lldb.eStateStopped:
+                scan_modules()
+                if not handle_stop(process):
+                    break
+                if not stop_requested["flag"]:
+                    process.Continue()
             continue
         if lldb.SBTarget.EventIsTargetEvent(event):
             n = lldb.SBTarget.GetNumModulesFromEvent(event)
@@ -311,7 +370,8 @@ def run_capture(debugger, command, result, internal_dict):
             st = lldb.SBProcess.GetStateFromEvent(event)
             if st == lldb.eStateStopped:
                 scan_modules()
-                record_stop(process)
+                if not handle_stop(process):
+                    break
                 if not stop_requested["flag"]:
                     process.Continue()
             elif st in (lldb.eStateExited, lldb.eStateCrashed, lldb.eStateDetached):

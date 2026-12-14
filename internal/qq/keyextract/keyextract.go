@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/soundadam/chatvault/internal/qq"
+	"github.com/soundadam/chatvault/internal/vault"
 )
 
 //go:embed lldb_capture.py
@@ -190,8 +191,11 @@ func hasGetTaskAllow(signed []byte) bool {
 
 // isolatedEntitlements enables LLDB debugging (get-task-allow) plus Electron's
 // JIT/unsigned-dylib entitlements on an ad-hoc-signed working copy of QQ.app.
-// Restricted entitlements (such as application-groups) are intentionally omitted
-// because macOS AMFI rejects them under ad-hoc signatures.
+// App Sandbox and restricted entitlements (application-groups) are omitted so
+// Chromium's MachPortRendezvousServer does not fail under an ad-hoc signature;
+// StageAccountData provides the isolated copy with a temporary APFS clone of
+// the account's real nt_msg.db and global/nt_db/login.db so QQ unwraps the real
+// container's dbkey without touching the real sandbox container.
 const isolatedEntitlements = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -293,13 +297,106 @@ func appStamp(appPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("v2|%s|%d:%d|%d:%d", appPath, st.Size(), st.ModTime().UnixNano(), wst.Size(), wst.ModTime().UnixNano()), nil
+	return fmt.Sprintf("v4|%s|%d:%d|%d:%d", appPath, st.Size(), st.ModTime().UnixNano(), wst.Size(), wst.ModTime().UnixNano()), nil
+}
+
+// stageAccountData temporarily places APFS copy-on-write clones of the real
+// container's global/nt_db/login.db and <acctID>/nt_db/nt_msg.db into
+// ~/Library/Application Support/QQ (where unsandboxed QQ looks) so QQ unwraps
+// the exact dbkey for the user's real nt_msg.db without modifying the real
+// container. Any preexisting directories are moved aside and restored by the
+// returned cleanup function.
+func stageAccountData(dataRoot, acctID string) (func(), error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	stageRoot := filepath.Join(home, "Library", "Application Support", "QQ")
+	if filepath.Clean(stageRoot) == filepath.Clean(dataRoot) {
+		return func() {}, nil
+	}
+	if err := os.MkdirAll(stageRoot, 0o700); err != nil {
+		return nil, err
+	}
+
+	type backup struct {
+		orig string
+		bak  string
+	}
+	var backups []backup
+	var created []string
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+
+	restore := func() {
+		for _, p := range created {
+			_ = os.RemoveAll(p)
+		}
+		for i := len(backups) - 1; i >= 0; i-- {
+			_ = os.RemoveAll(backups[i].orig)
+			_ = os.Rename(backups[i].bak, backups[i].orig)
+		}
+	}
+
+	moveAside := func(name string) error {
+		orig := filepath.Join(stageRoot, name)
+		if _, err := os.Stat(orig); err == nil {
+			bak := filepath.Join(stageRoot, "."+name+".chatvault-bak-"+stamp)
+			if err := os.Rename(orig, bak); err != nil {
+				return err
+			}
+			backups = append(backups, backup{orig: orig, bak: bak})
+		} else {
+			created = append(created, orig)
+		}
+		return nil
+	}
+
+	cloneIfPresent := func(src, dst string) error {
+		if _, err := os.Stat(src); err != nil {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		return vault.CloneFile(src, dst, 0o600)
+	}
+
+	for _, name := range []string{"global", acctID} {
+		if err := moveAside(name); err != nil {
+			restore()
+			return nil, fmt.Errorf("stage %s: %w", name, err)
+		}
+	}
+
+	// Clone global/nt_db/login.db (+ optional wal/shm) so QQ recognizes the
+	// existing device/account ticket.
+	for _, f := range []string{"login.db", "login.db-wal", "login.db-shm"} {
+		src := filepath.Join(dataRoot, "global", "nt_db", f)
+		dst := filepath.Join(stageRoot, "global", "nt_db", f)
+		if err := cloneIfPresent(src, dst); err != nil {
+			restore()
+			return nil, fmt.Errorf("clone %s: %w", f, err)
+		}
+	}
+	// Clone <acctID>/nt_db/nt_msg.db (+ optional wal/shm) so QQ unwraps the
+	// real database's existing 16-byte dbkey from its 1024-byte header.
+	for _, f := range []string{"nt_msg.db", "nt_msg.db-wal", "nt_msg.db-shm"} {
+		src := filepath.Join(dataRoot, acctID, "nt_db", f)
+		dst := filepath.Join(stageRoot, acctID, "nt_db", f)
+		if err := cloneIfPresent(src, dst); err != nil {
+			restore()
+			return nil, fmt.Errorf("clone %s: %w", f, err)
+		}
+	}
+
+	return restore, nil
 }
 
 // CaptureOptions configures an LLDB key capture session for macOS NTQQ.
 type CaptureOptions struct {
 	AppPath   string                // isolated (or debuggable) QQ.app path
-	DataRoot  string                // QQ data root (for hot-updated wrapper.node discovery)
+	DataRoot  string                // QQ data root (for hot-updated wrapper.node & staging)
+	AccountID string                // target account directory name (e.g. nt_qq_<md5>)
 	OutFile   string                // 0600 JSON output file written by LLDB script
 	Wait      int                   // maximum capture seconds
 	PID       int                   // if > 0, attach to existing debuggable PID instead of launching AppPath
@@ -336,6 +433,14 @@ func Capture(ctx context.Context, lldbBin string, opt CaptureOptions, stdin io.R
 		opt.PollEvery = 400 * time.Millisecond
 	}
 
+	if opt.PID == 0 && opt.DataRoot != "" && opt.AccountID != "" {
+		cleanupStage, serr := stageAccountData(opt.DataRoot, opt.AccountID)
+		if serr != nil {
+			return fmt.Errorf("stage QQ account data: %w", serr)
+		}
+		defer cleanupStage()
+	}
+
 	tmpDir, err := os.MkdirTemp("", "chatvault-qq-lldb-")
 	if err != nil {
 		return err
@@ -356,7 +461,6 @@ func Capture(ctx context.Context, lldbBin string, opt CaptureOptions, stdin io.R
 		WaitSec:       opt.Wait,
 		Mode:          "launch",
 		ExePath:       filepath.Join(opt.AppPath, "Contents", "MacOS", "QQ"),
-		UserDataDir:   filepath.Join(tmpDir, "qq-userdata"),
 		Offsets:       offMap,
 		DefaultOffset: opt.Offsets[0].Offset,
 	}
@@ -364,7 +468,6 @@ func Capture(ctx context.Context, lldbBin string, opt CaptureOptions, stdin io.R
 		cfg.Mode = "attach"
 		cfg.PID = opt.PID
 		cfg.ExePath = ""
-		cfg.UserDataDir = ""
 	}
 	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {

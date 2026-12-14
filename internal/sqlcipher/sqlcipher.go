@@ -283,8 +283,14 @@ func (c *Cipher) Verify(page []byte, pgno uint32) bool {
 }
 
 // Decrypt writes the plain form of the encrypted page src into dst. Both are
-// p.PageSize long and may not overlap.
+// p.PageSize long and may not overlap. Pre-allocated all-zero pages (pgno > 1,
+// written by SQLITE_FCNTL_CHUNK_SIZE chunk allocation before SQLCipher encrypts
+// them) pass through as all-zero plain pages, matching SQLCipher's own behavior.
 func (c *Cipher) Decrypt(dst, src []byte, pgno uint32) error {
+	if pgno > 1 && isAllZero(src) {
+		clear(dst)
+		return nil
+	}
 	if !c.Verify(src, pgno) {
 		return fmt.Errorf("%w (page %d)", ErrMAC, pgno)
 	}
@@ -304,6 +310,15 @@ func (c *Cipher) Decrypt(dst, src []byte, pgno uint32) error {
 		dst[18], dst[19] = 1, 1
 	}
 	return nil
+}
+
+func isAllZero(b []byte) bool {
+	for _, x := range b {
+		if x != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Encrypt writes the encrypted form of plain page src into dst using iv.

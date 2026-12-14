@@ -393,12 +393,13 @@ func (app *App) extractQQKeys(ctx context.Context, account string, wait int, tar
 	}
 
 	opt := qqkeyextract.CaptureOptions{
-		AppPath:  launchApp,
-		DataRoot: qq.Root(),
-		OutFile:  keysFile,
-		Wait:     wait,
-		PID:      targetPID,
-		Offsets:  offsets,
+		AppPath:   launchApp,
+		DataRoot:  qq.Root(),
+		AccountID: acct.ID(),
+		OutFile:   keysFile,
+		Wait:      wait,
+		PID:       targetPID,
+		Offsets:   offsets,
 		VerifyFn: func(out string) bool {
 			cands, err := qq.LoadKeys(out)
 			if err != nil || len(cands) == 0 {
