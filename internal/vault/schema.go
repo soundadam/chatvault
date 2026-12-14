@@ -182,4 +182,15 @@ ALTER TABLE chat_prefs ADD COLUMN note TEXT;          -- free-form user note
 ALTER TABLE chat_prefs ADD COLUMN reviewed_name TEXT; -- contacts.name when last reviewed
 ALTER TABLE chat_prefs ADD COLUMN reviewed_at INTEGER; -- unix seconds of that review
 `,
+	// 7: UI view preferences (renumber if merged before #19)
+	// The user's saved defaults for the interactive screen's list filters
+	// (see uiprefs.go). They change neither exports nor
+	// chat_prefs.updated_at; backups hash them into their state.
+	`
+CREATE TABLE ui_prefs (
+    key        TEXT PRIMARY KEY,      -- e.g. view.chats, view.contacts
+    value      TEXT NOT NULL,         -- JSON
+    updated_at INTEGER NOT NULL       -- unix seconds of the last change
+);
+`,
 }

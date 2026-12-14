@@ -262,12 +262,12 @@ func copyVault(ctx context.Context, v *vault.Vault, t Target, rs []age.Recipient
 }
 
 // vaultState sums up what a copy would hold: the runs (every import), archived
-// attachment records, the user's chat prefs (tags and notes included), and
-// the export and backup settings. Parsed rows are not in it; they are
+// attachment records, the user's chat prefs (tags and notes included), saved
+// view filters (ui_prefs), and the export and backup settings. Parsed rows are not in it; they are
 // rebuilt from the runs.
 func vaultState(ctx context.Context, v *vault.Vault) (string, error) {
 	var runID, runEnd, prefsAt, prefs, mediaAt, mediaStored int64
-	var exports, backups, notes string
+	var exports, backups, notes, ui string
 	err := v.DB.QueryRowContext(ctx, `SELECT
 		(SELECT coalesce(max(id), 0) FROM runs),
 		(SELECT coalesce(max(finished_at), 0) FROM runs),
@@ -278,14 +278,15 @@ func vaultState(ctx context.Context, v *vault.Vault) (string, error) {
 		(SELECT coalesce(group_concat(name || '|' || dir || '|' || config, ';'), '') FROM (SELECT * FROM exports ORDER BY name)),
 		(SELECT coalesce(group_concat(name || '|' || dir || '|' || config, ';'), '') FROM (SELECT * FROM backups ORDER BY name)),
 		(SELECT coalesce(group_concat(source_id || '|' || chat || '|' || coalesce(tags, '') || '|' || coalesce(note, '') || '|' ||
-			coalesce(reviewed_at, ''), ';'), '') FROM (SELECT * FROM chat_prefs ORDER BY source_id, chat))`,
-	).Scan(&runID, &runEnd, &prefsAt, &prefs, &mediaAt, &mediaStored, &exports, &backups, &notes)
+			coalesce(reviewed_at, ''), ';'), '') FROM (SELECT * FROM chat_prefs ORDER BY source_id, chat)),
+		(SELECT coalesce(group_concat(key || '|' || value, ';'), '') FROM (SELECT * FROM ui_prefs ORDER BY key))`,
+	).Scan(&runID, &runEnd, &prefsAt, &prefs, &mediaAt, &mediaStored, &exports, &backups, &notes, &ui)
 	if err != nil {
 		return "", err
 	}
-	// Tags, notes and reviews leave chat_prefs.updated_at alone, so they are
-	// summed up here instead.
-	h := sha256.Sum256([]byte(exports + "\n" + backups + "\n" + notes))
+	// Tags, notes, reviews and view filters leave chat_prefs.updated_at
+	// alone, so they are summed up here instead.
+	h := sha256.Sum256([]byte(exports + "\n" + backups + "\n" + notes + "\n" + ui))
 	return fmt.Sprintf("v%d r%d/%d m%d/%d p%d/%d %x", vault.SchemaVersion(), runID, runEnd, mediaAt, mediaStored, prefsAt, prefs, h[:8]), nil
 }
 

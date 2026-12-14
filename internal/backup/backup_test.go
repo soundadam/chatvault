@@ -120,6 +120,29 @@ func TestBackupSkipsUnchangedAndPrunes(t *testing.T) {
 	}
 }
 
+// A saved view filter is user data too, though it lives outside chat_prefs.
+func TestBackupSeesViewFilters(t *testing.T) {
+	ctx := context.Background()
+	tick(t)
+	v, src, dir := setup(t)
+	addRun(t, v, src, 1)
+	if err := Save(ctx, v, "drive", dir, Config{Keep: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped {
+		t.Fatalf("first run: %+v %v", r, err)
+	}
+	if err := v.SaveViewFilter(ctx, vault.ViewChats, vault.ViewFilter{Off: []string{"official"}}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped {
+		t.Fatalf("view filter change: %+v %v", r, err)
+	}
+	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || !r.Skipped {
+		t.Fatalf("unchanged after view filter: %+v %v", r, err)
+	}
+}
+
 func TestBackupRestorePlainAndEncrypted(t *testing.T) {
 	ctx := context.Background()
 	tick(t)
