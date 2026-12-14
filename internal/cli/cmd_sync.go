@@ -18,13 +18,14 @@ func (app *App) newSyncCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Copy, decrypt, merge, parse and export what is new",
-		Long: `sync brings the vault and its exports up to date with WeChat. Databases
-that have not changed since the last sync are skipped, as are messages the
-vault already has; exports rewrite only the months that gained messages, and
-backup targets get a new copy of the vault only if it changed.
+		Long: `sync brings the vault and its exports up to date with WeChat and QQ.
+Databases that have not changed since the last sync are skipped, as are
+messages the vault already has; configured exports rewrite only the months
+that gained messages, and backup targets get a new copy of the vault only
+if it changed.
 
-WeChat can stay open: sync copies its databases (instantly on APFS) and
-works on the copies.`,
+WeChat and QQ can stay open: sync copies their databases (instantly on APFS)
+and works on the copies.`,
 		GroupID: groupSync,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
