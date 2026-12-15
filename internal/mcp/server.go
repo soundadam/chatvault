@@ -4,7 +4,8 @@
 //
 // It opens the vault only through vault.OpenReadOnly (SQLite mode=ro and
 // query_only), reads vault.sqlite and, for get_attachment, stats files under
-// <vault>/media/. It never writes, and never looks at sources/ or anything
+// <vault>/media/ (and, with include_content, reads small images and text
+// files there). It never writes, and never looks at sources/ or anything
 // outside the vault directory.
 package mcp
 
@@ -31,7 +32,9 @@ How to look things up:
 Keep output small: use small limits (defaults are low, the maximum is 100), page with offset, raise max_chars only when a message was cut (truncated: true).
 When you answer, cite each message you rely on with platform, chat name, local time and sender, and mark recalled messages [recalled] (the vault keeps messages their sender later recalled).
 Times are ISO 8601 (2026-03-10, 2026-03-10T09:00:00+08:00) or unix seconds; a date-only until includes that day.
-Hidden chats are left out unless include_hidden is true. get_attachment gives a local file path only for files stored inside the vault's media directory.
+Hidden chats are left out unless include_hidden is true. get_attachment gives a local file path only for files stored inside the vault's media directory; include_content: true also returns small images and text files themselves.
+Sync scope: the user can exclude chats from syncing (list_sources: sync_scope_mode, excluded_chats). If a chat has in_scope: false (or a tool's note says it is excluded from sync scope), tell the user its archive may be incomplete: only messages archived while it was in scope are there.
+To find the busiest chats of a period, call list_chats with since/until and sort: "messages" (period_messages counts them).
 Read chatvault://guide for details and the read-only SQL views.`
 
 // Options configure a Server.
@@ -95,9 +98,10 @@ var readOnly = &sdk.ToolAnnotations{
 
 func (s *Server) addTools() {
 	sdk.AddTool(s.srv, &sdk.Tool{
-		Name:        "list_sources",
-		Title:       "List accounts",
-		Description: "Lists the imported accounts (sources): platform, account, the account's own username, chat and message counts and the last sync. source_id from here narrows the other tools.",
+		Name:  "list_sources",
+		Title: "List accounts",
+		Description: "Lists the imported accounts (sources): platform, account, the account's own username, chat and message counts, the last sync and the sync scope " +
+			"(sync_scope_mode all/selected, excluded_chats, pending_backfill). source_id from here narrows the other tools.",
 		Annotations: readOnly,
 	}, s.listSources)
 	sdk.AddTool(s.srv, &sdk.Tool{
@@ -110,9 +114,11 @@ func (s *Server) addTools() {
 		Annotations: readOnly,
 	}, s.findContacts)
 	sdk.AddTool(s.srv, &sdk.Tool{
-		Name:        "list_chats",
-		Title:       "List chats",
-		Description: "Lists chats (conversations), most recently active first, with names, kind, folder, tags, note, message counts and time span. Filter by platform, account, kind, folder or a name query. Default limit 30, max 100.",
+		Name:  "list_chats",
+		Title: "List chats",
+		Description: "Lists chats (conversations), most recently active first, with names, kind, folder, tags, note, message counts, time span and sync scope (in_scope: false means the archive may be incomplete). " +
+			"Filter by platform, account, kind, folder, a name query or out_of_scope_only. since/until keep chats with messages in that period and add period_messages; " +
+			"sort: \"messages\" lists the most active first (within the period when given). Default limit 30, max 100.",
 		Annotations: readOnly,
 	}, s.listChats)
 	sdk.AddTool(s.srv, &sdk.Tool{
@@ -134,7 +140,8 @@ func (s *Server) addTools() {
 		Name:  "get_attachment",
 		Title: "Attachment details",
 		Description: "Describes a message's attachments (by attachment_id, or message_id and optionally role): role, status, filename, size, sha256. " +
-			"For a stored file inside the vault's media directory it also gives local_path, the absolute path of the file; otherwise path_note says why not.",
+			"For a stored file inside the vault's media directory it also gives local_path, the absolute path of the file; otherwise path_note says why not. " +
+			"include_content: true also returns up to 3 files' content: png/jpeg/gif/webp images up to 2 MiB as image content, small UTF-8 text files (txt, md, csv, json, log, yml) as text_preview; content_note says why not.",
 		Annotations: readOnly,
 	}, s.getAttachment)
 }

@@ -320,3 +320,109 @@ func TestReadOnlyFormerNames(t *testing.T) {
 		t.Fatalf("NameHistory alice = %q", got)
 	}
 }
+
+func TestReadOnlyChatsPeriodAndSort(t *testing.T) {
+	_, ro, _ := seedReadOnly(t)
+	ctx := context.Background()
+	list := func(f ChatFilter) ([]ChatView, []string, int) {
+		t.Helper()
+		cs, n, err := ro.ListChats(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cs, chatNames(cs), n
+	}
+	// alice 1000-1002 (3), bob 1003, dave (hidden) 1004, room1 1005-1010,
+	// eve 2000-2004 (10).
+	cs, got, n := list(ChatFilter{Since: 1000, Until: 1004})
+	if want := []string{"wxid_bob", "wxid_alice"}; !slices.Equal(got, want) || n != 2 {
+		t.Fatalf("period list = %v (%d), want %v", got, n, want)
+	}
+	if cs[1].PeriodCount != 3 || cs[1].PeriodLast != 1002 || cs[0].PeriodCount != 1 {
+		t.Fatalf("period counts = %+v", cs)
+	}
+	if _, got, _ = list(ChatFilter{Since: 1000, Until: 1004, Sort: ChatSortMessages}); !slices.Equal(got, []string{"wxid_alice", "wxid_bob"}) {
+		t.Fatalf("period by messages = %v", got)
+	}
+	if _, got, _ = list(ChatFilter{Since: 1003}); !slices.Equal(got, []string{"wxid_eve", "room1@chatroom", "wxid_bob"}) {
+		t.Fatalf("since only = %v (hidden dave left out)", got)
+	}
+	if _, got, _ = list(ChatFilter{Until: 1001, IncludeHidden: true}); !slices.Equal(got, []string{"wxid_alice"}) {
+		t.Fatalf("until only = %v", got)
+	}
+	cs, got, _ = list(ChatFilter{Sort: ChatSortMessages})
+	if got[0] != "wxid_eve" || got[len(got)-1] != "wxid_bob" || cs[0].PeriodCount != 0 {
+		t.Fatalf("all-time by messages = %v", got)
+	}
+	for i := 1; i < len(cs); i++ {
+		if cs[i].Count > cs[i-1].Count {
+			t.Fatalf("not by message count: %v", got)
+		}
+	}
+	if _, got, _ = list(ChatFilter{Sort: ChatSortLastActive}); !slices.Equal(got, []string{"wxid_eve", "room1@chatroom", "wxid_bob", "wxid_alice"}) {
+		t.Fatalf("last_active = %v", got)
+	}
+	if _, _, err := ro.ListChats(ctx, ChatFilter{Sort: "name"}); err == nil {
+		t.Fatal("unknown sort accepted")
+	}
+	if _, _, err := ro.ListChats(ctx, ChatFilter{Since: 2000, Until: 1000}); err == nil {
+		t.Fatal("until before since accepted")
+	}
+}
+
+func TestReadOnlyScope(t *testing.T) {
+	s, ro, _ := seedReadOnly(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sums, err := ro.ScopeSummaries(ctx)
+	must(err)
+	if got := sums[s.src.ID]; got.Mode != ScopeAll || got.Excluded != 0 || got.PendingBackfill != 0 || got.Narrowed() {
+		t.Fatalf("default summary = %+v", got)
+	}
+	if len(sums) != 2 {
+		t.Fatalf("summaries for %d sources, want 2 (incl. the QQ one)", len(sums))
+	}
+
+	// Narrow it on the writable handle; the read-only one sees it.
+	must(s.v.SetScopeMode(ctx, s.src.ID, ScopeSelected))
+	must(s.v.MarkChats(ctx, s.src.ID, MarkInclude, []string{"wxid_alice", "wxid_new"}))
+	must(s.v.MarkChats(ctx, s.src.ID, MarkExclude, []string{"wxid_bob"}))
+	_, err = s.v.DB.Exec(`INSERT INTO chat_catalog (source_id, chat, kind, seen, skipped, run_id) VALUES
+		(?, 'wxid_new', 'private', 4, 1, 1), (?, 'wxid_off', 'private', 2, 1, 1)`, s.src.ID, s.src.ID)
+	must(err)
+
+	sums, err = ro.ScopeSummaries(ctx)
+	must(err)
+	// In scope: alice, wxid_new. Out: bob, dave, eve, room1, wxid_off.
+	if got := sums[s.src.ID]; got.Mode != ScopeSelected || got.Excluded != 5 || got.PendingBackfill != 1 || !got.Narrowed() {
+		t.Fatalf("narrowed summary = %+v", got)
+	}
+	scopes, err := ro.ChatScopes(ctx, []PrefID{{s.src.ID, "wxid_alice"}, {s.src.ID, "wxid_bob"}, {s.src.ID, "wxid_new"}, {s.src.ID, "nobody"}})
+	must(err)
+	if a := scopes[PrefID{s.src.ID, "wxid_alice"}]; !a.InScope || a.Mark != MarkInclude || a.Mode != ScopeSelected {
+		t.Fatalf("alice scope = %+v", a)
+	}
+	if b := scopes[PrefID{s.src.ID, "wxid_bob"}]; b.InScope || b.Mark != MarkExclude {
+		t.Fatalf("bob scope = %+v", b)
+	}
+	if n := scopes[PrefID{s.src.ID, "wxid_new"}]; !n.InScope || !n.Skipped {
+		t.Fatalf("new scope = %+v", n)
+	}
+	if _, ok := scopes[PrefID{s.src.ID, "nobody"}]; ok || len(scopes) != 3 {
+		t.Fatalf("scopes = %+v", scopes)
+	}
+
+	cs, n, err := ro.ListChats(ctx, ChatFilter{OutOfScope: true})
+	must(err)
+	if got := chatNames(cs); !slices.Equal(got, []string{"wxid_eve", "room1@chatroom", "wxid_bob"}) || n != 3 {
+		t.Fatalf("out of scope = %v (%d): archived, not hidden, excluded", got, n)
+	}
+	if _, err := ro.DB.Exec("DELETE FROM sync_scope"); err == nil {
+		t.Fatal("read-only vault accepted a write")
+	}
+}

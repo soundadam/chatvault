@@ -23,6 +23,10 @@ type sourceOut struct {
 	Chats    int    `json:"chats"`
 	Messages int    `json:"messages"`
 	LastSync string `json:"last_sync,omitempty" jsonschema:"when the account was last synced (ISO 8601)"`
+	// Sync scope (v_chat_scope): which chats later syncs store.
+	SyncScopeMode   string `json:"sync_scope_mode" jsonschema:"all: syncs store every chat but excluded ones; selected: only chats the user included"`
+	ExcludedChats   int    `json:"excluded_chats" jsonschema:"chats later syncs leave out (in_scope false): their archive may be incomplete"`
+	PendingBackfill int    `json:"pending_backfill" jsonschema:"chats in scope whose older messages the next full sync still has to store"`
 }
 
 type listSourcesOut struct {
@@ -36,11 +40,20 @@ func (s *Server) sources(ctx context.Context) ([]sourceOut, error) {
 	if err != nil {
 		return nil, err
 	}
+	scopes, err := s.v.ScopeSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]sourceOut, 0, len(stats))
 	for _, st := range stats {
+		sc, ok := scopes[st.ID]
+		if !ok {
+			sc.Mode = vault.ScopeAll
+		}
 		out = append(out, sourceOut{
 			SourceID: st.ID, Platform: st.Platform, Account: st.Account, Self: st.Self,
 			Chats: st.Chats, Messages: st.Messages, LastSync: iso(st.LastRun),
+			SyncScopeMode: sc.Mode, ExcludedChats: sc.Excluded, PendingBackfill: sc.PendingBackfill,
 		})
 	}
 	return out, nil
@@ -308,8 +321,13 @@ type listChatsIn struct {
 	Folder        string `json:"folder,omitempty" jsonschema:"only chats in this folder or its subfolders"`
 	Query         string `json:"query,omitempty" jsonschema:"case-insensitive substring of the chat's name, alias, contact name, username, tags or note"`
 	IncludeHidden bool   `json:"include_hidden,omitempty" jsonschema:"also list chats the user hid"`
-	Limit         int    `json:"limit,omitempty" jsonschema:"results per page: default 30, max 100"`
-	Offset        int    `json:"offset,omitempty" jsonschema:"results to skip, for paging"`
+	Since         any    `json:"since,omitempty" jsonschema:"only chats with messages from this time on (inclusive): ISO 8601 or unix seconds; adds period_messages"`
+	Until         any    `json:"until,omitempty" jsonschema:"only chats with messages before this time (exclusive; a date means the end of that day); adds period_messages"`
+	Sort          string `json:"sort,omitempty" jsonschema:"last_active (default: most recently active first, within since/until when given) or messages (most messages first, counting only since/until when given)"`
+	// OutOfScopeOnly lists the chats later syncs leave out.
+	OutOfScopeOnly bool `json:"out_of_scope_only,omitempty" jsonschema:"only chats excluded from sync scope (in_scope false): their archive may be incomplete"`
+	Limit          int  `json:"limit,omitempty" jsonschema:"results per page: default 30, max 100"`
+	Offset         int  `json:"offset,omitempty" jsonschema:"results to skip, for paging"`
 }
 
 type chatOut struct {
@@ -328,6 +346,13 @@ type chatOut struct {
 	MessageCount int      `json:"message_count"`
 	First        string   `json:"first,omitempty"`
 	Last         string   `json:"last,omitempty"`
+	// Sync scope (v_chat_scope).
+	InScope   bool   `json:"in_scope" jsonschema:"false: later syncs leave this chat out, so its archive may be incomplete (only previously archived messages)"`
+	ScopeMark string `json:"scope_mark,omitempty" jsonschema:"include or exclude: the user's sync-scope mark on the chat"`
+	Skipped   bool   `json:"skipped,omitempty" jsonschema:"an earlier sync left messages of this chat out; if in scope, the next full sync stores them"`
+	// With since/until: the chat's messages within the period.
+	PeriodMessages int    `json:"period_messages,omitempty" jsonschema:"with since/until: the chat's messages within that period"`
+	PeriodLast     string `json:"period_last,omitempty" jsonschema:"with since/until: its newest message within that period"`
 }
 
 type listChatsOut struct {
@@ -343,23 +368,58 @@ func chatOf(c *vault.ChatView) chatOut {
 		SourceID: c.SourceID, Platform: c.Platform, Account: c.Account, Chat: c.Chat.Chat, Name: c.Name(),
 		Kind: c.Kind, Alias: c.Alias, ContactName: c.ContactName, Folder: c.Folder, Tags: c.Tags, Note: c.Note,
 		Hidden: c.Hidden, MessageCount: c.Count, First: iso(c.First), Last: iso(c.Last),
+		InScope: true, PeriodMessages: c.PeriodCount, PeriodLast: iso(c.PeriodLast),
 	}
+}
+
+// withScope fills in the chats' sync scope from v_chat_scope; a chat it
+// does not know stays in scope.
+func (s *Server) withScope(ctx context.Context, cs []chatOut) error {
+	if len(cs) == 0 {
+		return nil
+	}
+	ids := make([]vault.PrefID, len(cs))
+	for i, c := range cs {
+		ids[i] = vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}
+	}
+	scopes, err := s.v.ChatScopes(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range cs {
+		if sc, ok := scopes[ids[i]]; ok {
+			cs[i].InScope, cs[i].ScopeMark, cs[i].Skipped = sc.InScope, sc.Mark, sc.Skipped
+		}
+	}
+	return nil
 }
 
 func (s *Server) listChats(ctx context.Context, _ *sdk.CallToolRequest, in listChatsIn) (*sdk.CallToolResult, listChatsOut, error) {
 	var out listChatsOut
 	limit, offset := clampLimit(in.Limit, 30), max(in.Offset, 0)
-	chats, total, err := s.v.ListChats(ctx, vault.ChatFilter{
+	f := vault.ChatFilter{
 		SourceID: in.SourceID, Platform: in.Platform, Account: in.Account, Kind: in.Kind, Folder: in.Folder,
-		Query: in.Query, IncludeHidden: in.IncludeHidden, Limit: limit, Offset: offset,
-	})
-	if err != nil {
+		Query: in.Query, IncludeHidden: in.IncludeHidden, Sort: strings.ToLower(strings.TrimSpace(in.Sort)),
+		OutOfScope: in.OutOfScopeOnly, Limit: limit, Offset: offset,
+	}
+	var err error
+	if f.Since, err = parseTime(in.Since, false); err != nil {
 		return nil, out, err
+	}
+	if f.Until, err = parseTime(in.Until, true); err != nil {
+		return nil, out, err
+	}
+	chats, total, err := s.v.ListChats(ctx, f)
+	if err != nil {
+		return nil, out, fmt.Errorf("list_chats: %w", err)
 	}
 	out.Total = total
 	out.Chats = make([]chatOut, 0, len(chats))
 	for i := range chats {
 		out.Chats = append(out.Chats, chatOf(&chats[i]))
+	}
+	if err := s.withScope(ctx, out.Chats); err != nil {
+		return nil, out, err
 	}
 	if end := offset + len(out.Chats); end < out.Total {
 		out.HasMore, out.NextOffset = true, end
@@ -385,7 +445,7 @@ func (s *Server) findChats(ctx context.Context, sourceID int64, chat string) ([]
 		for i := range cs {
 			out[i] = chatOf(&cs[i])
 		}
-		return out, nil
+		return out, s.withScope(ctx, out)
 	}
 	return nil, fmt.Errorf("no chat %q: find its username with list_chats or find_contacts", chat)
 }

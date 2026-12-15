@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/soundadam/chatvault/internal/vault"
 )
 
 //go:embed guide.md
@@ -71,11 +73,21 @@ func (s *Server) readOverview(ctx context.Context, _ *sdk.ReadResourceRequest) (
 	b.WriteString("# chatvault overview\n\n")
 	fmt.Fprintf(&b, "%d accounts, %d chats, %d messages. Last sync: %s.\n\n", st.Sources, st.Chats, st.Messages, orNever(iso(st.LastRun)))
 	if len(srcs) > 0 {
-		b.WriteString("## Accounts\n\n| source_id | platform | account | chats | messages | last sync |\n|---|---|---|---|---|---|\n")
+		b.WriteString("## Accounts\n\n| source_id | platform | account | chats | messages | last sync | sync scope | out of scope | pending backfill |\n|---|---|---|---|---|---|---|---|---|\n")
+		var narrowed []string
 		for _, src := range srcs {
-			fmt.Fprintf(&b, "| %d | %s | %s | %d | %d | %s |\n", src.SourceID, src.Platform, src.Account, src.Chats, src.Messages, orNever(src.LastSync))
+			fmt.Fprintf(&b, "| %d | %s | %s | %d | %d | %s | %s | %d | %d |\n", src.SourceID, src.Platform, src.Account, src.Chats, src.Messages,
+				orNever(src.LastSync), src.SyncScopeMode, src.ExcludedChats, src.PendingBackfill)
+			if src.SyncScopeMode == vault.ScopeSelected || src.ExcludedChats > 0 {
+				narrowed = append(narrowed, fmt.Sprintf("%s:%s (%s, %d chats out of scope)", src.Platform, src.Account, src.SyncScopeMode, src.ExcludedChats))
+			}
 		}
 		b.WriteString("\n")
+		if len(narrowed) > 0 {
+			fmt.Fprintf(&b, "Note: sync scope is narrowed for %s. Later syncs leave out-of-scope chats out, so their archive may be incomplete: "+
+				"list them with list_chats out_of_scope_only: true, and when a chat has in_scope: false tell the user its archive may be incomplete.\n\n",
+				strings.Join(narrowed, ", "))
+		}
 	}
 	if len(kinds) > 0 {
 		b.WriteString("## Chats by kind\n\n| kind | chats | messages |\n|---|---|---|\n")

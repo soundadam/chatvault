@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -14,6 +15,10 @@ type ChatView struct {
 	Chat
 	Tags []string
 	Note string
+	// PeriodCount and PeriodLast are the chat's message count and newest
+	// message time within ChatFilter's Since/Until; zero without a period.
+	PeriodCount int
+	PeriodLast  int64
 }
 
 // ChatFilter selects chats for ListChats; zero fields match every chat.
@@ -29,77 +34,146 @@ type ChatFilter struct {
 	// contact name, username, tags or note.
 	Query         string
 	IncludeHidden bool
-	Limit         int // 0 or less: no limit
-	Offset        int
+	// Since and Until (unix seconds, 0 = open; Until exclusive) keep only
+	// chats with messages in [Since, Until) and count those messages.
+	Since, Until int64
+	// Sort is ChatSortLastActive (the default, also "") or ChatSortMessages:
+	// most messages first, counting the period's when one is set.
+	Sort string
+	// OutOfScope keeps only chats later syncs leave out (v_chat_scope
+	// in_scope 0).
+	OutOfScope bool
+	Limit      int // 0 or less: no limit
+	Offset     int
 }
+
+// ChatFilter.Sort orders.
+const (
+	ChatSortLastActive = "last_active"
+	ChatSortMessages   = "messages"
+)
+
+// Period reports whether f restricts chats to a time period.
+func (f *ChatFilter) Period() bool { return f.Since > 0 || f.Until > 0 }
 
 const chatViewCols = `source_id, platform, account, chat, kind, alias, contact_name,
 	folder, hidden, tags, note, message_count, first_time, last_time`
 
-func scanChatView(sc interface{ Scan(...any) error }) (ChatView, error) {
+func scanChatView(sc interface{ Scan(...any) error }, extra ...any) (ChatView, error) {
 	var c ChatView
 	var tags string
-	err := sc.Scan(&c.SourceID, &c.Platform, &c.Account, &c.Chat.Chat, &c.Kind, &c.Alias, &c.ContactName,
-		&c.Folder, &c.Hidden, &tags, &c.Note, &c.Count, &c.First, &c.Last)
+	err := sc.Scan(append([]any{&c.SourceID, &c.Platform, &c.Account, &c.Chat.Chat, &c.Kind, &c.Alias, &c.ContactName,
+		&c.Folder, &c.Hidden, &tags, &c.Note, &c.Count, &c.First, &c.Last}, extra...)...)
 	c.Tags = SplitTags(tags)
 	return c, err
 }
 
 // ListChats lists the chats f selects, most recently active first (ties by
-// source and username), one page of them, and how many match in all.
+// source and username) unless f.Sort says otherwise, one page of them, and
+// how many match in all. With a period (f.Since/f.Until) only chats with
+// messages in it match, "most recently active" means within it, and each
+// ChatView carries its PeriodCount and PeriodLast.
 func (v *Vault) ListChats(ctx context.Context, f ChatFilter) ([]ChatView, int, error) {
-	where := []string{"1 = 1"}
+	if f.Sort != "" && f.Sort != ChatSortLastActive && f.Sort != ChatSortMessages {
+		return nil, 0, fmt.Errorf("sort %q: want %q or %q", f.Sort, ChatSortLastActive, ChatSortMessages)
+	}
+	if f.Since > 0 && f.Until > 0 && f.Until <= f.Since {
+		return nil, 0, fmt.Errorf("until must be after since")
+	}
+	from := "v_chats c"
 	var args []any
+	period := f.Period()
+	if period {
+		pw := []string{"1 = 1"}
+		if f.Since > 0 {
+			pw = append(pw, "time >= ?")
+			args = append(args, f.Since)
+		}
+		if f.Until > 0 {
+			pw = append(pw, "time < ?")
+			args = append(args, f.Until)
+		}
+		from += ` JOIN (SELECT source_id AS pm_source, chat AS pm_chat, count(*) AS period_n, max(time) AS period_last
+			FROM v_messages WHERE ` + strings.Join(pw, " AND ") + ` GROUP BY source_id, chat) pm
+			ON pm.pm_source = c.source_id AND pm.pm_chat = c.chat`
+	}
+	where := []string{"1 = 1"}
 	add := func(cond string, a ...any) {
 		where = append(where, cond)
 		args = append(args, a...)
 	}
 	if f.SourceID != 0 {
-		add("source_id = ?", f.SourceID)
+		add("c.source_id = ?", f.SourceID)
 	}
 	if f.Platform != "" {
-		add("platform = ?", strings.ToLower(f.Platform))
+		add("c.platform = ?", strings.ToLower(f.Platform))
 	}
 	if f.Account != "" {
-		add("account = ?", f.Account)
+		add("c.account = ?", f.Account)
 	}
 	if f.Kind != "" {
-		add("kind = ?", f.Kind)
+		add("c.kind = ?", f.Kind)
 	}
 	if folder := strings.Trim(strings.TrimSpace(f.Folder), "/"); folder != "" {
-		add(`(folder = ? OR folder LIKE ? ESCAPE '\')`, folder, likeEscape(folder)+"/%")
+		add(`(c.folder = ? OR c.folder LIKE ? ESCAPE '\')`, folder, likeEscape(folder)+"/%")
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
-		add(`lower(display_name || ' ' || alias || ' ' || contact_name || ' ' || chat || ' ' || tags || ' ' || note) LIKE lower(?) ESCAPE '\'`,
+		add(`lower(c.display_name || ' ' || c.alias || ' ' || c.contact_name || ' ' || c.chat || ' ' || c.tags || ' ' || c.note) LIKE lower(?) ESCAPE '\'`,
 			"%"+likeEscape(q)+"%")
 	}
 	if !f.IncludeHidden {
-		add("hidden = 0")
+		add("c.hidden = 0")
+	}
+	if f.OutOfScope {
+		add("EXISTS (SELECT 1 FROM v_chat_scope x WHERE x.source_id = c.source_id AND x.chat = c.chat AND x.in_scope = 0)")
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
-	if err := v.DB.QueryRowContext(ctx, "SELECT count(*) FROM v_chats WHERE "+cond, args...).Scan(&total); err != nil {
+	if err := v.DB.QueryRowContext(ctx, "SELECT count(*) FROM "+from+" WHERE "+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = -1 // SQLite: no limit
 	}
-	rows, err := v.DB.QueryContext(ctx, "SELECT "+chatViewCols+" FROM v_chats WHERE "+cond+
-		" ORDER BY last_time DESC, source_id, chat LIMIT ? OFFSET ?", append(args, limit, max(f.Offset, 0))...)
+	cols, order := "0, 0", "c.last_time DESC"
+	if period {
+		cols, order = "pm.period_n, pm.period_last", "pm.period_last DESC"
+	}
+	if f.Sort == ChatSortMessages {
+		if period {
+			order = "pm.period_n DESC, " + order
+		} else {
+			order = "c.message_count DESC, " + order
+		}
+	}
+	rows, err := v.DB.QueryContext(ctx, "SELECT "+qualified("c", chatViewCols)+", "+cols+" FROM "+from+" WHERE "+cond+
+		" ORDER BY "+order+", c.source_id, c.chat LIMIT ? OFFSET ?", append(args, limit, max(f.Offset, 0))...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []ChatView{}
 	for rows.Next() {
-		c, err := scanChatView(rows)
+		var n int
+		var last int64
+		c, err := scanChatView(rows, &n, &last)
 		if err != nil {
 			return nil, 0, err
 		}
+		c.PeriodCount, c.PeriodLast = n, last
 		out = append(out, c)
 	}
 	return out, total, rows.Err()
+}
+
+// qualified prefixes each of the comma-separated columns cols with alias.
+func qualified(alias, cols string) string {
+	parts := strings.Split(cols, ",")
+	for i, p := range parts {
+		parts[i] = alias + "." + strings.TrimSpace(p)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // FindChats finds the chats arg names, most recently active first and at

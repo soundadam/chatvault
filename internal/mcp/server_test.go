@@ -748,7 +748,10 @@ func TestPrompts(t *testing.T) {
 
 func TestReadOnly(t *testing.T) {
 	f := seed(t)
+	narrowScope(t, f)
+	seedContent(t, f)
 	db := filepath.Join(f.dir, "vault.sqlite")
+	mediaBefore := hashFile(t, f.files["png"])
 	before, dirBefore := hashFile(t, db), entries(t, f.dir)
 	s, cs := connect(t, f.dir)
 
@@ -759,6 +762,14 @@ func TestReadOnly(t *testing.T) {
 	call[searchOut](t, cs, "search_messages", map[string]any{"query": "发票", "include_hidden": true})
 	call[getMessagesOut](t, cs, "get_messages", map[string]any{"chat": "wxid_alice", "include_data": true})
 	call[getAttachmentOut](t, cs, "get_attachment", map[string]any{"message_id": f.msg[103]})
+	// ... and every new option: scope, periods, sorting, file content.
+	call[listChatsOut](t, cs, "list_chats", map[string]any{"since": "2026-03", "until": "2026-04", "sort": "messages", "include_hidden": true})
+	call[listChatsOut](t, cs, "list_chats", map[string]any{"out_of_scope_only": true})
+	call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget", "chat": "room1@chatroom"})
+	call[getMessagesOut](t, cs, "get_messages", map[string]any{"chat": "room1@chatroom", "since": "2026-03-10"})
+	call[getAttachmentOut](t, cs, "get_attachment", map[string]any{"message_id": f.msg[120], "include_content": true})
+	call[getAttachmentOut](t, cs, "get_attachment", map[string]any{"attachment_id": f.att["text"], "include_content": true})
+	call[getAttachmentOut](t, cs, "get_attachment", map[string]any{"attachment_id": f.att["evilpng"], "include_content": true})
 	for _, uri := range []string{uriOverview, uriSources, uriGuide} {
 		if _, err := cs.ReadResource(context.Background(), &sdk.ReadResourceParams{URI: uri}); err != nil {
 			t.Fatal(err)
@@ -785,6 +796,9 @@ func TestReadOnly(t *testing.T) {
 	}
 	if after := hashFile(t, db); after != before {
 		t.Fatal("vault.sqlite changed")
+	}
+	if after := hashFile(t, f.files["png"]); after != mediaBefore {
+		t.Fatal("an embedded media file changed")
 	}
 	if dirAfter := entries(t, f.dir); !slices.Equal(dirAfter, dirBefore) {
 		t.Fatalf("vault directory changed: %v -> %v", dirBefore, dirAfter)
