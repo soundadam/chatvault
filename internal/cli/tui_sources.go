@@ -126,7 +126,7 @@ func (s *sourcesScreen) setup(m *uiModel) tea.Cmd {
 		m.setStatus(setupRefusal(*p, *a), true)
 		return nil
 	}
-	cmd := startPlatformSetup(m.app, a.Platform, a.ID)
+	cmd := startPlatformSetup(m.ctx, m.app, a.Platform, a.ID)
 	if cmd == nil {
 		m.setStatus(setupRefusal(*p, *a), true)
 		return nil

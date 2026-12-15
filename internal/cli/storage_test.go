@@ -63,7 +63,7 @@ func TestCollectStorageReportAndSafeCleanup(t *testing.T) {
 	// Stub external tool entries.
 	oldProbe, oldClean := probeHelperTools, cleanHelperTool
 	qqToolCleaned := false
-	probeHelperTools = func() []StorageEntry {
+	probeHelperTools = func(context.Context) []StorageEntry {
 		var qqBytes int64 = 150
 		qqFiles := 2
 		if qqToolCleaned {
@@ -74,7 +74,7 @@ func TestCollectStorageReportAndSafeCleanup(t *testing.T) {
 			{ID: "tool:wechat-helper", Group: StorageTools, Label: "WeChat helper", Bytes: 1000, Files: 5, Cleanable: true, SafeAuto: false},
 		}
 	}
-	cleanHelperTool = func(id string) CleanResult {
+	cleanHelperTool = func(_ context.Context, id string) CleanResult {
 		if id == "tool:qq" {
 			qqToolCleaned = true
 			return CleanResult{ID: id, Label: "QQ temporary debug copy", Bytes: 150, Files: 2}

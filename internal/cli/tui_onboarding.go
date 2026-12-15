@@ -226,7 +226,7 @@ func (m *uiModel) onboardSetup() tea.Cmd {
 		m.setStatus(setupRefusal(*p, *a), true)
 		return nil
 	}
-	cmd := startPlatformSetup(m.app, p.Platform, a.ID)
+	cmd := startPlatformSetup(m.ctx, m.app, p.Platform, a.ID)
 	if cmd == nil {
 		m.setStatus(setupRefusal(*p, *a), true)
 		return nil

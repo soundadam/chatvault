@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,7 +74,7 @@ func TestInspectAndRemoveHelperToolsAt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries := inspectHelperToolsAt(toolsRoot, qqTools)
+	entries := inspectHelperToolsAt(false, toolsRoot, qqTools)
 	if len(entries) != 2 {
 		t.Fatalf("entries = %d, want 2", len(entries))
 	}
@@ -84,8 +85,14 @@ func TestInspectAndRemoveHelperToolsAt(t *testing.T) {
 		t.Fatalf("unexpected wechat tool entry: %+v", entries[1])
 	}
 
+	// Chinese localization produces Chinese labels and notes.
+	zhEntries := inspectHelperToolsAt(true, toolsRoot, qqTools)
+	if len(zhEntries) != 2 || !strings.Contains(zhEntries[0].Label, "临时调试副本") || !strings.Contains(zhEntries[1].Label, "微信密钥") {
+		t.Fatalf("unexpected zh tool entries: %+v", zhEntries)
+	}
+
 	// Removing tool:qq must leave venv intact.
-	r1 := removeHelperToolAt("tool:qq", toolsRoot, qqTools)
+	r1 := removeHelperToolAt(false, "tool:qq", toolsRoot, qqTools)
 	if r1.Err != nil || r1.Bytes != 130 || r1.Files != 2 {
 		t.Fatalf("remove tool:qq = %+v", r1)
 	}
@@ -97,11 +104,11 @@ func TestInspectAndRemoveHelperToolsAt(t *testing.T) {
 	}
 
 	// Removing tool:wechat-helper cleans venv and script, and empties toolsRoot.
-	r2 := removeHelperToolAt("tool:wechat-helper", toolsRoot, qqTools)
-	if r2.Err != nil || r2.Bytes != 320 || r2.Files != 2 {
+	r2 := removeHelperToolAt(true, "tool:wechat-helper", toolsRoot, qqTools)
+	if r2.Err != nil || r2.Bytes != 320 || r2.Files != 2 || !strings.Contains(r2.Label, "微信") || !strings.Contains(r2.Note, "微信") {
 		t.Fatalf("remove tool:wechat-helper = %+v", r2)
 	}
-	entriesAfter := inspectHelperToolsAt(toolsRoot, qqTools)
+	entriesAfter := inspectHelperToolsAt(false, toolsRoot, qqTools)
 	for _, e := range entriesAfter {
 		if e.Bytes != 0 || e.Files != 0 || e.Cleanable {
 			t.Fatalf("expected clean entry after removal, got %+v", e)
@@ -110,13 +117,60 @@ func TestInspectAndRemoveHelperToolsAt(t *testing.T) {
 }
 
 func TestLaunchPlatformSetupNonTTY(t *testing.T) {
-	cmd := launchPlatformSetup(&App{}, "qq", "nt_qq_test")
+	cmd := launchPlatformSetup(context.Background(), &App{}, "qq", "nt_qq_test")
 	if cmd == nil {
 		t.Fatal("expected non-nil cmd")
 	}
 	msg, ok := cmd().(setupFinishedMsg)
-	if !ok || msg.Err == nil || msg.Platform != "qq" || msg.AccountID != "nt_qq_test" {
+	if !ok || msg.Err == nil || msg.Platform != "qq" || msg.AccountID != "nt_qq_test" || !strings.Contains(msg.Err.Error(), "terminal") {
 		t.Fatalf("unexpected setupFinishedMsg: %+v", msg)
+	}
+
+	zhCmd := launchPlatformSetup(withUILang(context.Background(), UILangZH), &App{}, "qq", "nt_qq_test")
+	zhMsg, ok := zhCmd().(setupFinishedMsg)
+	if !ok || zhMsg.Err == nil || !strings.Contains(zhMsg.Err.Error(), "终端") {
+		t.Fatalf("unexpected zh setupFinishedMsg: %+v", zhMsg)
+	}
+}
+
+func TestUILangContextAndSummaries(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"", UILangEN},
+		{"en_US.UTF-8", UILangEN},
+		{"zh", UILangZH},
+		{"zh_CN.UTF-8", UILangZH},
+		{"zh-Hans", UILangZH},
+		{"ZH-TW", UILangZH},
+	}
+	for _, tc := range cases {
+		if got := normalizeUILang(tc.in); got != tc.want {
+			t.Errorf("normalizeUILang(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if got := uiLangFromContext(context.Background()); got != UILangEN {
+		t.Fatalf("default uiLangFromContext = %q, want %q", got, UILangEN)
+	}
+	if got := uiLangFromContext(withUILang(context.Background(), "zh_CN.UTF-8")); got != UILangZH {
+		t.Fatalf("withUILang zh = %q, want %q", got, UILangZH)
+	}
+
+	p := PlatformOverview{
+		Installed: true,
+		Accounts: []AccountStatus{
+			{OnDisk: true, Configured: true, Status: "ok"},
+			{OnDisk: true, Configured: false, Status: "warn"},
+		},
+	}
+	if got := summarizePlatform(p, false); got != "1/2 ready · 1 need setup" {
+		t.Errorf("summarizePlatform en = %q", got)
+	}
+	if got := summarizePlatform(p, true); got != "1/2 已就绪 · 1 个待配置" {
+		t.Errorf("summarizePlatform zh = %q", got)
+	}
+	if got := summarizePlatform(PlatformOverview{}, true); got != "未安装" {
+		t.Errorf("summarizePlatform empty zh = %q", got)
 	}
 }
 
@@ -129,6 +183,32 @@ func TestReadInstalledMacAppVersions(t *testing.T) {
 		short, build := readAppBundleVersion(ctx, p)
 		if short == "" && build == "" {
 			t.Errorf("readAppBundleVersion(%s) returned empty version", p)
+		}
+	}
+}
+
+func TestProbeAllPlatformsBilingual(t *testing.T) {
+	en := probeAllPlatforms(context.Background(), nil)
+	zh := probeAllPlatforms(withUILang(context.Background(), UILangZH), nil)
+	if len(en) != 2 || len(zh) != 2 {
+		t.Fatalf("got len(en)=%d len(zh)=%d, want 2 each", len(en), len(zh))
+	}
+	if en[0].DisplayName != "WeChat" || zh[0].DisplayName != "微信" {
+		t.Errorf("WeChat DisplayName en=%q zh=%q", en[0].DisplayName, zh[0].DisplayName)
+	}
+	if en[1].DisplayName != "QQ (NTQQ)" || zh[1].DisplayName != "QQ (NTQQ)" {
+		t.Errorf("QQ DisplayName en=%q zh=%q", en[1].DisplayName, zh[1].DisplayName)
+	}
+	if !strings.Contains(zh[0].SetupLabel, "微信") || !strings.Contains(zh[1].SetupLabel, "QQ") {
+		t.Errorf("unexpected zh SetupLabels: %q, %q", zh[0].SetupLabel, zh[1].SetupLabel)
+	}
+	for i := range zh {
+		if len(zh[i].Steps) != len(en[i].Steps) || len(zh[i].Checks) != len(en[i].Checks) {
+			t.Errorf("platform %d en/zh counts mismatch: steps %d vs %d, checks %d vs %d",
+				i, len(en[i].Steps), len(zh[i].Steps), len(en[i].Checks), len(zh[i].Checks))
+		}
+		if len(zh[i].Steps) == 0 || strings.Contains(zh[i].Steps[0], "Keep WeChat") || strings.Contains(zh[i].Steps[0], "No sudo") {
+			t.Errorf("platform %d zh step still in English: %q", i, zh[i].Steps)
 		}
 	}
 }

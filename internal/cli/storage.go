@@ -119,7 +119,7 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 	rep.ReclaimableBytes += plainBytes
 
 	// 6. External helper tools and temporary app copies (outside vault).
-	for _, tool := range probeHelperTools() {
+	for _, tool := range probeHelperTools(ctx) {
 		rep.Entries = append(rep.Entries, tool)
 		rep.ToolsBytes += tool.Bytes
 		rep.ReclaimableBytes += tool.Bytes
@@ -208,7 +208,7 @@ func cleanStorageByID(ctx context.Context, v *vault.Vault, id string) CleanResul
 			Err:   err,
 		}
 	case strings.HasPrefix(id, "tool:"):
-		return cleanHelperTool(id)
+		return cleanHelperTool(ctx, id)
 	default:
 		return CleanResult{
 			ID:  id,

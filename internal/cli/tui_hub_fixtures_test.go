@@ -131,7 +131,7 @@ func stubSetup(t *testing.T, err error, then func(setupCall)) *[]setupCall {
 	t.Helper()
 	var calls []setupCall
 	old := startPlatformSetup
-	startPlatformSetup = func(_ *App, platform, account string) tea.Cmd {
+	startPlatformSetup = func(_ context.Context, _ *App, platform, account string) tea.Cmd {
 		c := setupCall{platform, account}
 		calls = append(calls, c)
 		return func() tea.Msg {

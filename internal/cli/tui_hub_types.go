@@ -2,11 +2,50 @@ package cli
 
 import (
 	"context"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/soundadam/chatvault/internal/vault"
 )
+
+// Supported TUI display language codes passed across package boundaries.
+const (
+	UILangEN = "en"
+	UILangZH = "zh"
+)
+
+type uiLangCtxKey struct{}
+
+// normalizeUILang maps any locale tag (such as "zh", "zh_CN.UTF-8", "zh-Hans",
+// or "en_US") to UILangZH or UILangEN, defaulting to UILangEN.
+func normalizeUILang(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == UILangZH || strings.HasPrefix(s, "zh_") || strings.HasPrefix(s, "zh-") {
+		return UILangZH
+	}
+	return UILangEN
+}
+
+// withUILang attaches a display language to ctx so platform probing, interactive
+// setup, and helper-storage hooks can render in the active TUI language without
+// shared mutable state.
+func withUILang(ctx context.Context, lang string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, uiLangCtxKey{}, normalizeUILang(lang))
+}
+
+// uiLangFromContext reads the display language from ctx, defaulting to UILangEN.
+func uiLangFromContext(ctx context.Context) string {
+	if ctx != nil {
+		if v, ok := ctx.Value(uiLangCtxKey{}).(string); ok {
+			return normalizeUILang(v)
+		}
+	}
+	return UILangEN
+}
 
 // EnvCheck is one readiness check shown for a local messaging app (installed
 // version, process status, helper tools, compatibility).
@@ -135,11 +174,12 @@ type CleanResult struct {
 }
 
 // Platform probing, interactive setup, and external tool-storage hooks.
+// All four accept ctx carrying the active UI language (via withUILang).
 // Wired to real implementations at startup; tests override them so TUI tests
 // never touch real local apps, helper directories, or interactive terminals.
 var (
 	inspectPlatforms   = func(context.Context, *vault.Vault) []PlatformOverview { return nil }
-	startPlatformSetup = func(*App, string, string) tea.Cmd { return nil }
-	probeHelperTools   = func() []StorageEntry { return nil }
-	cleanHelperTool    = func(string) CleanResult { return CleanResult{} }
+	startPlatformSetup = func(context.Context, *App, string, string) tea.Cmd { return nil }
+	probeHelperTools   = func(context.Context) []StorageEntry { return nil }
+	cleanHelperTool    = func(context.Context, string) CleanResult { return CleanResult{} }
 )

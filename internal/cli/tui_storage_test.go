@@ -24,9 +24,9 @@ import (
 // TUI tests never read this machine's real archives or apps.
 func init() {
 	inspectPlatforms = func(context.Context, *vault.Vault) []PlatformOverview { return nil }
-	startPlatformSetup = func(*App, string, string) tea.Cmd { return nil }
-	probeHelperTools = func() []StorageEntry { return nil }
-	cleanHelperTool = func(id string) CleanResult { return CleanResult{ID: id} }
+	startPlatformSetup = func(context.Context, *App, string, string) tea.Cmd { return nil }
+	probeHelperTools = func(context.Context) []StorageEntry { return nil }
+	cleanHelperTool = func(_ context.Context, id string) CleanResult { return CleanResult{ID: id} }
 }
 
 // stubTools makes Storage find helper tool entries for the test, recording
@@ -36,7 +36,7 @@ func stubTools(t *testing.T, tools ...StorageEntry) *[]string {
 	var mu sync.Mutex
 	var cleaned []string
 	oldProbe, oldClean := probeHelperTools, cleanHelperTool
-	probeHelperTools = func() []StorageEntry {
+	probeHelperTools = func(context.Context) []StorageEntry {
 		mu.Lock()
 		defer mu.Unlock()
 		var out []StorageEntry
@@ -48,7 +48,7 @@ func stubTools(t *testing.T, tools ...StorageEntry) *[]string {
 		}
 		return out
 	}
-	cleanHelperTool = func(id string) CleanResult {
+	cleanHelperTool = func(_ context.Context, id string) CleanResult {
 		mu.Lock()
 		defer mu.Unlock()
 		cleaned = append(cleaned, id)
