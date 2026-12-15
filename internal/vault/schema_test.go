@@ -2,8 +2,11 @@ package vault
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -219,5 +222,230 @@ func TestReparseMultiPlatformAndIncrementalRecall(t *testing.T) {
 	}
 	if len(got) != 1 || !got[0].Recalled || got[0].Text != "stub:hello" {
 		t.Fatalf("testplat entries = %+v", got)
+	}
+}
+
+// populateAt fills a vault created at schema version ver with one
+// representative row in every table that version has, using only the columns
+// that existed then, so the upgrade has real data to carry.
+func populateAt(t *testing.T, v *Vault, ver int) {
+	t.Helper()
+	stmts := []string{
+		`INSERT INTO sources (id, platform, account, self) VALUES (1, 'wechat', 'wxid_old_1', 'wxid_old')`,
+		`INSERT INTO runs (id, source_id, started_at, finished_at, tool_version, added, revised) VALUES (1, 1, 1700000000, 1700000001, 'old', 2, 1)`,
+		`INSERT INTO messages (id, source_id, chat, msg_key, server_id, local_id, sort_seq, type, subtype, time, sender, content, origin, hash, run_id)
+			VALUES (1, 1, 'wxid_bob', 's:1', 1, 1, 1, 1, 0, 1700000000, 'wxid_bob', CAST('hello upgrade' AS BLOB), 'message_0.db', X'01', 1),
+			       (2, 1, 'wxid_bob', 's:2', 2, 2, 2, 49, 6, 1700000060, 'wxid_old', CAST('<msg/>' AS BLOB), 'message_0.db', X'02', 1)`,
+		`INSERT INTO revisions (message_id, run_id, type, subtype, content, hash) VALUES (1, 1, 1, 0, CAST('hello edited' AS BLOB), X'03')`,
+		`INSERT INTO contacts (source_id, username, name, remark, nickname, alias, raw, run_id) VALUES (1, 'wxid_bob', 'Bob', '', 'Bob', '', '{"username":"wxid_bob"}', 1)`,
+		`INSERT INTO contact_history (source_id, username, run_id, raw) VALUES (1, 'wxid_bob', 1, '{"username":"wxid_bob","nickname":"Bobby"}')`,
+		`INSERT INTO chats (source_id, chat, kind, first_time, last_time, message_count) VALUES (1, 'wxid_bob', 'direct', 1700000000, 1700000060, 2)`,
+		`INSERT INTO parsed (message_id, parser, kind, text, data, sender) VALUES (1, 1, 'text', 'hello upgrade', NULL, NULL), (2, 1, 'file', 'report.pdf', '{}', NULL)`,
+		`INSERT INTO chat_prefs (source_id, chat, alias, folder, hidden, updated_at) VALUES (1, 'wxid_bob', 'B', 'friends/', 0, 42)`,
+		`INSERT INTO exports (name, format, dir, config, run_id, parser, prefs_at, updated_at) VALUES ('md', 'md', '/nowhere', '{}', 1, 1, 42, 1700000002)`,
+		`INSERT INTO export_files (export, path, source_id, chat, month, messages) VALUES ('md', 'bob/2023-11.md', 1, 'wxid_bob', '2023-11', 2)`,
+	}
+	if ver >= 2 {
+		stmts = append(stmts, `INSERT INTO backups (name, dir, config, state, last_file, updated_at) VALUES ('usb', '/nowhere', '{}', 'x', 'vault-1.zst', 1700000003)`)
+	}
+	if ver >= 3 {
+		stmts = append(stmts, `INSERT INTO attachments (message_id, source_id, role, variant, status, ext, filename, size, source_path, updated_at)
+			VALUES (2, 1, 'file', '', 'pending', 'pdf', 'report.pdf', 0, 'msg/file/report.pdf', 1700000004)`)
+	}
+	if ver >= 4 {
+		stmts = append(stmts, `UPDATE chat_prefs SET tags = 'work', note = 'n', reviewed_name = 'Bob', reviewed_at = 1700000005`)
+	}
+	if ver >= 6 {
+		stmts = append(stmts, `INSERT INTO ui_prefs (key, value, updated_at) VALUES ('view.chats', '{}', 1700000006)`)
+	}
+	if ver >= 7 {
+		stmts = append(stmts, `UPDATE parsed SET recalled = 0`)
+	}
+	for _, s := range stmts {
+		if _, err := v.DB.Exec(s); err != nil {
+			t.Fatalf("v%d: %s: %v", ver, s, err)
+		}
+	}
+}
+
+// assertUpgraded checks a vault just brought to the latest schema.
+func assertUpgraded(t *testing.T, v *Vault) {
+	t.Helper()
+	var ver int
+	if err := v.DB.QueryRow("PRAGMA user_version").Scan(&ver); err != nil || ver != SchemaVersion() {
+		t.Fatalf("user_version = %d, %v; want %d", ver, err, SchemaVersion())
+	}
+	var ic string
+	if err := v.DB.QueryRow("PRAGMA integrity_check").Scan(&ic); err != nil || ic != "ok" {
+		t.Fatalf("integrity_check = %q, %v", ic, err)
+	}
+	rows, err := v.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := 0
+	for rows.Next() {
+		bad++
+	}
+	rows.Close()
+	if bad != 0 {
+		t.Fatalf("foreign_key_check: %d rows", bad)
+	}
+	for _, view := range []string{"v_sources", "v_chats", "v_messages", "v_attachments", "v_chat_scope"} {
+		rows, err := v.DB.Query("SELECT * FROM " + view)
+		if err != nil {
+			t.Fatalf("%s: %v", view, err)
+		}
+		for rows.Next() {
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("%s: %v", view, err)
+		}
+		rows.Close()
+	}
+	var n int
+	if err := v.DB.QueryRow("SELECT count(*) FROM v_messages").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("v_messages rows = %d, %v; want 2", n, err)
+	}
+	var content string
+	if err := v.DB.QueryRow("SELECT CAST(content AS TEXT) FROM messages WHERE id = 1").Scan(&content); err != nil || content != "hello upgrade" {
+		t.Fatalf("message 1 = %q, %v", content, err)
+	}
+}
+
+func TestUpgradeFromEveryVersionSnapshotsAndStaysConsistent(t *testing.T) {
+	for from := 1; from < SchemaVersion(); from++ {
+		t.Run(fmt.Sprintf("v%d", from), func(t *testing.T) {
+			dir := t.TempDir()
+			v, err := openAt(dir, from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			populateAt(t, v, from)
+			v.Close()
+
+			v, err = Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer v.Close()
+			assertUpgraded(t, v)
+
+			snaps, err := v.ListSnapshots()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snaps) != 1 {
+				t.Fatalf("snapshots = %+v, want 1", snaps)
+			}
+			want := fmt.Sprintf("pre-v%d-to-v%d-", from, SchemaVersion())
+			if base := filepath.Base(snaps[0].Path); !strings.HasPrefix(base, want) {
+				t.Fatalf("snapshot %s, want prefix %s", base, want)
+			}
+			if fi, err := os.Stat(snaps[0].Path); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Fatalf("snapshot mode %v, %v", fi.Mode(), err)
+			}
+			// The snapshot is the vault exactly as it was before the upgrade.
+			snapDB, err := sql.Open("sqlite", "file:"+snaps[0].Path+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer snapDB.Close()
+			var sv, msgs int
+			snapDB.QueryRow("PRAGMA user_version").Scan(&sv)
+			snapDB.QueryRow("SELECT count(*) FROM messages").Scan(&msgs)
+			if sv != from || msgs != 2 {
+				t.Fatalf("snapshot user_version=%d messages=%d, want %d and 2", sv, msgs, from)
+			}
+		})
+	}
+}
+
+func TestUpgradeSnapshotRetention(t *testing.T) {
+	dir := t.TempDir()
+	v, err := openAt(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	populateAt(t, v, 1)
+	v.Close()
+	// One upgrade step at a time: every step is an upgrade of an existing
+	// vault and takes its own snapshot; only the newest SnapshotKeep stay.
+	for to := 2; to <= SchemaVersion(); to++ {
+		v, err := openAt(dir, to)
+		if err != nil {
+			t.Fatalf("to v%d: %v", to, err)
+		}
+		v.Close()
+	}
+	v, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	assertUpgraded(t, v)
+	snaps, err := v.ListSnapshots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps) != SnapshotKeep {
+		t.Fatalf("kept %d snapshots, want %d: %+v", len(snaps), SnapshotKeep, snaps)
+	}
+	for i, s := range snaps {
+		to := SchemaVersion() - i
+		want := fmt.Sprintf("pre-v%d-to-v%d-", to-1, to)
+		if base := filepath.Base(s.Path); !strings.HasPrefix(base, want) {
+			t.Fatalf("snapshot %d = %s, want prefix %s", i, base, want)
+		}
+	}
+	// No temporary files are left behind.
+	ents, _ := os.ReadDir(v.MigrationsDir())
+	if len(ents) != SnapshotKeep {
+		t.Fatalf(".migrations holds %d entries, want %d", len(ents), SnapshotKeep)
+	}
+}
+
+func TestNewVaultTakesNoSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	v, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Close()
+	v, err = Open(dir) // already current: nothing to snapshot either
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if _, err := os.Lstat(filepath.Join(dir, MigrationsDirName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".migrations exists after creating a fresh vault: %v", err)
+	}
+}
+
+func TestFailedSnapshotAbortsUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	v, err := openAt(dir, SchemaVersion()-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	populateAt(t, v, SchemaVersion()-1)
+	v.Close()
+	// A plain file where the snapshot directory should be: no snapshot can
+	// be written, so the upgrade must not start.
+	if err := os.WriteFile(filepath.Join(dir, MigrationsDirName), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "pre-migration snapshot failed") {
+		t.Fatalf("Open = %v, want pre-migration snapshot failure", err)
+	}
+	ro, err := OpenReadOnly(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var ver int
+	ro.DB.QueryRow("PRAGMA user_version").Scan(&ver)
+	if ver != SchemaVersion()-1 {
+		t.Fatalf("user_version = %d after aborted upgrade, want %d", ver, SchemaVersion()-1)
 	}
 }

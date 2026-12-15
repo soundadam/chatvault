@@ -36,6 +36,7 @@ var rootGroups = map[string]string{
 	"chat": groupBrowse, "contacts": groupBrowse, "alias": groupBrowse,
 	"export": groupOutput, "backup": groupOutput, "mcp": groupOutput,
 	"keys": groupSetup, "cache": groupSetup, "update": groupSetup, "version": groupSetup,
+	"doctor": groupSetup, "merge": groupSetup,
 }
 
 // App holds the process-wide dependencies of a chatvault invocation.
@@ -155,6 +156,8 @@ otherwise.`,
 		app.newCheckCommand(),
 		app.newCacheCommand(),
 		app.newMCPCommand(),
+		app.newDoctorCommand(),
+		app.newMergeCommand(),
 	)
 	appcli.AddCommands(root, app.Identity)
 	for _, command := range root.Commands() {
