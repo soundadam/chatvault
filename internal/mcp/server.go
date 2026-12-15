@@ -33,7 +33,7 @@ Keep output small: use small limits (defaults are low, the maximum is 100), page
 When you answer, cite each message you rely on with platform, chat name, local time and sender, and mark recalled messages [recalled] (the vault keeps messages their sender later recalled).
 Times are ISO 8601 (2026-03-10, 2026-03-10T09:00:00+08:00) or unix seconds; a date-only until includes that day.
 Hidden chats are left out unless include_hidden is true. get_attachment gives a local file path only for files stored inside the vault's media directory; include_content: true also returns small images and text files themselves.
-Sync scope: the user can exclude chats from syncing (list_sources: sync_scope_mode, excluded_chats). If a chat has in_scope: false (or a tool's note says it is excluded from sync scope), tell the user its archive may be incomplete: only messages archived while it was in scope are there.
+Curated scope: the user curates which chats are in the active context (list_sources: sync_scope_mode, kind_policies, active_chats, cold_archive_chats); chats out of scope stay in the vault as a cold archive. list_chats, find_contacts and search_messages cover only the curated active context by default; pass include_out_of_scope: true only when the user asks about the past or a chat outside it. get_messages reads any chat. If a chat has in_scope: false (or a tool's note says it is excluded from sync scope or in the cold archive), tell the user its archive may be incomplete: only messages archived while it was in scope are there.
 To find the busiest chats of a period, call list_chats with since/until and sort: "messages" (period_messages counts them).
 Read chatvault://guide for details and the read-only SQL views.`
 
@@ -101,7 +101,8 @@ func (s *Server) addTools() {
 		Name:  "list_sources",
 		Title: "List accounts",
 		Description: "Lists the imported accounts (sources): platform, account, the account's own username, chat and message counts, the last sync and the sync scope " +
-			"(sync_scope_mode all/selected, excluded_chats, pending_backfill). source_id from here narrows the other tools.",
+			"(sync_scope_mode all/selected, kind_policies per chat kind, excluded_chats, pending_backfill) with the curation summary: active_chats in the curated active context, cold_archive_chats kept but out of scope. " +
+			"source_id from here narrows the other tools.",
 		Annotations: readOnly,
 	}, s.listSources)
 	sdk.AddTool(s.srv, &sdk.Tool{
@@ -110,14 +111,16 @@ func (s *Server) addTools() {
 		Description: "Finds people, groups and group-only speakers by alias, remark, nickname, contact name, WeChat/QQ ID, username, tag, note, " +
 			"or a remark/nickname they had before (matched_fields: former_names; such matches come last). " +
 			"Returns their identity (source_id + username, every name field, former_names), activity and the group chats they speak in (shared groups). " +
-			"Call it first whenever a person is named, to confirm who is meant before searching. Default limit 20, max 100.",
+			"Call it first whenever a person is named, to confirm who is meant before searching. " +
+			"Covers the curated active context by default; include_out_of_scope: true also finds people only in the cold archive (in_scope says which). Default limit 20, max 100.",
 		Annotations: readOnly,
 	}, s.findContacts)
 	sdk.AddTool(s.srv, &sdk.Tool{
 		Name:  "list_chats",
 		Title: "List chats",
 		Description: "Lists chats (conversations), most recently active first, with names, kind, folder, tags, note, message counts, time span and sync scope (in_scope: false means the archive may be incomplete). " +
-			"Filter by platform, account, kind, folder, a name query or out_of_scope_only. since/until keep chats with messages in that period and add period_messages; " +
+			"Only chats in the curated active context by default: include_out_of_scope: true adds the cold archive, out_of_scope_only: true lists only it. " +
+			"Filter by platform, account, kind, folder or a name query. since/until keep chats with messages in that period and add period_messages; " +
 			"sort: \"messages\" lists the most active first (within the period when given). Default limit 30, max 100.",
 		Annotations: readOnly,
 	}, s.listChats)
@@ -126,6 +129,7 @@ func (s *Server) addTools() {
 		Title: "Search messages",
 		Description: "Full-text search over message text and attachment filenames, newest first. Every term must occur (substring, case-insensitive). " +
 			"Filter by source, chat, sender (username, alias, contact name or \"me\"), chat/message kinds, attachment role and time. " +
+			"Searches the curated active context by default; include_out_of_scope: true also searches the cold archive. " +
 			"Returns anchor messages: use get_messages with around_message_id to read their context. Default limit 20, max 100; text cut to max_chars.",
 		Annotations: readOnly,
 	}, s.searchMessages)
@@ -133,7 +137,7 @@ func (s *Server) addTools() {
 		Name:  "get_messages",
 		Title: "Read messages",
 		Description: "Reads a window of one chat in time order: around_message_id with before/after messages, a month (YYYY-MM), or since/until; with none of them, the latest messages. " +
-			"Names senders, marks recalled messages and summarises attachments. At most 100 messages per call; text cut to max_chars.",
+			"Names senders, marks recalled messages and summarises attachments. Reads cold-archive chats too (in_scope: false, with a note). At most 100 messages per call; text cut to max_chars.",
 		Annotations: readOnly,
 	}, s.getMessages)
 	sdk.AddTool(s.srv, &sdk.Tool{

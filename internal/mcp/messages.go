@@ -97,9 +97,11 @@ type searchIn struct {
 	Since         any      `json:"since,omitempty" jsonschema:"from this time on (inclusive): ISO 8601 or unix seconds"`
 	Until         any      `json:"until,omitempty" jsonschema:"before this time (exclusive; a date means the end of that day): ISO 8601 or unix seconds"`
 	IncludeHidden bool     `json:"include_hidden,omitempty" jsonschema:"also search chats the user hid"`
-	Limit         int      `json:"limit,omitempty" jsonschema:"results per page: default 20, max 100"`
-	Offset        int      `json:"offset,omitempty" jsonschema:"results to skip, for paging"`
-	MaxChars      int      `json:"max_chars,omitempty" jsonschema:"characters of text per message: default 500, max 4000"`
+	// IncludeOutOfScope searches the cold archive too.
+	IncludeOutOfScope bool `json:"include_out_of_scope,omitempty" jsonschema:"also search chats outside the active curated scope (the cold archive); by default only chats in scope are searched. Set it only when the user asks about such a chat or the past it holds"`
+	Limit             int  `json:"limit,omitempty" jsonschema:"results per page: default 20, max 100"`
+	Offset            int  `json:"offset,omitempty" jsonschema:"results to skip, for paging"`
+	MaxChars          int  `json:"max_chars,omitempty" jsonschema:"characters of text per message: default 500, max 4000"`
 }
 
 type searchOut struct {
@@ -117,8 +119,10 @@ func (s *Server) searchMessages(ctx context.Context, _ *sdk.CallToolRequest, in 
 		Query: in.Query, SourceID: in.SourceID, Platform: strings.ToLower(in.Platform), Account: in.Account,
 		ChatKinds: in.ChatKinds, MsgKinds: in.MsgKinds, Sender: strings.TrimSpace(in.Sender),
 		Role: in.Role, HasMedia: in.HasMedia, IncludeHidden: in.IncludeHidden,
-		Limit: limit + 1, Offset: max(in.Offset, 0),
+		InScopeOnly: !in.IncludeOutOfScope, // the active curated set by default
+		Limit:       limit + 1, Offset: max(in.Offset, 0),
 	}
+	cold := false // the chat asked for is in the cold archive and not searched
 	var err error
 	if q.Since, err = parseTime(in.Since, false); err != nil {
 		return nil, out, err
@@ -141,7 +145,12 @@ func (s *Server) searchMessages(ctx context.Context, _ *sdk.CallToolRequest, in 
 			out.Note = "that chat is hidden by the user: pass include_hidden: true only if the user asked about it"
 		}
 		if slices.ContainsFunc(cs, func(c chatOut) bool { return !c.InScope }) {
-			out.Note = joinNotes(out.Note, outOfScopeNote)
+			if in.IncludeOutOfScope {
+				out.Note = joinNotes(out.Note, outOfScopeNote)
+			} else {
+				cold = true
+				out.Note = joinNotes(out.Note, coldArchiveNote)
+			}
 		}
 	}
 	hits, err := s.v.Search(ctx, q)
@@ -171,14 +180,47 @@ func (s *Server) searchMessages(ctx context.Context, _ *sdk.CallToolRequest, in 
 	if err := s.enrich(ctx, out.Messages, true); err != nil {
 		return nil, out, err
 	}
-	if len(out.Messages) == 0 && !strings.Contains(out.Note, "hidden") {
+	if len(out.Messages) == 0 && !strings.Contains(out.Note, "hidden") && !cold {
 		out.Note = joinNotes(out.Note, "no matches: try fewer or shorter terms, another spelling, or drop filters")
+		if !in.IncludeOutOfScope && in.Chat == "" {
+			hasCold, err := s.hasColdArchive(ctx)
+			if err != nil {
+				return nil, out, err
+			}
+			if hasCold {
+				out.Note = joinNotes(out.Note, coldArchiveSearchNote)
+			}
+		}
 	}
 	return nil, out, nil
 }
 
-// outOfScopeNote warns that a chat's archive may be incomplete.
-const outOfScopeNote = "note: this chat is currently excluded from sync scope; results only cover previously archived messages, so tell the user the archive may be incomplete"
+// hasColdArchive reports whether any account has archived chats outside
+// the active curated scope.
+func (s *Server) hasColdArchive(ctx context.Context) (bool, error) {
+	scopes, err := s.v.ScopeSummaries(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, sc := range scopes {
+		if sc.ColdArchive > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// outOfScopeNote warns that a chat's archive may be incomplete: it is in
+// the cold archive, read on purpose.
+const outOfScopeNote = "note: this chat is in the cold archive (currently excluded from sync scope, outside the active curated scope); results only cover previously archived messages, so tell the user the archive may be incomplete"
+
+// coldArchiveNote: search_messages left a named chat out because it is in
+// the cold archive, so an empty result does not mean it was never said.
+const coldArchiveNote = "that chat is outside the active curated scope (cold archive): pass include_out_of_scope: true if the user asked about it"
+
+// coldArchiveSearchNote: a search found nothing in the active curated set
+// while a cold archive exists.
+const coldArchiveSearchNote = "only the active curated scope was searched; the cold archive (chats out of scope) was not: pass include_out_of_scope: true if the user asked about the past or a chat outside it"
 
 // joinNotes joins non-empty notes with "; ".
 func joinNotes(notes ...string) string {

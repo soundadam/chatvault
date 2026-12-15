@@ -27,6 +27,10 @@ type sourceOut struct {
 	SyncScopeMode   string `json:"sync_scope_mode" jsonschema:"all: syncs store every chat but excluded ones; selected: only chats the user included"`
 	ExcludedChats   int    `json:"excluded_chats" jsonschema:"chats later syncs leave out (in_scope false): their archive may be incomplete"`
 	PendingBackfill int    `json:"pending_backfill" jsonschema:"chats in scope whose older messages the next full sync still has to store"`
+	// Curation (sync_scope_kinds + v_chat_scope): what the default retrieval covers.
+	KindPolicies     map[string]string `json:"kind_policies,omitempty" jsonschema:"per chat kind (direct, group, openim, official, system, other): all or selected, overriding sync_scope_mode for that kind"`
+	ActiveChats      int               `json:"active_chats" jsonschema:"archived chats in the active curated scope: what list_chats, find_contacts and search_messages cover by default"`
+	ColdArchiveChats int               `json:"cold_archive_chats" jsonschema:"archived chats out of scope (cold archive): their messages stay, reach them with include_out_of_scope: true"`
 }
 
 type listSourcesOut struct {
@@ -54,9 +58,45 @@ func (s *Server) sources(ctx context.Context) ([]sourceOut, error) {
 			SourceID: st.ID, Platform: st.Platform, Account: st.Account, Self: st.Self,
 			Chats: st.Chats, Messages: st.Messages, LastSync: iso(st.LastRun),
 			SyncScopeMode: sc.Mode, ExcludedChats: sc.Excluded, PendingBackfill: sc.PendingBackfill,
+			ActiveChats: sc.Active, ColdArchiveChats: sc.ColdArchive,
 		})
+		if len(sc.KindModes) > 0 {
+			out[len(out)-1].KindPolicies = sc.KindModes
+		}
 	}
 	return out, nil
+}
+
+// narrowed reports whether the source's curated scope leaves chats out.
+func (o *sourceOut) narrowed() bool {
+	if o.SyncScopeMode == vault.ScopeSelected || o.ExcludedChats > 0 || o.ColdArchiveChats > 0 {
+		return true
+	}
+	for _, m := range o.KindPolicies {
+		if m == vault.ScopeSelected {
+			return true
+		}
+	}
+	return false
+}
+
+// kindPolicies is the source's kind policies as "direct:all, group:selected",
+// in vault.ScopeKinds order; "" when there are none.
+func (o *sourceOut) kindPolicies() string {
+	var parts []string
+	for _, k := range vault.ScopeKinds {
+		if m := o.KindPolicies[k]; m != "" {
+			parts = append(parts, k+":"+m)
+		}
+	}
+	var extra []string // kinds the vault may add later
+	for k, m := range o.KindPolicies {
+		if !vault.IsScopeKind(k) {
+			extra = append(extra, k+":"+m)
+		}
+	}
+	slices.Sort(extra)
+	return strings.Join(append(parts, extra...), ", ")
 }
 
 func (s *Server) listSources(ctx context.Context, _ *sdk.CallToolRequest, _ noArgs) (*sdk.CallToolResult, listSourcesOut, error) {
@@ -96,6 +136,7 @@ type findContactsIn struct {
 	Account             string `json:"account,omitempty" jsonschema:"only this account, by its account name"`
 	Kind                string `json:"kind,omitempty" jsonschema:"only this kind: direct, group, member (speaks only in groups), official, openim, other"`
 	IncludeHidden       bool   `json:"include_hidden,omitempty" jsonschema:"also return chats the user hid"`
+	IncludeOutOfScope   bool   `json:"include_out_of_scope,omitempty" jsonschema:"also return people and chats outside the active curated scope (the cold archive), and count groups out of scope in shared_groups; set it only when the user asks about the cold archive or nothing in scope fits"`
 	ExcludeGroupMembers bool   `json:"exclude_group_members,omitempty" jsonschema:"leave out people who only speak in groups"`
 	Limit               int    `json:"limit,omitempty" jsonschema:"results per page: default 20, max 100"`
 	Offset              int    `json:"offset,omitempty" jsonschema:"results to skip, for paging"`
@@ -134,6 +175,7 @@ type contactOut struct {
 	Tags             []string         `json:"tags,omitempty"`
 	Note             string           `json:"note,omitempty"`
 	Hidden           bool             `json:"hidden,omitempty"`
+	InScope          bool             `json:"in_scope" jsonschema:"false: outside the active curated scope (cold archive; only returned with include_out_of_scope): later syncs leave its chat out, so its archive may be incomplete"`
 	DirectMessages   int              `json:"direct_messages"`
 	GroupMessages    int              `json:"group_messages"`
 	First            string           `json:"first,omitempty"`
@@ -169,13 +211,36 @@ func (s *Server) findContacts(ctx context.Context, _ *sdk.CallToolRequest, in fi
 	if err != nil {
 		return nil, out, err
 	}
-	all, err := s.v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: !in.ExcludeGroupMembers})
+	// By default only the active curated set: the vault leaves cold chats,
+	// their group activity and people who only speak in cold groups out.
+	all, err := s.v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: !in.ExcludeGroupMembers, InScopeOnly: !in.IncludeOutOfScope})
 	if err != nil {
 		return nil, out, err
+	}
+	// active is the identities the curated query returns, to mark the
+	// others in_scope: false; nil means all of them are active.
+	var active map[vault.PrefID]bool
+	if in.IncludeOutOfScope {
+		cur, err := s.v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: !in.ExcludeGroupMembers, InScopeOnly: true})
+		if err != nil {
+			return nil, out, err
+		}
+		active = make(map[vault.PrefID]bool, len(cur))
+		for _, c := range cur {
+			active[vault.PrefID{SourceID: c.SourceID, Chat: c.Username}] = true
+		}
+	}
+	inScope := func(c *vault.Contact) bool {
+		return active == nil || active[vault.PrefID{SourceID: c.SourceID, Chat: c.Username}]
 	}
 	groups, err := s.v.GroupActivity(ctx)
 	if err != nil {
 		return nil, out, err
+	}
+	if !in.IncludeOutOfScope {
+		if groups, err = s.inScopeGroups(ctx, groups); err != nil {
+			return nil, out, err
+		}
 	}
 	former, err := s.v.NameHistory(ctx)
 	if err != nil {
@@ -273,7 +338,7 @@ func (s *Server) findContacts(ctx context.Context, _ *sdk.CallToolRequest, in fi
 			SourceID: c.SourceID, Platform: src.Platform, Account: src.Account,
 			Username: c.Username, Kind: c.Kind, GroupOnly: c.GroupOnly, Name: c.Name,
 			Alias: c.Alias, ContactName: c.UpstreamName, Remark: c.Remark, Nickname: c.Nickname,
-			PlatformID: c.PlatformID, Folder: c.Folder, Tags: c.Tags, Note: c.Note, Hidden: c.Hidden,
+			PlatformID: c.PlatformID, Folder: c.Folder, Tags: c.Tags, Note: c.Note, Hidden: c.Hidden, InScope: inScope(c),
 			DirectMessages: c.DirectMessages, GroupMessages: c.GroupMessages,
 			First: iso(c.First), Last: iso(c.Last), MatchedFields: m.fields,
 		}
@@ -291,6 +356,8 @@ func (s *Server) findContacts(ctx context.Context, _ *sdk.CallToolRequest, in fi
 		add := func(cs []*vault.Contact, why string) {
 			for _, o := range cs {
 				id := vault.PrefID{SourceID: o.SourceID, Chat: o.Username}
+				// all holds only the active curated set unless
+				// include_out_of_scope, so cold identities stay out too.
 				if seen[id] || len(co.AlsoAs) >= 5 || (o.Hidden && !in.IncludeHidden) {
 					continue
 				}
@@ -311,6 +378,40 @@ func (s *Server) findContacts(ctx context.Context, _ *sdk.CallToolRequest, in fi
 	return nil, out, nil
 }
 
+// inScopeGroups drops the groups out of scope (cold archive) from each
+// person's group activity, and people left with none.
+func (s *Server) inScopeGroups(ctx context.Context, groups map[vault.PrefID][]vault.SharedGroup) (map[vault.PrefID][]vault.SharedGroup, error) {
+	var ids []vault.PrefID
+	seen := map[vault.PrefID]bool{}
+	for id, gs := range groups {
+		for _, g := range gs {
+			gid := vault.PrefID{SourceID: id.SourceID, Chat: g.Chat}
+			if !seen[gid] {
+				seen[gid] = true
+				ids = append(ids, gid)
+			}
+		}
+	}
+	scopes, err := s.v.ChatScopes(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[vault.PrefID][]vault.SharedGroup, len(groups))
+	for id, gs := range groups {
+		var keep []vault.SharedGroup
+		for _, g := range gs {
+			// A group v_chat_scope does not know counts as in scope.
+			if sc, ok := scopes[vault.PrefID{SourceID: id.SourceID, Chat: g.Chat}]; !ok || sc.InScope {
+				keep = append(keep, g)
+			}
+		}
+		if len(keep) > 0 {
+			out[id] = keep
+		}
+	}
+	return out, nil
+}
+
 // ---- list_chats ----
 
 type listChatsIn struct {
@@ -325,9 +426,11 @@ type listChatsIn struct {
 	Until         any    `json:"until,omitempty" jsonschema:"only chats with messages before this time (exclusive; a date means the end of that day); adds period_messages"`
 	Sort          string `json:"sort,omitempty" jsonschema:"last_active (default: most recently active first, within since/until when given) or messages (most messages first, counting only since/until when given)"`
 	// OutOfScopeOnly lists the chats later syncs leave out.
-	OutOfScopeOnly bool `json:"out_of_scope_only,omitempty" jsonschema:"only chats excluded from sync scope (in_scope false): their archive may be incomplete"`
-	Limit          int  `json:"limit,omitempty" jsonschema:"results per page: default 30, max 100"`
-	Offset         int  `json:"offset,omitempty" jsonschema:"results to skip, for paging"`
+	OutOfScopeOnly bool `json:"out_of_scope_only,omitempty" jsonschema:"only chats outside the active curated scope (the cold archive, in_scope false): their archive may be incomplete"`
+	// IncludeOutOfScope lists the cold archive along with the active set.
+	IncludeOutOfScope bool `json:"include_out_of_scope,omitempty" jsonschema:"also list chats outside the active curated scope (the cold archive, in_scope false); by default only chats in scope are listed"`
+	Limit             int  `json:"limit,omitempty" jsonschema:"results per page: default 30, max 100"`
+	Offset            int  `json:"offset,omitempty" jsonschema:"results to skip, for paging"`
 }
 
 type chatOut struct {
@@ -401,6 +504,8 @@ func (s *Server) listChats(ctx context.Context, _ *sdk.CallToolRequest, in listC
 		SourceID: in.SourceID, Platform: in.Platform, Account: in.Account, Kind: in.Kind, Folder: in.Folder,
 		Query: in.Query, IncludeHidden: in.IncludeHidden, Sort: strings.ToLower(strings.TrimSpace(in.Sort)),
 		OutOfScope: in.OutOfScopeOnly, Limit: limit, Offset: offset,
+		// By default the agent sees the active curated set only.
+		InScopeOnly: !in.IncludeOutOfScope && !in.OutOfScopeOnly,
 	}
 	var err error
 	if f.Since, err = parseTime(in.Since, false); err != nil {

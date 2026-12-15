@@ -469,6 +469,20 @@ func TestMCPDemoServe(t *testing.T) {
 	if s := mustJSON(t, res); !strings.Contains(s, `"in_scope":false`) {
 		t.Fatalf("list_chats out of scope: %s", s)
 	}
+	// By default only the curated active context is listed; the cold
+	// archive needs include_out_of_scope.
+	res = p.call("tools/call", map[string]any{"name": "list_chats", "arguments": map[string]any{"limit": 100}})
+	if s := mustJSON(t, res); strings.Contains(s, `"in_scope":false`) || !strings.Contains(s, `"in_scope":true`) {
+		t.Fatalf("default list_chats has cold-archive chats: %s", s)
+	}
+	res = p.call("tools/call", map[string]any{"name": "list_chats", "arguments": map[string]any{"limit": 100, "include_out_of_scope": true}})
+	if s := mustJSON(t, res); !strings.Contains(s, `"in_scope":false`) || !strings.Contains(s, `"in_scope":true`) {
+		t.Fatalf("list_chats include_out_of_scope: %s", s)
+	}
+	res = p.call("tools/call", map[string]any{"name": "list_sources", "arguments": map[string]any{}})
+	if s := mustJSON(t, res); !strings.Contains(s, `"active_chats"`) || !strings.Contains(s, `"cold_archive_chats"`) {
+		t.Fatalf("list_sources lacks the curation summary: %s", s)
+	}
 
 	if code := p.stop(); code != 0 {
 		t.Fatalf("exit %d; stderr: %s", code, p.errOut)
