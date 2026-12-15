@@ -637,4 +637,9 @@ var zhCatalog = map[string]string{
 
 	// tui_sources.go (demo)
 	"made up: nothing on this computer is read": "虚构账号：不读取这台电脑上的任何内容",
+
+	// Storage: migration snapshots
+	"Migration snapshots": "升级前快照",
+	"Full copies of vault.sqlite taken before each schema upgrade, doctor rebuild, or merge; only the newest 3 are kept.":          "每次升级数据库结构、doctor 重建或合并前保存的 vault.sqlite 完整副本；只保留最新 3 份。",
+	"Safe to delete once the vault works. Deleting removes your way back to the state before the last upgrade, rebuild, or merge.": "确认存档库正常后可放心删除。删除后将无法回到上次升级、重建或合并之前的状态。",
 }

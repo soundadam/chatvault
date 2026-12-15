@@ -121,6 +121,25 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 	rep.TotalVaultBytes += plainBytes
 	rep.ReclaimableBytes += plainBytes
 
+	// 5b. Pre-migration / pre-rebuild / pre-merge vault snapshots
+	// (<vault>/.migrations/), capped at the newest few by the vault itself.
+	migDir := filepath.Join(v.Dir, vault.MigrationsDirName)
+	migBytes, migFiles := pathUsageNoFollow(migDir)
+	rep.Entries = append(rep.Entries, StorageEntry{
+		ID:        "working:migrations",
+		Group:     StorageWorking,
+		Label:     l.T("Migration snapshots"),
+		Path:      tilde(migDir),
+		Bytes:     migBytes,
+		Files:     migFiles,
+		Cleanable: migBytes > 0 || migFiles > 0,
+		SafeAuto:  false,
+		Summary:   l.T("Full copies of vault.sqlite taken before each schema upgrade, doctor rebuild, or merge; only the newest 3 are kept."),
+		Impact:    l.T("Safe to delete once the vault works. Deleting removes your way back to the state before the last upgrade, rebuild, or merge."),
+	})
+	rep.TotalVaultBytes += migBytes
+	rep.ReclaimableBytes += migBytes
+
 	// 6. External helper tools and temporary app copies (outside vault);
 	// never in a sandbox.
 	var tools []StorageEntry
@@ -215,6 +234,15 @@ func cleanStorageByID(ctx context.Context, v *vault.Vault, id string) CleanResul
 			Bytes: b,
 			Files: n,
 			Note:  l.T("rebuilt automatically on the next sync"),
+			Err:   err,
+		}
+	case id == "working:migrations":
+		b, n, err := cleanMigrationSnapshots(v.Dir)
+		return CleanResult{
+			ID:    id,
+			Label: l.T("Migration snapshots"),
+			Bytes: b,
+			Files: n,
 			Err:   err,
 		}
 	case strings.HasPrefix(id, "tool:") && inSandbox(ctx):
@@ -327,6 +355,46 @@ func cleanSourceSubdirs(vaultDir, subName string) (bytes int64, files int, err e
 		}
 		bytes += b
 		files += n
+	}
+	return bytes, files, errors.Join(errs...)
+}
+
+// cleanMigrationSnapshots deletes the regular *.sqlite files directly inside
+// <dir>/.migrations. It never follows symlinks: a symlinked .migrations is
+// refused, and symlinks, subdirectories and other files inside it are left
+// alone. A missing directory is not an error.
+func cleanMigrationSnapshots(dir string) (bytes int64, files int, err error) {
+	mig := filepath.Join(dir, vault.MigrationsDirName)
+	st, err := os.Lstat(mig)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	if !st.IsDir() {
+		return 0, 0, errors.New(mig + " is not a plain directory; not touching it")
+	}
+	ents, err := os.ReadDir(mig)
+	if err != nil {
+		return 0, 0, err
+	}
+	var errs []error
+	for _, e := range ents {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".sqlite") {
+			continue
+		}
+		p := filepath.Join(mig, e.Name())
+		info, ierr := os.Lstat(p)
+		if ierr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if rerr := os.Remove(p); rerr != nil {
+			errs = append(errs, rerr)
+			continue
+		}
+		bytes += info.Size()
+		files++
 	}
 	return bytes, files, errors.Join(errs...)
 }

@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -121,6 +123,14 @@ func (v *Vault) migrate(to int) error {
 	if cur > len(migrations) {
 		return &SchemaTooNewError{Vault: cur, Known: len(migrations)}
 	}
+	if cur > 0 && cur < to {
+		// An existing vault is about to change shape: keep a consistent copy
+		// of it first, so a failed or regretted upgrade can be rolled back by
+		// hand. No snapshot, no migration.
+		if _, err := v.Snapshot(context.Background(), fmt.Sprintf("pre-v%d-to-v%d", cur, to)); err != nil {
+			return fmt.Errorf("schema upgrade %d -> %d not started: pre-migration snapshot failed: %w", cur, to, err)
+		}
+	}
 	for i := cur; i < to; i++ {
 		tx, err := v.DB.Begin()
 		if err != nil {
@@ -135,6 +145,135 @@ func (v *Vault) migrate(to int) error {
 			return err
 		}
 		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MigrationsDirName is the vault subdirectory holding the safety snapshots
+// taken before a schema upgrade, a derived-table rebuild or a merge.
+const MigrationsDirName = ".migrations"
+
+// SnapshotKeep is how many snapshots MigrationsDirName retains; older ones
+// are pruned whenever a new snapshot is taken.
+const SnapshotKeep = 3
+
+// MigrationsDir is <vault>/.migrations.
+func (v *Vault) MigrationsDir() string { return filepath.Join(v.Dir, MigrationsDirName) }
+
+// Snapshot writes a consistent copy of vault.sqlite (VACUUM INTO) to
+// .migrations/<prefix>-<UTC timestamp>.sqlite and prunes the directory to the
+// SnapshotKeep newest snapshots. The copy is written to a temporary name and
+// renamed into place, so a crash never leaves a half-written *.sqlite behind.
+// It returns the snapshot's path.
+func (v *Vault) Snapshot(ctx context.Context, prefix string) (string, error) {
+	dir := v.MigrationsDir()
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	if fi, err := os.Lstat(dir); err != nil {
+		return "", err
+	} else if !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", dir)
+	}
+	tmpf, err := os.CreateTemp(dir, ".snapshot-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmp := tmpf.Name()
+	tmpf.Close()
+	// VACUUM INTO refuses an existing (even empty) target.
+	if err := os.Remove(tmp); err != nil {
+		return "", err
+	}
+	if _, err := v.DB.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	base := prefix + "-" + time.Now().UTC().Format("20060102T150405Z")
+	final := filepath.Join(dir, base+".sqlite")
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(final); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		final = filepath.Join(dir, fmt.Sprintf("%s-%d.sqlite", base, n))
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	if err := pruneSnapshots(dir, SnapshotKeep, final); err != nil {
+		return final, fmt.Errorf("snapshot %s written, pruning older ones failed: %w", filepath.Base(final), err)
+	}
+	return final, nil
+}
+
+// SnapshotFile is one regular *.sqlite file in .migrations.
+type SnapshotFile struct {
+	Path    string
+	Size    int64
+	ModTime time.Time
+}
+
+// ListSnapshots returns the snapshots in .migrations, newest first. Symlinks
+// and other non-regular entries are ignored. A missing directory is no error.
+func (v *Vault) ListSnapshots() ([]SnapshotFile, error) { return listSnapshots(v.MigrationsDir()) }
+
+func listSnapshots(dir string) ([]SnapshotFile, error) {
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []SnapshotFile
+	for _, e := range ents {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".sqlite") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, SnapshotFile{Path: filepath.Join(dir, e.Name()), Size: fi.Size(), ModTime: fi.ModTime()})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].ModTime.Equal(out[j].ModTime) {
+			return out[i].ModTime.After(out[j].ModTime)
+		}
+		return out[i].Path > out[j].Path
+	})
+	return out, nil
+}
+
+// pruneSnapshots keeps the `keep` newest snapshots in dir; `fresh` (the one
+// just written) is never removed.
+func pruneSnapshots(dir string, keep int, fresh string) error {
+	snaps, err := listSnapshots(dir)
+	if err != nil {
+		return err
+	}
+	kept := 0
+	for _, s := range snaps {
+		if s.Path == fresh {
+			kept++
+		}
+	}
+	for _, s := range snaps {
+		if s.Path == fresh {
+			continue
+		}
+		if kept < keep {
+			kept++
+			continue
+		}
+		if err := os.Remove(s.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
