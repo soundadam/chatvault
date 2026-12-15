@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest an idea or improvement for chatvault.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Describe it in everyday terms; you do not need to know the code.
+        Keep real chat contents, names and IDs out of examples; made-up ones work just as well.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do, and what gets in the way today?
+      placeholder: "When I look for a file someone sent me last year, I have to ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed idea
+      description: How would you like it to work? A rough sketch of a screen, a command or a key press is great.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use now, or other approaches you thought about.
+    validations:
+      required: false
+
+  - type: textarea
+    id: technical
+    attributes:
+      label: Optional technical context
+      description: |
+        Only if you want to: related commands, MCP tools, export formats, links to docs or other
+        projects. Leave blank if unsure.
+    validations:
+      required: false
