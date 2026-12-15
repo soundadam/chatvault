@@ -6,9 +6,13 @@ All notable changes to chatvault are documented here. The format follows
 
 ## [Unreleased]
 
-Planned as **0.4.0**: QQ support, selective sync, a read-only MCP server and a
-bilingual TUI. A release candidate, `v0.4.0-rc.1`, was tagged on 2026-12-14;
-entries marked *(after rc.1)* landed after it.
+## [0.4.0] - 2026-12-14
+
+QQ support, selective sync, a read-only MCP server, a calm bilingual TUI with
+synthetic demo and guided tour, vault resilience (`doctor` / `merge` /
+pre-migration snapshots), a zero-backend web TUI sandbox, and full Mintlify
+documentation. A release candidate, `v0.4.0-rc.1`, was tagged earlier on
+2026-12-14; entries marked *(after rc.1)* landed after it.
 
 ### Added
 
@@ -109,7 +113,8 @@ entries marked *(after rc.1)* landed after it.
   under `~/Documents/ChatVault`, with incremental Markdown and JSONL exports.
 - Release pipeline, Homebrew cask and project page on soundadam.com.
 
-[Unreleased]: https://github.com/soundadam/chatvault/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/soundadam/chatvault/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/soundadam/chatvault/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soundadam/chatvault/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/soundadam/chatvault/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/soundadam/chatvault/releases/tag/v0.1.0
