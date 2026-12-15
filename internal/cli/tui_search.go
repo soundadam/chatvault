@@ -81,10 +81,10 @@ type (
 )
 
 func newSearchScreen() *searchScreen {
-	return &searchScreen{input: newInput("› ", "words or file names; 1-2 characters work too")}
+	return &searchScreen{input: newInput("› ", "")}
 }
 
-func (s *searchScreen) name() string           { return "Search" }
+func (s *searchScreen) name(l loc) string      { return l.T("Search") }
 func (s *searchScreen) typing(*uiModel) bool   { return s.focus }
 func (s *searchScreen) focusInput() tea.Cmd    { s.focus = true; return s.input.Focus() }
 func (s *searchScreen) blurInput()             { s.focus = false; s.input.Blur() }
@@ -224,7 +224,7 @@ func (s *searchScreen) loadPreview(m *uiModel) tea.Cmd {
 		return nil
 	}
 	s.pv = searchPreview{id: h.MessageID}
-	hit, v, ctx, th := *h, m.v, m.ctx, m.theme
+	hit, v, ctx, th, l := *h, m.v, m.ctx, m.theme, m.loc
 	return func() tea.Msg {
 		pv := searchPreview{id: hit.MessageID}
 		fail := func(err error) tea.Msg { pv.err = err; return searchPreviewMsg{pv: pv} }
@@ -244,7 +244,7 @@ func (s *searchScreen) loadPreview(m *uiModel) tea.Cmd {
 			if e.ID == hit.MessageID {
 				pv.hit = len(pv.lines) + 1
 			}
-			pv.lines = append(pv.lines, formatEntry(e, &c, names, src.Self, badge)[6:])
+			pv.lines = append(pv.lines, formatEntryIn(&l, e, &c, names, src.Self, badge)[6:])
 			return nil
 		})
 		if err != nil {
@@ -344,7 +344,7 @@ func (s *searchScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	}
 	switch k.String() {
 	case "q":
-		return tea.Quit
+		return m.quit()
 	case "/", "i", "tab", "esc":
 		return s.focusInput()
 	case "up", "k":
@@ -414,46 +414,53 @@ func (s *searchScreen) view(m *uiModel, w, h int) string {
 }
 
 // status is what the search found or is doing, then the filters.
-func (s *searchScreen) status() string {
+func (s *searchScreen) status(l loc) string {
 	var st []string
 	switch {
 	case s.searching:
-		st = append(st, "searching…")
+		st = append(st, l.T("searching…"))
 	case s.ran != "" && s.err == nil && (len(s.terms()) > 0 || s.role != 0):
-		n := fmt.Sprint(len(s.hits))
 		if len(s.hits) == searchLimit {
-			n += "+ (newest)"
+			st = append(st, l.Tf("%d+ found (newest)", len(s.hits)))
+		} else {
+			st = append(st, l.Tf("%d found", len(s.hits)))
 		}
-		st = append(st, n+" found")
 	}
-	hidden := "off"
+	hidden := l.T("H hidden off")
 	if s.hidden {
-		hidden = "on"
+		hidden = l.T("H hidden on")
 	}
-	st = append(st, "c "+or(searchKinds[s.kind], "all chats"), "t "+or(mediaRoles[s.role], "any media"), "H hidden "+hidden)
+	kind, role := l.T("all chats"), l.T("any media")
+	if k := searchKinds[s.kind]; k != "" {
+		kind = kindName(l, k)
+	}
+	if r := mediaRoles[s.role]; r != "" {
+		role = roleName(l, r)
+	}
+	st = append(st, "c "+kind, "t "+role, hidden)
 	if s.indexing && s.idxAll > 0 {
-		st = append(st, fmt.Sprintf("indexing %d%%", s.idxDone*100/s.idxAll))
+		st = append(st, l.Tf("indexing %d%%", s.idxDone*100/s.idxAll))
 	}
 	return strings.Join(st, " · ")
 }
 
 func (s *searchScreen) listPanel(m *uiModel, w, h int) string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	in := tui.Inner(w)
-	lines := []string{" " + s.input.View(), " " + th.MutedStyle().Render(s.status())}
+	lines := []string{" " + s.input.View(), " " + th.MutedStyle().Render(s.status(l))}
 	switch {
 	case s.err != nil:
 		lines = append(lines, " "+th.ErrStyle().Render(s.err.Error()))
 	case s.idxErr != nil:
-		lines = append(lines, " "+th.ErrStyle().Render("search index: "+s.idxErr.Error()))
+		lines = append(lines, " "+th.ErrStyle().Render(l.Tf("search index: %s", s.idxErr.Error())))
 	}
 	if len(s.hits) == 0 && s.err == nil {
-		hint := "Type to search every chat's messages and file names; all words must match."
+		hint := l.T("Type to search every chat's messages and file names; all words must match.")
 		if s.ran != "" && !s.searching && (len(s.terms()) > 0 || s.role != 0) {
-			hint = "No messages match. c, t and H change the filters."
+			hint = l.T("No messages match. c, t and H change the filters.")
 		}
-		for _, l := range strings.Split(ansi.Wrap(hint, max(10, in-2), ""), "\n") {
-			lines = append(lines, " "+th.MutedStyle().Render(l))
+		for _, t := range tui.Wrap(hint, max(10, in-2)) {
+			lines = append(lines, " "+th.MutedStyle().Render(t))
 		}
 	}
 	terms := s.terms()
@@ -468,7 +475,11 @@ func (s *searchScreen) listPanel(m *uiModel, w, h int) string {
 		if !sel {
 			text = highlight(text, terms, mark)
 		}
-		left := hit.ChatName + " · " + hitSender(hit) + ": " + text
+		who := hitSender(hit)
+		if hit.Self {
+			who = l.T("me")
+		}
+		left := hit.ChatName + " · " + who + ": " + text
 		date := time.Unix(hit.Time, 0).Format("2006-01-02 ")
 		if in < 60 {
 			date = time.Unix(hit.Time, 0).Format("01-02 ")
@@ -479,30 +490,33 @@ func (s *searchScreen) listPanel(m *uiModel, w, h int) string {
 	if len(s.hits) > s.rows(m) {
 		info = fmt.Sprintf("%d/%d", s.cursor+1, len(s.hits))
 	}
-	return tui.Panel{Title: "Search" + m.acct.title(), Info: info, Lines: lines, Focused: true, Accent: th.Accent(scrSearch)}.Render(th, w, h)
+	return tui.Panel{Title: l.T("Search") + m.acct.title(l), Info: info, Lines: lines, Focused: true, Accent: th.Accent(scrSearch)}.Render(th, w, h)
 }
 
 // previewPanel is the selected hit's day, the hit marked.
 func (s *searchScreen) previewPanel(m *uiModel, w, h int) string {
-	th := m.theme
-	p := tui.Panel{Title: "Context", Accent: th.Accent(scrSearch)}
+	th, l := m.theme, m.loc
+	p := tui.Panel{Title: l.T("Context"), Accent: th.Accent(scrSearch)}
 	hit := s.selected()
 	if hit == nil {
-		p.Lines = []string{"", " " + th.MutedStyle().Render("The selected message's day shows here; enter opens it in Chats.")}
+		p.Lines = []string{""}
+		for _, t := range tui.Wrap(l.T("The selected message's day shows here; enter opens it in Chats."), max(10, tui.Inner(w)-2)) {
+			p.Lines = append(p.Lines, " "+th.MutedStyle().Render(t))
+		}
 		return p.Render(th, w, h)
 	}
 	p.Title = hit.ChatName
 	if hit.ChatName != hit.Chat {
 		p.Title += " · " + hit.Chat
 	}
-	p.Info = time.Unix(hit.Time, 0).Format("2006-01-02 Mon")
+	p.Info = dayHeading(l, time.Unix(hit.Time, 0))
 	in := tui.Inner(w)
 	switch {
 	case s.pv.err != nil:
 		p.Lines = []string{" " + th.ErrStyle().Render(s.pv.err.Error())}
 		return p.Render(th, w, h)
 	case s.pv.id != hit.MessageID || s.pv.lines == nil:
-		p.Lines = []string{" " + th.MutedStyle().Render("loading…")}
+		p.Lines = []string{" " + th.MutedStyle().Render(l.T("loading…"))}
 		return p.Render(th, w, h)
 	}
 	var rows []string
@@ -546,21 +560,22 @@ func highlight(s string, terms []string, st lipgloss.Style) string {
 }
 
 func (s *searchScreen) help(m *uiModel) []tui.Hint {
+	l := m.loc
 	if s.focus {
-		return []tui.Hint{{Text: "enter results", Rank: 0}, {Text: "esc results", Rank: 1}, {Text: "alt+1-7 screens", Rank: 2}}
+		return []tui.Hint{{Text: l.T("enter results"), Rank: 0}, {Text: l.T("esc results"), Rank: 1}, {Text: l.T("alt+1-7 screens"), Rank: 2}}
 	}
-	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "enter open in chat", Rank: 0}, {Text: "/ edit", Rank: 1},
-		{Text: "c chat kind", Rank: 2}, {Text: "t media", Rank: 3}, {Text: "H hidden", Rank: 4}, {Text: "q quit", Rank: 0}}
+	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open in chat"), Rank: 0}, {Text: l.T("/ edit"), Rank: 1},
+		{Text: l.T("c chat kind"), Rank: 2}, {Text: l.T("t media"), Rank: 3}, {Text: l.T("H hidden"), Rank: 4}, {Text: m.quitHint(), Rank: 0}}
 }
 
-func (s *searchScreen) guide() tui.Section {
-	return tui.Section{Title: "Search", Keys: []tui.Key{
-		{Keys: "type", What: "words to find in messages and file names, all of them; any length"},
-		{Keys: "enter / esc", What: "from the input: to the results"},
-		{Keys: "↑↓ j k", What: "move through the results, newest first"},
-		{Keys: "enter", What: "open the message in Chats, at its month"},
-		{Keys: "/ or tab", What: "back to the input"},
-		{Keys: "c / t / H", What: "chat kind, media kind, include hidden chats"},
-		{Keys: "r", What: "search again"},
+func (s *searchScreen) guide(l loc) tui.Section {
+	return tui.Section{Title: l.T("Search"), Keys: []tui.Key{
+		{Keys: l.T("type"), What: l.T("words to find in messages and file names, all of them; any length")},
+		{Keys: "enter / esc", What: l.T("from the input: to the results")},
+		{Keys: "↑↓ j k", What: l.T("move through the results, newest first")},
+		{Keys: "enter", What: l.T("open the message in Chats, at its month")},
+		{Keys: l.T("/ or tab"), What: l.T("back to the input")},
+		{Keys: "c / t / H", What: l.T("chat kind, media kind, include hidden chats")},
+		{Keys: "r", What: l.T("search again")},
 	}}
 }

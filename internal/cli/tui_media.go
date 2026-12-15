@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +64,7 @@ func (m *uiModel) markRows(i int) (start, end int) {
 func (m *uiModel) moveAtt(d int) {
 	n := len(m.marks)
 	if n == 0 {
-		m.setStatus("no attachments this month", false)
+		m.setStatus(m.loc.T("no attachments this month"), false)
 		return
 	}
 	if !m.selecting() {
@@ -92,7 +91,7 @@ func (m *uiModel) moveAtt(d int) {
 	}
 	mk := m.marks[m.attCur]
 	// The status line takes a row, so set it before scrolling.
-	m.setStatus(fmt.Sprintf("attachment %d/%d %s", m.attCur+1, n, attachmentBadges(mk.atts, mk.text, nil)), false)
+	m.setStatus(m.loc.Tf("attachment %d/%d %s", m.attCur+1, n, attachmentBadges(m.loc, mk.atts, mk.text, nil)), false)
 	m.scrollToAtt()
 }
 
@@ -128,7 +127,7 @@ func (m *uiModel) openAtt(reveal bool) tea.Cmd {
 		}
 	}
 	if a == nil {
-		m.setStatus(notStoredHint(mk.atts[0]), true)
+		m.setStatus(notStoredHint(m.loc, mk.atts[0]), true)
 		return nil
 	}
 	return openStored(m, *a, reveal)
@@ -160,29 +159,29 @@ func openStored(m *uiModel, a vault.Attachment, reveal bool) tea.Cmd {
 }
 
 // notStoredHint says why an attachment cannot be opened and what to do.
-func notStoredHint(a vault.Attachment) string {
-	name := attachmentName(a)
+func notStoredHint(l loc, a vault.Attachment) string {
+	name := attachmentName(l, a)
 	switch a.Status {
 	case vault.MediaMissing:
-		return name + " is missing: download it in WeChat, then press M to rescan"
+		return l.Tf("%s is missing: download it in WeChat, then press M to rescan", name)
 	case vault.MediaPending:
-		return name + " is pending (not decoded yet): press M to rescan, or see `chatvault media missing --pending`"
+		return l.Tf("%s is pending (not decoded yet): press M to rescan, or see `chatvault media missing --pending`", name)
 	}
-	return name + " is not in the vault yet: press M to rescan"
+	return l.Tf("%s is not in the vault yet: press M to rescan", name)
 }
 
 // mediaSummary is the vault's attachments in brief, as
 // "media 120 stored (1.2 GB) · 3 missing"; empty with none.
-func mediaSummary(s vault.Stats) string {
+func mediaSummary(l loc, s vault.Stats) string {
 	if s.MediaStored+s.MediaPending+s.MediaMissing == 0 {
 		return ""
 	}
-	out := fmt.Sprintf("media %d stored (%s)", s.MediaStored, humanSize(s.MediaBytes))
+	out := l.Tf("media %d stored (%s)", s.MediaStored, humanSize(s.MediaBytes))
 	if s.MediaPending > 0 {
-		out += fmt.Sprintf(" · %d pending", s.MediaPending)
+		out += l.Tf(" · %d pending", s.MediaPending)
 	}
 	if s.MediaMissing > 0 {
-		out += fmt.Sprintf(" · %d missing", s.MediaMissing)
+		out += l.Tf(" · %d missing", s.MediaMissing)
 	}
 	return out
 }

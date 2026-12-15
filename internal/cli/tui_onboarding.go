@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
 )
@@ -14,7 +14,8 @@ import (
 // a brand-new vault opens on a machine with a messaging app but no account
 // set up yet. It lists the platforms found, walks through one's checks and
 // setup, starts that setup in the terminal, and then offers the next step:
-// choose chats (C), sync now (s) or open the workspace (enter, esc).
+// choose chats (C), sync now (s) or open the workspace (enter, esc). d
+// opens the demo instead, a sample vault that touches nothing on this Mac.
 type onboarding struct {
 	platforms []PlatformOverview
 	sel       int            // the platform shown
@@ -143,11 +144,15 @@ func (o *onboarding) setPlatforms(ps []PlatformOverview) {
 	}
 }
 
-// reload checks the platforms again off the UI loop.
+// reload checks the platforms again off the UI loop, in the screen's
+// language: the platform layer words its checks, steps and states from the
+// language withUILang carries. The current checks stay on screen until the
+// new ones come, so a language switch does not blank the panes, and seq
+// drops any check overtaken by a later one.
 func (o *onboarding) reload(m *uiModel) tea.Cmd {
 	o.seq++
 	o.loading = true
-	seq, ctx, v := o.seq, m.ctx, m.v
+	seq, ctx, v := o.seq, withUILang(m.ctx, m.loc.code()), m.v
 	return func() tea.Msg { return onboardPlatformsMsg{seq: seq, platforms: inspectPlatforms(ctx, v)} }
 }
 
@@ -181,15 +186,16 @@ func (m *uiModel) setupFinished(msg setupFinishedMsg) tea.Cmd {
 	} else {
 		ps = m.screens[scrSources].(*sourcesScreen).platforms
 	}
+	l := m.loc
 	what := platformName(ps, msg.Platform) + " " + msg.AccountID
 	cmds := []tea.Cmd{m.load()}
 	switch {
 	case msg.Err != nil:
-		m.setStatus("setup "+what+": "+oneLine(msg.Err.Error()), true)
+		m.setStatus(l.Tf("setup %s: %s", what, oneLine(msg.Err.Error())), true)
 	case m.onboard != nil:
-		m.setStatus(what+" is set up · C choose chats · s sync now · enter workspace", false)
+		m.setStatus(l.Tf("%s is set up · C choose chats · s sync now · enter workspace", what), false)
 	default:
-		m.setStatus(what+" is set up · C syncs its chat list for 5 Scope · s syncs it", false)
+		m.setStatus(l.Tf("%s is set up · C syncs its chat list for 5 Scope · s syncs it · T takes the tour", what), false)
 	}
 	if o := m.onboard; o != nil {
 		if msg.Err == nil {
@@ -209,41 +215,42 @@ func (m *uiModel) setupFinished(msg setupFinishedMsg) tea.Cmd {
 // why it cannot.
 func (m *uiModel) onboardSetup() tea.Cmd {
 	o := m.onboard
+	l := m.loc
 	p, a := o.platform(), o.account()
 	switch {
 	case p == nil:
 		return nil
 	case m.syncing:
-		m.setStatus("setup: wait for the sync to finish", true)
+		m.setStatus(l.T("setup: wait for the sync to finish"), true)
 		return nil
 	case a == nil:
-		m.setStatus(fmt.Sprintf("%s: no account on this Mac yet; open %s, log in once, then press r", p.DisplayName, p.DisplayName), true)
+		m.setStatus(l.Tf("%s: no account on this Mac yet; open %s, log in once, then press r", p.DisplayName, p.DisplayName), true)
 		return nil
 	case !a.OnDisk:
-		m.setStatus(fmt.Sprintf("%s is not on this Mac; pick an account found here", accountName(*a)), true)
+		m.setStatus(l.Tf("%s is not on this Mac; pick an account found here", accountName(*a)), true)
 		return nil
 	case !p.CanSetup:
-		m.setStatus(setupRefusal(*p, *a), true)
+		m.setStatus(setupRefusal(l, *p, *a), true)
 		return nil
 	}
-	cmd := startPlatformSetup(m.ctx, m.app, p.Platform, a.ID)
+	cmd := startPlatformSetup(withUILang(m.ctx, l.code()), m.app, p.Platform, a.ID)
 	if cmd == nil {
-		m.setStatus(setupRefusal(*p, *a), true)
+		m.setStatus(setupRefusal(l, *p, *a), true)
 		return nil
 	}
-	m.setStatus("setting up "+p.DisplayName+" "+a.ID+"…", false)
+	m.setStatus(l.Tf("setting up %s %s…", p.DisplayName, a.ID), false)
 	return cmd
 }
 
 // setupRefusal says that setup cannot run inside the screen, and what to
 // run instead.
-func setupRefusal(p PlatformOverview, a AccountStatus) string {
-	s := p.DisplayName + " setup cannot run in this screen"
+func setupRefusal(l loc, p PlatformOverview, a AccountStatus) string {
+	s := l.Tf("%s setup cannot run in this screen", p.DisplayName)
 	if p.Summary != "" {
-		s += " (" + oneLine(p.Summary) + ")"
+		s += l.Tf(" (%s)", oneLine(p.Summary))
 	}
 	if a.SetupHint != "" {
-		s += "; run: " + a.SetupHint
+		s += l.Tf("; run: %s", a.SetupHint)
 	}
 	return s
 }
@@ -254,10 +261,10 @@ func (m *uiModel) onboardNext(catalog bool) tea.Cmd {
 	a := m.onboard.configured()
 	switch {
 	case a == nil:
-		m.setStatus("set up an account first: press enter", true)
+		m.setStatus(m.loc.T("set up an account first: press enter"), true)
 		return nil
 	case m.syncing:
-		m.setStatus("wait for the sync to finish", true)
+		m.setStatus(m.loc.T("wait for the sync to finish"), true)
 		return nil
 	}
 	sync := m.startSyncFor(a.Platform, a.ID, catalog)
@@ -279,6 +286,10 @@ func (m *uiModel) onboardKey(k tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	case "?", "f1":
 		m.guide = true
+	case "L":
+		return m.toggleLang()
+	case "d":
+		return m.enterDemo()
 	case "esc":
 		return m.leaveOnboarding(scrChats)
 	case "1", "2", "3", "4", "5", "6", "7":
@@ -321,7 +332,13 @@ func (m *uiModel) onboardKey(k tea.KeyPressMsg) tea.Cmd {
 func (m *uiModel) onboardMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 	o := m.onboard
 	w, _ := m.size()
-	if click && mo.Button != tea.MouseLeft || mo.Y < tui.NavHeight {
+	if click && mo.Button != tea.MouseLeft {
+		return nil
+	}
+	if mo.Y < tui.NavHeight {
+		if _, x0, x1 := m.onboardHeader(w); click && mo.X >= x0 && mo.X < x1 {
+			return m.toggleLang()
+		}
 		return nil
 	}
 	y := mo.Y - tui.NavHeight
@@ -369,16 +386,29 @@ func (m *uiModel) onboardMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 // onboardLeft is the platform list: a welcome, then two lines a platform.
 // start is the line of the first platform row.
 func (m *uiModel) onboardLeft(w int) (lines []string, start int) {
-	th, o := m.theme, m.onboard
-	lines = []string{" " + tui.Fg(th.Brand).Bold(true).Render("Welcome to chatvault")}
-	lines = append(lines, wrapLines("Connect a messaging app on this Mac to start your vault.", w, " ", " ", th.MutedStyle())...)
+	th, o, l := m.theme, m.onboard, m.loc
+	lines = []string{" " + tui.Fg(th.Brand).Bold(true).Render(l.T("Welcome to chatvault"))}
+	lines = append(lines, wrapLines(l.T("Connect a messaging app on this Mac to start your vault."), w, " ", " ", th.MutedStyle())...)
 	lines = append(lines, "")
 	start = len(lines)
 	for i, p := range o.platforms {
-		lines = append(lines, tui.Row(th, p.DisplayName, p.VersionLabel()+" ", w, i == o.sel, th.MutedStyle()))
-		badge := or(p.Summary, map[string]string{"ok": "set up", "warn": "ready to set up"}[platformStatus(p)])
-		lines = append(lines, "   "+th.Status(platformStatus(p)).Render(tui.Fit(oneLine(or(badge, "not found")), max(1, w-4))))
+		lines = append(lines, tui.Row(th, p.DisplayName, versionLabel(l, p)+" ", w, i == o.sel, th.MutedStyle()))
+		badge := p.Summary
+		if badge == "" {
+			switch platformStatus(p) {
+			case "ok":
+				badge = l.T("set up")
+			case "warn":
+				badge = l.T("ready to set up")
+			default:
+				badge = l.T("not found")
+			}
+		}
+		lines = append(lines, "   "+th.Status(platformStatus(p)).Render(tui.Fit(oneLine(badge), max(1, w-4))))
 	}
+	lines = append(lines, "", " "+th.Title(scrSources).Render(l.T("Just looking?")))
+	lines = append(lines, wrapLines(l.T("explore a sample vault with a short tour; nothing on this Mac is read or changed"), w,
+		" "+th.OKStyle().Bold(true).Render("d")+" ", "   ", lineStyle(th))...)
 	return lines, start
 }
 
@@ -386,29 +416,29 @@ func (m *uiModel) onboardLeft(w int) (lines []string, start int) {
 // once set up, checks, walkthrough, accounts and what enter does. start is
 // the line of its first account row.
 func (m *uiModel) onboardRight(w int) (lines []string, start int) {
-	th, o := m.theme, m.onboard
+	th, o, l := m.theme, m.onboard, m.loc
 	p := o.platform()
 	if p == nil {
-		return []string{" " + th.MutedStyle().Render("no messaging app found")}, -1
+		return []string{" " + th.MutedStyle().Render(l.T("no messaging app found"))}, -1
 	}
 	acc := scrSources
 	muted := th.MutedStyle()
-	lines = platformHeader(th, acc, *p, w)
+	lines = platformHeader(l, th, acc, *p, w)
 	if r := o.ready; r != nil {
-		lines = append(lines, "", " "+th.OKStyle().Bold(true).Render(tui.Fit("✓ "+r.ID+" is set up", max(1, w-1))))
+		lines = append(lines, "", " "+th.OKStyle().Bold(true).Render(tui.Fit(l.Tf("✓ %s is set up", r.ID), max(1, w-1))))
 		lines = append(lines,
-			wrapLines("choose which chats to archive (syncs the chat list only, then opens 5 Scope)", w, " C      ", "        ", lineStyle(th))...)
-		lines = append(lines, wrapLines("sync everything now and open 1 Chats", w, " s      ", "        ", lineStyle(th))...)
-		lines = append(lines, wrapLines("open the workspace", w, " enter  ", "        ", lineStyle(th))...)
+			wrapLines(l.T("choose which chats to archive (syncs the chat list only, then opens 5 Scope)"), w, " C      ", "        ", lineStyle(th))...)
+		lines = append(lines, wrapLines(l.T("sync everything now and open 1 Chats"), w, " s      ", "        ", lineStyle(th))...)
+		lines = append(lines, wrapLines(l.T("open the workspace"), w, " enter  ", "        ", lineStyle(th))...)
 	}
 	lines = append(lines, "")
-	lines = append(lines, checkLines(th, acc, *p, w)...)
+	lines = append(lines, checkLines(l, th, acc, *p, w)...)
 	lines = append(lines, "")
-	lines = append(lines, stepLines(th, acc, *p, w)...)
-	lines = append(lines, "", " "+th.Title(acc).Render("Accounts on this Mac"))
+	lines = append(lines, stepLines(l, th, acc, *p, w)...)
+	lines = append(lines, "", " "+th.Title(acc).Render(l.T("Accounts on this Mac")))
 	start = len(lines)
 	if len(p.Accounts) == 0 {
-		lines = append(lines, wrapLines(fmt.Sprintf("None found. Open %s, log in once, then press r.", p.DisplayName), w, " ", " ", muted)...)
+		lines = append(lines, wrapLines(l.Tf("None found. Open %s, log in once, then press r.", p.DisplayName), w, " ", " ", muted)...)
 		start = -1
 	}
 	for i, a := range p.Accounts {
@@ -422,43 +452,61 @@ func (m *uiModel) onboardRight(w int) (lines []string, start int) {
 	case o.ready != nil:
 	case a == nil:
 	case !a.OnDisk:
-		lines = append(lines, wrapLines(accountName(*a)+" is not on this Mac.", w, " ", " ", muted)...)
+		lines = append(lines, wrapLines(l.Tf("%s is not on this Mac.", accountName(*a)), w, " ", " ", muted)...)
 	case !p.CanSetup:
-		lines = append(lines, wrapLines(setupRefusal(*p, *a), w, " ", " ", th.WarnStyle())...)
+		lines = append(lines, wrapLines(setupRefusal(l, *p, *a), w, " ", " ", th.WarnStyle())...)
 	case a.Configured:
-		lines = append(lines, " "+th.OKStyle().Render("enter")+" open the workspace")
+		lines = append(lines, " "+th.OKStyle().Render("enter")+" "+l.T("open the workspace"))
 	default:
-		label := or(p.SetupLabel, "Set up "+p.DisplayName)
-		lines = append(lines, wrapLines(label+" "+a.ID+" (setup runs in this terminal, then comes back here)", w,
+		label := or(p.SetupLabel, l.Tf("Set up %s", p.DisplayName))
+		lines = append(lines, wrapLines(l.Tf("%s %s (setup runs in this terminal, then comes back here)", label, a.ID), w,
 			" "+th.OKStyle().Bold(true).Render("enter")+" ", "       ", lineStyle(th))...)
 	}
-	lines = append(lines, " "+muted.Render(tui.Fit("r recheck · esc skip to the workspace · q quit", max(1, w-1))))
+	lines = append(lines, wrapLines(l.T("r recheck · d try the demo · esc skip to the workspace · q quit"), w, " ", " ", muted)...)
 	return lines, start
 }
 
 // lineStyle is plain text in the theme's color.
 func lineStyle(th tui.Theme) lipgloss.Style { return tui.Fg(th.Text) }
 
+// onboardHeader is the line in place of the navigation bar: the brand,
+// "first-run setup" and, at the right, the language chip, with the cells
+// [x0, x1) the chip takes (both 0 when it does not fit).
+func (m *uiModel) onboardHeader(w int) (head string, x0, x1 int) {
+	th, l := m.theme, m.loc
+	brand := "chatvault"
+	if v := m.app.Identity.Version; v != "" && w >= 60 {
+		brand += " " + v
+	}
+	sub := l.T(" · first-run setup")
+	head = " " + tui.Fg(th.Brand).Bold(true).Render(brand) + th.MutedStyle().Render(sub)
+	chip := " " + m.langChip() + " "
+	used := 1 + ansi.StringWidth(brand) + ansi.StringWidth(sub)
+	if pad := tui.Inner(w) - used - ansi.StringWidth(chip); pad >= 1 {
+		x0 = 1 + used + pad
+		head += strings.Repeat(" ", pad) + th.MutedStyle().Underline(true).Render(chip)
+		x1 = x0 + ansi.StringWidth(chip)
+	}
+	return head, x0, x1
+}
+
 // onboardView draws the onboarding screen: a header in place of the
 // navigation bar, the two panes (one when narrow) and the footer.
 func (m *uiModel) onboardView(w int) string {
-	th, o := m.theme, m.onboard
+	th, o, l := m.theme, m.onboard, m.loc
 	acc := th.Accent(scrSources)
-	head := " " + tui.Fg(th.Brand).Bold(true).Render("chatvault") + th.MutedStyle().Render(" · first-run setup")
-	if v := m.app.Identity.Version; v != "" && w >= 60 {
-		head = " " + tui.Fg(th.Brand).Bold(true).Render("chatvault "+v) + th.MutedStyle().Render(" · first-run setup")
-	}
+	head, _, _ := m.onboardHeader(w)
 	nav := tui.Panel{Lines: []string{head}}.Render(th, w, tui.NavHeight)
 
 	h := m.bodyHeight()
 	rows := tui.InnerRows(h)
 	sp := onboardSplit(w)
-	title := "Setup"
+	title := l.T("Setup")
 	if p := o.platform(); p != nil {
-		title = p.DisplayName + " setup"
+		title = l.Tf("%s setup", p.DisplayName)
 	}
 	if o.loading {
-		title += " · checking…"
+		title += l.T(" · checking…")
 	}
 	var body string
 	if sp.wide {
@@ -466,7 +514,7 @@ func (m *uiModel) onboardView(w int) string {
 		right, _ := m.onboardRight(tui.Inner(sp.right))
 		o.scroll = min(o.scroll, max(0, len(right)-rows))
 		body = joinPanes(
-			tui.Panel{Title: "Welcome · Platforms", Lines: left, Focused: true, Accent: acc}.Render(th, sp.leftW, h),
+			tui.Panel{Title: l.T("Welcome · Platforms"), Lines: left, Focused: true, Accent: acc}.Render(th, sp.leftW, h),
 			tui.Panel{Title: title, Lines: right[o.scroll:], Accent: acc}.Render(th, sp.right, h))
 	} else {
 		in := tui.Inner(w)
@@ -477,29 +525,32 @@ func (m *uiModel) onboardView(w int) string {
 		body = tui.Panel{Title: title, Lines: lines[o.scroll:], Focused: true, Accent: acc}.Render(th, w, h)
 	}
 
-	help := []tui.Hint{{Text: "↑↓ platform", Rank: 1}}
+	help := []tui.Hint{{Text: l.T("↑↓ platform"), Rank: 1}}
 	if p := o.platform(); p != nil && len(p.Accounts) > 1 {
-		help = append(help, tui.Hint{Text: "tab account", Rank: 2})
+		help = append(help, tui.Hint{Text: l.T("tab account"), Rank: 2})
 	}
 	if o.configured() != nil {
-		help = append(help, tui.Hint{Text: "C choose chats", Rank: 0}, tui.Hint{Text: "s sync now", Rank: 0}, tui.Hint{Text: "enter workspace", Rank: 1})
+		help = append(help, tui.Hint{Text: l.T("C choose chats"), Rank: 0}, tui.Hint{Text: l.T("s sync now"), Rank: 0}, tui.Hint{Text: l.T("enter workspace"), Rank: 1})
 	} else {
-		help = append(help, tui.Hint{Text: "enter set up", Rank: 0})
+		help = append(help, tui.Hint{Text: l.T("enter set up"), Rank: 0})
 	}
-	help = append(help, tui.Hint{Text: "r recheck", Rank: 3}, tui.Hint{Text: "esc skip", Rank: 0}, tui.Hint{Text: "? keys", Rank: 4}, tui.Hint{Text: "q quit", Rank: 1})
+	help = append(help, tui.Hint{Text: l.T("d demo"), Rank: 1}, tui.Hint{Text: m.langChip(), Rank: 0}, tui.Hint{Text: l.T("r recheck"), Rank: 3},
+		tui.Hint{Text: l.T("esc skip"), Rank: 0}, tui.Hint{Text: l.T("? keys"), Rank: 4}, tui.Hint{Text: l.T("q quit"), Rank: 1})
 	return nav + "\n" + body + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 }
 
-func onboardGuide() tui.Section {
-	return tui.Section{Title: "Welcome (first-run setup)", Keys: []tui.Key{
-		{Keys: "↑↓ j k", What: "pick a messaging app (or click it)"},
-		{Keys: "tab [ ]", What: "pick an account on this Mac (or click it)"},
-		{Keys: "enter", What: "set up the account: setup runs in this terminal, then the screen comes back"},
-		{Keys: "C", What: "once set up: sync the chat list only and choose chats in 5 Scope"},
-		{Keys: "s", What: "once set up: sync now and open 1 Chats"},
-		{Keys: "pgup pgdn", What: "scroll the setup pane (the wheel scrolls too)"},
-		{Keys: "r", What: "check the apps and accounts again"},
-		{Keys: "esc / 1-7", What: "skip to the workspace (6 Sources sets up accounts any time)"},
-		{Keys: "q / ctrl+c", What: "quit"},
+func onboardGuide(l loc) tui.Section {
+	return tui.Section{Title: l.T("Welcome (first-run setup)"), Keys: []tui.Key{
+		{Keys: "↑↓ j k", What: l.T("pick a messaging app (or click it)")},
+		{Keys: "tab [ ]", What: l.T("pick an account on this Mac (or click it)")},
+		{Keys: "enter", What: l.T("set up the account: setup runs in this terminal, then the screen comes back")},
+		{Keys: "C", What: l.T("once set up: sync the chat list only and choose chats in 5 Scope")},
+		{Keys: "s", What: l.T("once set up: sync now and open 1 Chats")},
+		{Keys: "d", What: l.T("try the demo: a sample vault in a temporary folder, with a guided tour; q comes back here")},
+		{Keys: "L", What: l.T("中文 / English: switch the screen's language (saved)")},
+		{Keys: "pgup pgdn", What: l.T("scroll the setup pane (the wheel scrolls too)")},
+		{Keys: "r", What: l.T("check the apps and accounts again")},
+		{Keys: "esc / 1-7", What: l.T("skip to the workspace (6 Sources sets up accounts any time)")},
+		{Keys: "q / ctrl+c", What: l.T("quit")},
 	}}
 }

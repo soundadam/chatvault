@@ -65,29 +65,32 @@ func (a accountSel) selected() (vault.Source, bool) {
 
 // noun is what A steps through: "source" when the vault holds more than
 // one platform (WeChat and QQ), else "account".
-func (a accountSel) noun() string {
+func (a accountSel) noun(l loc) string {
 	if multiPlatformSources(a.sources) {
-		return "source"
+		return l.T("source")
 	}
-	return "account"
+	return l.T("account")
 }
 
 // name is the account shown, or "all accounts" ("all sources" across
 // platforms).
-func (a accountSel) name() string {
+func (a accountSel) name(l loc) string {
 	if a.only == 0 {
-		return "all " + a.noun() + "s"
+		if multiPlatformSources(a.sources) {
+			return l.T("all sources")
+		}
+		return l.T("all accounts")
 	}
 	return sourceLabel(a.sources, a.only)
 }
 
 // title is the selector after a list panel's title, as " · all accounts";
 // empty for a vault of one account.
-func (a accountSel) title() string {
+func (a accountSel) title(l loc) string {
 	if !a.multi() {
 		return ""
 	}
-	return " · " + a.name()
+	return " · " + a.name(l)
 }
 
 // tag is the account label that starts a row's right-hand column when
@@ -109,34 +112,34 @@ func (a accountSel) tag(id int64) string {
 
 // hint is the key help for A, on a vault of several accounts: "A source"
 // across platforms, "A account" within one; nothing for a single source.
-func (a accountSel) hint() []tui.Hint {
+func (a accountSel) hint(l loc) []tui.Hint {
 	if !a.multi() {
 		return nil
 	}
-	return []tui.Hint{{Text: "A " + a.noun(), Rank: 2}}
+	return []tui.Hint{{Text: "A " + a.noun(l), Rank: 2}}
 }
 
 // guideKey is the guide's line for A, on a vault of several accounts.
-func (a accountSel) guideKey() []tui.Key {
+func (a accountSel) guideKey(l loc) []tui.Key {
 	if !a.multi() {
 		return nil
 	}
-	return []tui.Key{{Keys: "A", What: "show one " + a.noun() + ", then the next, then all again; s syncs the one shown"}}
+	return []tui.Key{{Keys: "A", What: l.Tf("show one %s, then the next, then all again; s syncs the one shown", a.noun(l))}}
 }
 
 // syncHint is the key help for s: "s sync", or with one source shown,
 // "s sync <it>".
-func (a accountSel) syncHint() string {
+func (a accountSel) syncHint(l loc) string {
 	if _, ok := a.selected(); ok {
-		return "s sync " + ansi.Truncate(sourceLabel(a.sources, a.only), 16, "…")
+		return l.Tf("s sync %s", ansi.Truncate(sourceLabel(a.sources, a.only), 16, "…"))
 	}
-	return "s sync"
+	return l.T("s sync")
 }
 
 // cycleAccount shows the next account and refilters what is on screen.
 func (m *uiModel) cycleAccount() tea.Cmd {
 	m.acct.next()
-	m.setStatus("showing "+m.acct.name(), false)
+	m.setStatus(m.loc.Tf("showing %s", m.acct.name(m.loc)), false)
 	m.applyFilter()
 	cmds := []tea.Cmd{m.preview()}
 	if m.active != scrChats {
@@ -147,7 +150,7 @@ func (m *uiModel) cycleAccount() tea.Cmd {
 
 // accountsSummary is what a sync of several accounts did per account, as
 // "; wxid_a +3, wxid_b failed: why"; empty for one account.
-func accountsSummary(r *pipeline.Report) string {
+func accountsSummary(l loc, r *pipeline.Report) string {
 	if len(r.Accounts) < 2 {
 		return ""
 	}
@@ -156,7 +159,7 @@ func accountsSummary(r *pipeline.Report) string {
 		sep := map[bool]string{true: " (", false: ", "}[i == 0]
 		switch {
 		case a.Err != nil:
-			s += sep + a.Account + " failed: " + oneLine(a.Err.Error())
+			s += sep + l.Tf("%s failed: %s", a.Account, oneLine(a.Err.Error()))
 		default:
 			s += sep + fmt.Sprintf("%s +%d", a.Account, a.Added)
 		}

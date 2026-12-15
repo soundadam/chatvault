@@ -59,7 +59,7 @@ func (m *uiModel) startSync() tea.Cmd {
 		return tuiSync(ctx, v, opt, progress)
 	})
 	if opt.Account != "" {
-		m.syncLine = "starting · " + m.acct.name() + " only"
+		m.syncLine = m.loc.Tf("starting · %s only", m.acct.name(m.loc))
 	}
 	return cmd
 }
@@ -72,9 +72,9 @@ func (m *uiModel) startSyncFor(platform, account string, catalog bool) tea.Cmd {
 	cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
 		return tuiSync(ctx, v, opt, progress)
 	})
-	m.syncLine = "starting · " + account + " only"
+	m.syncLine = m.loc.Tf("starting · %s only", account)
 	if catalog {
-		m.syncLine = "starting · " + account + " · chat list only"
+		m.syncLine = m.loc.Tf("starting · %s · chat list only", account)
 	}
 	return cmd
 }
@@ -88,8 +88,15 @@ func (m *uiModel) startRescan() tea.Cmd { return m.runSync(syncMedia, rescanMedi
 func (m *uiModel) startExport() tea.Cmd { return m.runSync(syncExport, tuiExport) }
 
 func (m *uiModel) runSync(kind syncKind, run func(context.Context, *vault.Vault, string, func(pipeline.Event)) (*pipeline.Report, error)) tea.Cmd {
+	if m.demo != nil {
+		// Every sync, rescan and export goes through here: none of them may
+		// read this machine's apps or write outside the demo folder.
+		what := map[syncKind]string{syncFull: m.loc.T("sync"), syncMedia: m.loc.T("media rescan"), syncExport: m.loc.T("export")}[kind]
+		m.setStatus(m.demoRefusal(what), true)
+		return nil
+	}
 	m.syncing = true
-	m.syncLine = "starting"
+	m.syncLine = m.loc.T("starting")
 	m.syncErrs = 0
 	m.setStatus("", false)
 	ch := make(chan tea.Msg, 64)
@@ -129,18 +136,19 @@ func (m *uiModel) updateSync(msg tea.Msg) tea.Cmd {
 		if msg.e.Err != nil {
 			m.syncErrs++
 		}
-		m.syncLine = progressLine(msg.e)
+		m.syncLine = progressLine(m.loc, msg.e)
 		return waitSync(msg.ch)
 	case syncDoneMsg:
 		m.syncing = false
-		what := map[syncKind]string{syncFull: "sync: ", syncMedia: "media rescan: ", syncExport: "export: "}[msg.kind]
+		l := m.loc
+		what := map[syncKind]string{syncFull: l.T("sync: "), syncMedia: l.T("media rescan: "), syncExport: l.T("export: ")}[msg.kind]
 		switch {
 		case msg.err != nil:
 			m.setStatus(what+msg.err.Error(), true)
 		case msg.rep != nil && msg.kind == syncExport:
-			m.setStatus(exportSummary(msg.rep.Exports), false)
+			m.setStatus(exportSummary(l, msg.rep.Exports), false)
 		case msg.rep != nil:
-			m.setStatus(syncSummary(msg.rep, msg.kind == syncMedia), false)
+			m.setStatus(syncSummary(l, msg.rep, msg.kind == syncMedia), false)
 		}
 		cmds := []tea.Cmd{m.load()}
 		if m.chat != nil && len(m.months) > 0 {
@@ -156,8 +164,8 @@ func (m *uiModel) updateSync(msg tea.Msg) tea.Cmd {
 }
 
 // progressLine is one sync event as "media 1200/5000 (24%) · image".
-func progressLine(e pipeline.Event) string {
-	s := e.Stage
+func progressLine(l loc, e pipeline.Event) string {
+	s := stageName(l, e.Stage)
 	if e.Total > 0 {
 		unit := ""
 		if e.Stage == pipeline.StageBackup {
@@ -171,62 +179,82 @@ func progressLine(e pipeline.Event) string {
 	return s
 }
 
+// stageName is a sync stage as the progress line names it.
+func stageName(l loc, stage string) string {
+	switch stage {
+	case pipeline.StageDecrypt:
+		return l.T("decrypt")
+	case pipeline.StageMerge:
+		return l.T("merge")
+	case pipeline.StageParse:
+		return l.T("parse")
+	case pipeline.StageMedia:
+		return l.T("media")
+	case pipeline.StageExport:
+		return l.T("export")
+	case pipeline.StageBackup:
+		return l.T("backup")
+	}
+	return stage
+}
+
 // mediaCounts are the media stage's outcome, as "3 stored, 1 missing";
 // empty when it checked nothing.
-func mediaCounts(r pipeline.MediaReport) string {
+func mediaCounts(l loc, r pipeline.MediaReport) string {
 	if r.Checked == 0 && r.Errors == 0 {
 		return ""
 	}
-	s := fmt.Sprintf("%d stored", r.Stored)
-	for _, x := range []struct {
-		n    int
-		what string
-	}{{r.Pending, "pending"}, {r.Missing, "missing"}, {r.Errors, "unreadable"}} {
-		if x.n > 0 {
-			s += fmt.Sprintf(", %d %s", x.n, x.what)
-		}
+	s := l.Tf("%d stored", r.Stored)
+	if r.Pending > 0 {
+		s += l.Tf(", %d pending", r.Pending)
+	}
+	if r.Missing > 0 {
+		s += l.Tf(", %d missing", r.Missing)
+	}
+	if r.Errors > 0 {
+		s += l.Tf(", %d unreadable", r.Errors)
 	}
 	return s
 }
 
 // syncSummary is the status line after a sync, or after a media rescan if
 // media.
-func syncSummary(r *pipeline.Report, media bool) string {
+func syncSummary(l loc, r *pipeline.Report, media bool) string {
 	if media {
-		if c := mediaCounts(r.Media); c != "" {
-			return fmt.Sprintf("media rescanned: %s (%d checked)", c, r.Media.Checked)
+		if c := mediaCounts(l, r.Media); c != "" {
+			return l.Tf("media rescanned: %s (%d checked)", c, r.Media.Checked)
 		}
-		return "media rescanned: nothing left to check"
+		return l.T("media rescanned: nothing left to check")
 	}
-	s := fmt.Sprintf("synced: %d new, %d revised, %d databases changed", r.Added, r.Revised, len(r.Changed))
+	s := l.Tf("synced: %d new, %d revised, %d databases changed", r.Added, r.Revised, len(r.Changed))
 	if n := len(r.Accounts); n > 1 {
-		s = fmt.Sprintf("synced %d accounts: %d new%s, %d revised, %d databases changed",
-			n, r.Added, accountsSummary(r), r.Revised, len(r.Changed))
+		s = l.Tf("synced %d accounts: %d new%s, %d revised, %d databases changed",
+			n, r.Added, accountsSummary(l, r), r.Revised, len(r.Changed))
 	}
-	if c := mediaCounts(r.Media); c != "" {
-		s += ", media " + c
+	if c := mediaCounts(l, r.Media); c != "" {
+		s += l.Tf(", media %s", c)
 	}
 	for _, b := range r.Backups {
 		if !b.Skipped {
-			s += ", backed up to " + b.Target
+			s += l.Tf(", backed up to %s", b.Target)
 		}
 	}
 	return s
 }
 
 // exportSummary is the status line after e on Storage.
-func exportSummary(rs []export.Result) string {
+func exportSummary(l loc, rs []export.Result) string {
 	if len(rs) == 0 {
-		return "exported: no export targets"
+		return l.T("exported: no export targets")
 	}
-	s := "exported:"
+	s := l.T("exported:")
 	for i, r := range rs {
 		if i > 0 {
 			s += ";"
 		}
-		what := "up to date"
+		what := l.T("up to date")
 		if r.Written > 0 || r.Removed > 0 {
-			what = fmt.Sprintf("%d files written, %d removed", r.Written, r.Removed)
+			what = l.Tf("%d files written, %d removed", r.Written, r.Removed)
 		}
 		s += " " + r.Target + " " + what
 	}

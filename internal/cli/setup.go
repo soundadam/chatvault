@@ -88,18 +88,18 @@ func (s setup) hint() string {
 	return ""
 }
 
-// uiHint is the next step as the interactive screen puts it.
-func (s setup) uiHint() string {
+// uiHint is the next step as the interactive screen puts it, in its
+// language; the commands it names stay as typed.
+func (s setup) uiHint(l loc) string {
 	switch s.step {
 	case stepSync:
-		return "Keys are in. Press s to sync."
+		return l.T("Keys are in. Press s to sync.")
 	case stepKeys:
-		return "Next: press 6 to open Sources and set up an account (or " + s.hint() + ")."
+		return l.T("Next: press 6 to open Sources and set up an account (or read the database keys with `chatvault keys extract` (or `chatvault keys import <keyfile>`), then `chatvault sync`).")
+	case stepSource:
+		return l.Tf("Next: %v; then run `chatvault check`. Press 6 for Sources to check the apps and set one up.", s.why)
 	}
-	if h := s.hint(); h != "" {
-		return "Next: " + h + ". Press 6 for Sources to check the apps and set one up."
-	}
-	return "Press s to sync."
+	return l.T("Press s to sync.")
 }
 
 // shortKeyHint is a driver's key hint cut to its first command, as

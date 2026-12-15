@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,9 +20,13 @@ import (
 // external helper directories (via probeHelperTools), and configured export
 // and backup targets (read-only info).
 //
-// Symlinks are never followed when measuring disk usage.
+// Symlinks are never followed when measuring disk usage. Labels and
+// explanations are in the language ctx carries (withUILang), English by
+// default. In a sandbox (withSandbox: the demo) nothing outside v.Dir is
+// measured: probeHelperTools is not called.
 func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, error) {
 	rep := StorageReport{VaultDir: v.Dir}
+	l := newLoc(uiLangFromContext(ctx))
 
 	// 1. Core vault database (vault.sqlite + WAL/SHM).
 	var dbBytes int64
@@ -36,13 +39,13 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 	rep.Entries = append(rep.Entries, StorageEntry{
 		ID:        "core:db",
 		Group:     StorageCore,
-		Label:     "Vault database",
+		Label:     l.T("Vault database"),
 		Path:      tilde(filepath.Join(v.Dir, "vault.sqlite")),
 		Bytes:     dbBytes,
 		Files:     dbFiles,
 		Protected: true,
-		Summary:   "Append-only plaintext SQLite vault holding all messages, contacts, search index, and settings.",
-		Impact:    "Protected core data. Never deleted by storage cleanup.",
+		Summary:   l.T("Append-only plaintext SQLite vault holding all messages, contacts, search index, and settings."),
+		Impact:    l.T("Protected core data. Never deleted by storage cleanup."),
 	})
 	rep.CoreBytes += dbBytes
 	rep.TotalVaultBytes += dbBytes
@@ -53,13 +56,13 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 	rep.Entries = append(rep.Entries, StorageEntry{
 		ID:        "core:media",
 		Group:     StorageCore,
-		Label:     "Archived media",
+		Label:     l.T("Archived media"),
 		Path:      tilde(mediaDir),
 		Bytes:     mediaBytes,
 		Files:     mediaFiles,
 		Protected: true,
-		Summary:   "Content-addressed original images, videos, files, and voice notes archived from chats.",
-		Impact:    "Protected archive data. Never deleted by storage cleanup.",
+		Summary:   l.T("Content-addressed original images, videos, files, and voice notes archived from chats."),
+		Impact:    l.T("Protected archive data. Never deleted by storage cleanup."),
 	})
 	rep.CoreBytes += mediaBytes
 	rep.TotalVaultBytes += mediaBytes
@@ -69,14 +72,14 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 	rep.Entries = append(rep.Entries, StorageEntry{
 		ID:        "cache:preview",
 		Group:     StorageCache,
-		Label:     "Preview & voice cache",
+		Label:     l.T("Preview & voice cache"),
 		Path:      tilde(tuiCacheDir(v.Dir)),
 		Bytes:     cacheBytes,
 		Files:     cacheFiles,
 		Cleanable: cacheBytes > 0 || cacheFiles > 0,
 		SafeAuto:  true,
-		Summary:   "Derived playable voice copies and preview files generated on demand.",
-		Impact:    "Safe to clean: removes unused files while preserving voice copies linked by relative-mode export targets; regenerated automatically when needed.",
+		Summary:   l.T("Derived playable voice copies and preview files generated on demand."),
+		Impact:    l.T("Safe to clean: removes unused files while preserving voice copies linked by relative-mode export targets; regenerated automatically when needed."),
 	})
 	rep.TotalVaultBytes += cacheBytes
 	rep.ReclaimableBytes += cacheBytes
@@ -87,15 +90,15 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 	rep.Entries = append(rep.Entries, StorageEntry{
 		ID:          "working:snapshots",
 		Group:       StorageWorking,
-		Label:       "Sync snapshots",
+		Label:       l.T("Sync snapshots"),
 		Path:        tilde(filepath.Join(v.Dir, "sources", "*", "*", "snapshot")),
 		Bytes:       snapBytes,
 		Files:       snapFiles,
 		Cleanable:   snapBytes > 0 || snapFiles > 0,
 		SafeAuto:    true,
 		AutoCleaned: true,
-		Summary:     "Temporary file snapshots taken during sync so messaging apps can stay open.",
-		Impact:      "Auto-cleaned after each sync. Deleting any leftover files from older runs is completely safe with zero impact on future syncs.",
+		Summary:     l.T("Temporary file snapshots taken during sync so messaging apps can stay open."),
+		Impact:      l.T("Auto-cleaned after each sync. Deleting any leftover files from older runs is completely safe with zero impact on future syncs."),
 	})
 	rep.TotalVaultBytes += snapBytes
 	rep.ReclaimableBytes += snapBytes
@@ -106,20 +109,25 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 	rep.Entries = append(rep.Entries, StorageEntry{
 		ID:        "working:plain",
 		Group:     StorageWorking,
-		Label:     "Sync working copies",
+		Label:     l.T("Sync working copies"),
 		Path:      tilde(filepath.Join(v.Dir, "sources", "*", "*", "plain")),
 		Bytes:     plainBytes,
 		Files:     plainFiles,
 		Cleanable: plainBytes > 0 || plainFiles > 0,
 		SafeAuto:  false,
-		Summary:   "Per-account working copies kept to speed up incremental sync and media rescan.",
-		Impact:    "Safe to delete (never touches vault.sqlite, media/, or saved account access). The next sync rebuilds them on demand.",
+		Summary:   l.T("Per-account working copies kept to speed up incremental sync and media rescan."),
+		Impact:    l.T("Safe to delete (never touches vault.sqlite, media/, or saved account access). The next sync rebuilds them on demand."),
 	})
 	rep.TotalVaultBytes += plainBytes
 	rep.ReclaimableBytes += plainBytes
 
-	// 6. External helper tools and temporary app copies (outside vault).
-	for _, tool := range probeHelperTools(ctx) {
+	// 6. External helper tools and temporary app copies (outside vault);
+	// never in a sandbox.
+	var tools []StorageEntry
+	if !inSandbox(ctx) {
+		tools = probeHelperTools(ctx)
+	}
+	for _, tool := range tools {
 		rep.Entries = append(rep.Entries, tool)
 		rep.ToolsBytes += tool.Bytes
 		rep.ReclaimableBytes += tool.Bytes
@@ -136,36 +144,36 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 			rep.Entries = append(rep.Entries, StorageEntry{
 				ID:        "export:" + t.Name,
 				Group:     StorageOutputs,
-				Label:     "Export · " + t.Name,
+				Label:     l.Tf("Export · %s", t.Name),
 				Path:      tilde(t.Dir),
 				Bytes:     b,
 				Files:     n,
 				Protected: true,
-				Summary:   fmt.Sprintf("%s export · media %s", t.Config.Format, mode),
-				Impact:    "External export folder. Managed via `chatvault export`; never deleted from Storage.",
+				Summary:   l.Tf("%s export · media %s", t.Config.Format, mode),
+				Impact:    l.T("External export folder. Managed via `chatvault export`; never deleted from Storage."),
 			})
 		}
 	}
 	if backups, err := backup.Targets(ctx, v); err == nil {
 		for _, bk := range backups {
 			b, n := pathUsageNoFollow(bk.Dir)
-			what := "plain backup"
+			what := l.T("plain backup")
 			if bk.Encrypted() {
-				what = "encrypted backup"
+				what = l.T("encrypted backup")
 			}
 			if bk.Config.IncludeMedia {
-				what += " + media"
+				what += l.T(" + media")
 			}
 			rep.Entries = append(rep.Entries, StorageEntry{
 				ID:        "backup:" + bk.Name,
 				Group:     StorageOutputs,
-				Label:     "Backup · " + bk.Name,
+				Label:     l.Tf("Backup · %s", bk.Name),
 				Path:      tilde(bk.Dir),
 				Bytes:     b,
 				Files:     n,
 				Protected: true,
 				Summary:   what,
-				Impact:    "External backup destination. Managed via `chatvault backup`; never deleted from Storage.",
+				Impact:    l.T("External backup destination. Managed via `chatvault backup`; never deleted from Storage."),
 			})
 		}
 	}
@@ -174,14 +182,16 @@ func collectStorageReport(ctx context.Context, v *vault.Vault) (StorageReport, e
 }
 
 // cleanStorageByID cleans a single reclaimable StorageEntry by its ID.
-// Protected entries are always refused.
+// Protected entries are always refused, and so are helper tools in a
+// sandbox.
 func cleanStorageByID(ctx context.Context, v *vault.Vault, id string) CleanResult {
+	l := newLoc(uiLangFromContext(ctx))
 	switch {
 	case id == "cache:preview":
 		msg := tuiCleanCache(ctx, v)
 		return CleanResult{
 			ID:      id,
-			Label:   "Preview & voice cache",
+			Label:   l.T("Preview & voice cache"),
 			Bytes:   msg.bytes,
 			Files:   msg.files,
 			Kept:    msg.kept,
@@ -192,7 +202,7 @@ func cleanStorageByID(ctx context.Context, v *vault.Vault, id string) CleanResul
 		b, n, err := cleanSourceSubdirs(v.Dir, "snapshot")
 		return CleanResult{
 			ID:    id,
-			Label: "Sync snapshots",
+			Label: l.T("Sync snapshots"),
 			Bytes: b,
 			Files: n,
 			Err:   err,
@@ -201,20 +211,36 @@ func cleanStorageByID(ctx context.Context, v *vault.Vault, id string) CleanResul
 		b, n, err := cleanSourceSubdirs(v.Dir, "plain")
 		return CleanResult{
 			ID:    id,
-			Label: "Sync working copies",
+			Label: l.T("Sync working copies"),
 			Bytes: b,
 			Files: n,
-			Note:  "rebuilt automatically on the next sync",
+			Note:  l.T("rebuilt automatically on the next sync"),
 			Err:   err,
 		}
+	case strings.HasPrefix(id, "tool:") && inSandbox(ctx):
+		return CleanResult{ID: id, Err: errors.New(l.T("the demo never touches helper tools outside its folder"))}
 	case strings.HasPrefix(id, "tool:"):
 		return cleanHelperTool(ctx, id)
 	default:
 		return CleanResult{
 			ID:  id,
-			Err: fmt.Errorf("%s is protected and cannot be deleted from Storage", id),
+			Err: errors.New(l.Tf("%s is protected and cannot be deleted from Storage", id)),
 		}
 	}
+}
+
+type sandboxCtxKey struct{}
+
+// withSandbox marks ctx as the demo's: storage measures and cleans only
+// inside the vault's own folder, never helper tools or apps elsewhere.
+func withSandbox(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sandboxCtxKey{}, true)
+}
+
+// inSandbox reports whether ctx is the demo's.
+func inSandbox(ctx context.Context) bool {
+	b, _ := ctx.Value(sandboxCtxKey{}).(bool)
+	return b
 }
 
 // cleanAllSafeStorageEntries cleans every reclaimable entry marked SafeAuto
@@ -224,7 +250,7 @@ func cleanStorageByID(ctx context.Context, v *vault.Vault, id string) CleanResul
 func cleanAllSafeStorageEntries(ctx context.Context, v *vault.Vault) []CleanResult {
 	rep, err := collectStorageReport(ctx, v)
 	if err != nil {
-		return []CleanResult{{ID: "safe-all", Label: "Safe cleanup", Err: err}}
+		return []CleanResult{{ID: "safe-all", Label: newLoc(uiLangFromContext(ctx)).T("Safe cleanup"), Err: err}}
 	}
 	var results []CleanResult
 	for _, e := range rep.Entries {

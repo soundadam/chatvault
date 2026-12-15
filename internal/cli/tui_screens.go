@@ -10,11 +10,11 @@ import (
 )
 
 // screen is one tab of the workspace. The shell draws the navigation bar
-// and the footer, handles the global keys (1-6, ctrl+k, ?, s, M, A, ctrl+c) and gives
+// and the footer, handles the global keys (1-7, ctrl+k, ?, L, T, s, M, A, ctrl+c) and gives
 // a screen the rest: its keys, clicks within its body, and the messages its
 // own commands produce.
 type screen interface {
-	name() string
+	name(l loc) string
 	// open is called each time the screen is shown and returns the
 	// command that loads it; loading must not block the UI loop.
 	open(m *uiModel) tea.Cmd
@@ -26,7 +26,7 @@ type screen interface {
 	// view draws the body, exactly w cells by h rows.
 	view(m *uiModel, w, h int) string
 	help(m *uiModel) []tui.Hint
-	guide() tui.Section
+	guide(l loc) tui.Section
 	// typing reports whether a text input has the keys, so the global
 	// keys are left to it.
 	typing(m *uiModel) bool
@@ -54,7 +54,7 @@ func splitBody(w, minL, maxL int) split {
 // chatsScreen is the chat list and reader; their state is on uiModel.
 type chatsScreen struct{}
 
-func (chatsScreen) name() string                     { return "Chats" }
+func (chatsScreen) name(l loc) string                { return l.T("Chats") }
 func (chatsScreen) open(m *uiModel) tea.Cmd          { return m.load() }
 func (chatsScreen) typing(m *uiModel) bool           { return m.mode == modeFilter || m.mode == modeEdit }
 func (chatsScreen) view(m *uiModel, w, h int) string { return m.viewChats(w, h) }
@@ -92,42 +92,44 @@ func (chatsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 }
 
 func (chatsScreen) help(m *uiModel) []tui.Hint {
+	l := m.loc
 	switch m.mode {
 	case modeEdit:
-		return []tui.Hint{{Text: "enter save", Rank: 0}, {Text: "esc cancel", Rank: 0}, {Text: "empty clears", Rank: 1}}
+		return []tui.Hint{{Text: l.T("enter save"), Rank: 0}, {Text: l.T("esc cancel"), Rank: 0}, {Text: l.T("empty clears"), Rank: 1}}
 	case modeFilter:
-		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}, {Text: "words AND", Rank: 1}}
+		return []tui.Hint{{Text: l.T("enter keep"), Rank: 0}, {Text: l.T("esc clear"), Rank: 0}, {Text: l.T("words AND"), Rank: 1}}
 	case modeChat:
 		// With an attachment selected, its keys matter more.
 		scroll, tab, open, reveal := 1, 2, 3, 5
 		if m.selecting() {
 			scroll, tab, open, reveal = 4, 3, 1, 2
 		}
-		return []tui.Hint{{Text: "↑↓ scroll", Rank: scroll}, {Text: "[ ] month", Rank: 4}, {Text: "tab media", Rank: tab},
-			{Text: "enter open", Rank: open}, {Text: "O reveal", Rank: reveal}, {Text: "o export", Rank: 6},
-			{Text: "M rescan media", Rank: 7}, {Text: "esc back", Rank: 0}}
+		return []tui.Hint{{Text: l.T("↑↓ scroll"), Rank: scroll}, {Text: l.T("[ ] month"), Rank: 4}, {Text: l.T("tab media"), Rank: tab},
+			{Text: l.T("enter open"), Rank: open}, {Text: l.T("O reveal"), Rank: reveal}, {Text: l.T("o export"), Rank: 6},
+			{Text: l.T("M rescan media"), Rank: 7}, {Text: l.T("esc back"), Rank: 0}}
 	}
 	if m.view.focus {
-		return m.view.help()
+		return m.view.help(l)
 	}
-	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "enter open", Rank: 0}, {Text: "o files", Rank: 3},
-		{Text: "/ filter", Rank: 4}, {Text: "F kinds", Rank: 4}, {Text: "a alias", Rank: 5}, {Text: "f folder", Rank: 6}, {Text: "h hide", Rank: 7},
-		{Text: "H hidden", Rank: 8}, {Text: m.acct.syncHint(), Rank: 2}, {Text: "M media rescan", Rank: 9}, {Text: "q quit", Rank: 0}}
+	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open"), Rank: 0}, {Text: l.T("o files"), Rank: 3},
+		{Text: l.T("/ filter"), Rank: 4}, {Text: l.T("F kinds"), Rank: 4}, {Text: l.T("a alias"), Rank: 5}, {Text: l.T("f folder"), Rank: 6}, {Text: l.T("h hide"), Rank: 7},
+		{Text: l.T("H hidden"), Rank: 8}, {Text: m.acct.syncHint(l), Rank: 2}, {Text: l.T("M media rescan"), Rank: 9}, {Text: m.quitHint(), Rank: 0}}
 }
 
-func (chatsScreen) guide() tui.Section {
-	return tui.Section{Title: "Chats", Keys: []tui.Key{
-		{Keys: "↑↓ j k", What: "move in the list, scroll in the reader"},
-		{Keys: "enter / tab", What: "open the chat (focus the reader)"},
-		{Keys: "esc", What: "back to the list (clears a selected attachment first)"},
-		{Keys: "/", What: "filter: every word must match a name, old name, username or folder"},
-		filterGuide[0], filterGuide[1],
-		{Keys: "a / f", What: "set the alias (starts from the upstream name) / folder"},
-		{Keys: "h / H", What: "hide the chat / show hidden chats"},
-		{Keys: "o", What: "reveal the export file"},
-		{Keys: "[ ]", What: "previous / next month"},
-		{Keys: "tab shift+tab", What: "in the reader: step through attachments"},
-		{Keys: "enter / O", What: "open the attachment / reveal it in Finder"},
+func (chatsScreen) guide(l loc) tui.Section {
+	fg := filterGuide(l)
+	return tui.Section{Title: l.T("Chats"), Keys: []tui.Key{
+		{Keys: "↑↓ j k", What: l.T("move in the list, scroll in the reader")},
+		{Keys: "enter / tab", What: l.T("open the chat (focus the reader)")},
+		{Keys: "esc", What: l.T("back to the list (clears a selected attachment first)")},
+		{Keys: "/", What: l.T("filter: every word must match a name, old name, username or folder")},
+		fg[0], fg[1],
+		{Keys: "a / f", What: l.T("set the alias (starts from the upstream name) / folder")},
+		{Keys: "h / H", What: l.T("hide the chat / show hidden chats")},
+		{Keys: "o", What: l.T("reveal the export file")},
+		{Keys: "[ ]", What: l.T("previous / next month")},
+		{Keys: "tab shift+tab", What: l.T("in the reader: step through attachments")},
+		{Keys: "enter / O", What: l.T("open the attachment / reveal it in Finder")},
 	}}
 }
 

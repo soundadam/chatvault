@@ -36,7 +36,7 @@ func (s *contactsScreen) viewTabs(m *uiModel, w int) (string, []tui.Hit) {
 			if i != s.viewAt && !others {
 				continue
 			}
-			out[i] = v
+			out[i] = contactViewName(m.loc, v)
 			if counts || i == s.viewAt {
 				n := 0
 				for j := range s.all {
@@ -81,15 +81,32 @@ func (s *contactsScreen) viewTabs(m *uiModel, w int) (string, []tui.Hit) {
 	return b.String(), hits
 }
 
+// contactViewName is a Contacts view as the row of views names it.
+func contactViewName(l loc, v string) string {
+	switch v {
+	case "all":
+		return l.T("all")
+	case "unaliased":
+		return l.T("unaliased")
+	case "drifted":
+		return l.T("drifted")
+	case "collisions":
+		return l.T("collisions")
+	case "group-only":
+		return l.T("group-only")
+	}
+	return v
+}
+
 // contactBadges are the markers after a contact's name: no alias yet,
 // drifted, colliding, its folder and tags.
-func contactBadges(th tui.Theme, c *vault.Contact) string {
+func contactBadges(l loc, th tui.Theme, c *vault.Contact) string {
 	var out []string
 	if c.Drifted {
-		out = append(out, tui.Fg(th.Warn).Render("drift"))
+		out = append(out, tui.Fg(th.Warn).Render(l.T("drift")))
 	}
 	if c.Collides {
-		out = append(out, tui.Fg(th.Err).Render("same name"))
+		out = append(out, tui.Fg(th.Err).Render(l.T("same name")))
 	}
 	if c.Folder != "" {
 		out = append(out, th.MutedStyle().Render(c.Folder+"/"))
@@ -101,10 +118,10 @@ func contactBadges(th tui.Theme, c *vault.Contact) string {
 }
 
 func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	in := tui.Inner(w)
 	tabs, _ := s.viewTabs(m, in)
-	pills, _ := s.kf.render(th, in, th.Accent(scrContacts))
+	pills, _ := s.kf.render(l, th, in, th.Accent(scrContacts))
 	lines := []string{tabs, pills}
 	switch {
 	case s.editFor != "":
@@ -112,15 +129,15 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	case s.searching || s.search.Value() != "":
 		lines = append(lines, " "+s.search.View())
 	default:
-		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown()+" · ● alias set  ○ none · [ ] view · n/p next to triage"))
+		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown(l)+l.T(" · ● alias set  ○ none · [ ] view · n/p next to triage")))
 	}
 	switch {
 	case s.err != nil:
 		lines = append(lines, " "+th.ErrStyle().Render(s.err.Error()))
 	case !s.loaded:
-		lines = append(lines, " "+th.MutedStyle().Render("loading…"))
+		lines = append(lines, " "+th.MutedStyle().Render(l.T("loading…")))
 	case len(s.shown) == 0:
-		lines = append(lines, " "+th.MutedStyle().Render("Nobody here. [ and ] change the view, F the scope."))
+		lines = append(lines, " "+th.MutedStyle().Render(l.T("Nobody here. [ and ] change the view, F the scope.")))
 	}
 	for i, end := s.off(m), s.off(m)+s.rows(m); i < len(s.shown) && i < end; i++ {
 		c := &s.all[s.shown[i]]
@@ -130,18 +147,18 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		}
 		name := c.Name
 		if c.Hidden {
-			name += " (hidden)"
+			name += l.T(" (hidden)")
 		}
 		if i == s.cursor {
 			mark = ansi.Strip(mark)
 		}
 		left := mark + " " + name
-		if b := contactBadges(th, c); b != "" && i != s.cursor {
+		if b := contactBadges(l, th, c); b != "" && i != s.cursor {
 			left += " " + b
 		} else if b != "" {
 			left += " " + ansi.Strip(b)
 		}
-		right := fmt.Sprintf("%-6s %6d ", c.Kind, c.Messages())
+		right := fmt.Sprintf("%s %6d ", tui.Fit(kindName(l, c.Kind), 6), c.Messages())
 		if in < 44 {
 			right = fmt.Sprintf("%6d ", c.Messages())
 		}
@@ -151,16 +168,16 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	if len(s.shown) > s.rows(m) {
 		info = fmt.Sprintf("%d/%d", s.cursor+1, len(s.shown))
 	}
-	title := "Contacts" + m.acct.title()
+	title := l.T("Contacts") + m.acct.title(l)
 	if s.kf.active() {
-		title = fmt.Sprintf("%s · %s · %d/%d", title, s.kf.summary(), len(s.shown), len(s.all))
+		title = fmt.Sprintf("%s · %s · %d/%d", title, s.kf.summary(l), len(s.shown), len(s.all))
 	}
 	return tui.Panel{Title: title, Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrContacts)}.Render(th, w, h)
 }
 
 // breakdown counts the contacts with a chat of their own, the group-only
 // speakers, and those the scope pills leave out.
-func (s *contactsScreen) breakdown() string {
+func (s *contactsScreen) breakdown(l loc) string {
 	var chats, groupOnly, out int
 	for i := range s.all {
 		switch {
@@ -172,25 +189,25 @@ func (s *contactsScreen) breakdown() string {
 			chats++
 		}
 	}
-	b := fmt.Sprintf("%d with chats · %d group-only", chats, groupOnly)
+	b := l.Tf("%d with chats · %d group-only", chats, groupOnly)
 	if out > 0 {
-		b += fmt.Sprintf(" · %d filtered out", out)
+		b += l.Tf(" · %d filtered out", out)
 	}
 	return b
 }
 
 // inspector is the selected contact's identity card.
 func (s *contactsScreen) inspector(m *uiModel, w, h int, focused bool) string {
-	th := m.theme
-	p := tui.Panel{Title: "Who is this?", Focused: focused, Accent: th.Accent(scrContacts)}
+	th, l := m.theme, m.loc
+	p := tui.Panel{Title: l.T("Who is this?"), Focused: focused, Accent: th.Accent(scrContacts)}
 	c := s.selected()
 	if c == nil {
-		p.Lines = []string{"", " " + th.MutedStyle().Render("Select a contact to see who it is.")}
+		p.Lines = []string{"", " " + th.MutedStyle().Render(l.T("Select a contact to see who it is."))}
 		return p.Render(th, w, h)
 	}
 	in := tui.Inner(w)
 	muted := th.MutedStyle()
-	add := func(l string) { p.Lines = append(p.Lines, l) }
+	add := func(s string) { p.Lines = append(p.Lines, s) }
 	field := func(k, v string) {
 		if v != "" {
 			add(" " + muted.Render(tui.Fit(k, 9)) + " " + ansi.Truncate(v, max(1, in-11), "…"))
@@ -198,56 +215,56 @@ func (s *contactsScreen) inspector(m *uiModel, w, h int, focused bool) string {
 	}
 	day := func(t int64) string { return time.Unix(t, 0).Format("2006-01-02") }
 	p.Title = c.Name
-	p.Info = c.Kind
-	field("username", c.Username)
-	field("remark", c.Remark)
-	field("nickname", c.Nickname)
-	field("wechat id", c.PlatformID)
-	field("alias", or(c.Alias, muted.Render("none: press a")))
-	field("folder", c.Folder)
-	field("tags", strings.Join(c.Tags, ", "))
-	field("note", c.Note)
+	p.Info = kindName(l, c.Kind)
+	field(l.T("username"), c.Username)
+	field(l.T("remark"), c.Remark)
+	field(l.T("nickname"), c.Nickname)
+	field(l.T("wechat id"), c.PlatformID)
+	field(l.T("alias"), or(c.Alias, muted.Render(l.T("none: press a"))))
+	field(l.T("folder"), c.Folder)
+	field(l.T("tags"), strings.Join(c.Tags, ", "))
+	field(l.T("note"), c.Note)
 	if c.Hidden {
-		field("hidden", "yes")
+		field(l.T("hidden"), l.T("yes"))
 	}
 	switch {
 	case c.Drifted:
-		add(" " + muted.Render(tui.Fit("reviewed", 9)) + " " + tui.Fg(th.Warn).Render(
-			fmt.Sprintf("as %q, now %q: v marks it reviewed", c.ReviewedName, c.UpstreamName)))
+		add(" " + muted.Render(tui.Fit(l.T("reviewed"), 9)) + " " + tui.Fg(th.Warn).Render(
+			l.Tf("as %q, now %q: v marks it reviewed", c.ReviewedName, c.UpstreamName)))
 	case c.ReviewedAt > 0:
-		field("reviewed", day(c.ReviewedAt)+" as "+fmt.Sprintf("%q", c.ReviewedName))
+		field(l.T("reviewed"), l.Tf("%s as %q", day(c.ReviewedAt), c.ReviewedName))
 	}
-	act := fmt.Sprintf("%d direct · %d in groups", c.DirectMessages, c.GroupMessages)
+	act := l.Tf("%d direct · %d in groups", c.DirectMessages, c.GroupMessages)
 	if c.First > 0 {
 		act += " · " + day(c.First) + " → " + day(c.Last)
 	}
-	field("activity", act)
+	field(l.T("activity"), act)
 
 	d := s.detail
 	if d == nil || d.SourceID != c.SourceID || d.Username != c.Username {
 		add("")
-		add(" " + muted.Render("loading…"))
+		add(" " + muted.Render(l.T("loading…")))
 		return p.Render(th, w, h)
 	}
 	head := th.Title(scrContacts)
 	if len(d.History) > 0 {
 		add("")
-		add(" " + head.Render("Earlier names"))
+		add(" " + head.Render(l.T("Earlier names")))
 		add("   " + ansi.Truncate(strings.Join(d.History, " · "), max(1, in-4), "…"))
 	}
 	if len(d.Groups) > 0 {
 		add("")
-		add(" " + head.Render("Shared groups"))
+		add(" " + head.Render(l.T("Shared groups")))
 		for _, g := range d.Groups[:min(len(d.Groups), 5)] {
 			add("   " + ansi.Truncate(fmt.Sprintf("%s (%d)", g.Name, g.Messages), max(1, in-4), "…"))
 		}
 		if n := len(d.Groups) - 5; n > 0 {
-			add("   " + muted.Render(fmt.Sprintf("and %d more", n)))
+			add("   " + muted.Render(l.Tf("and %d more", n)))
 		}
 	}
 	if len(d.Recent) > 0 {
 		add("")
-		add(" " + head.Render("Recent messages"))
+		add(" " + head.Render(l.T("Recent messages")))
 		for _, r := range d.Recent {
 			where := ""
 			if r.Chat != c.Username {
@@ -285,7 +302,7 @@ func (s *contactsScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 		return nil
 	}
 	if e.y == 2 { // the scope pills
-		if s.kf.click(m.theme, tui.Inner(sp.leftW), e.x-1) {
+		if s.kf.click(m.loc, m.theme, tui.Inner(sp.leftW), e.x-1) {
 			s.applyFilter()
 			return s.loadDetail(m)
 		}
@@ -303,39 +320,40 @@ func (s *contactsScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 }
 
 func (s *contactsScreen) help(m *uiModel) []tui.Hint {
+	l := m.loc
 	if s.editFor != "" {
-		hs := []tui.Hint{{Text: "enter save", Rank: 0}, {Text: "esc cancel", Rank: 0}, {Text: "empty clears", Rank: 2}}
+		hs := []tui.Hint{{Text: l.T("enter save"), Rank: 0}, {Text: l.T("esc cancel"), Rank: 0}, {Text: l.T("empty clears"), Rank: 2}}
 		if s.editFor == "folder" {
-			hs = append(hs, tui.Hint{Text: "tab existing folders", Rank: 1})
+			hs = append(hs, tui.Hint{Text: l.T("tab existing folders"), Rank: 1})
 		}
 		if s.editFor == "tags" {
-			hs = append(hs, tui.Hint{Text: "comma separates", Rank: 1})
+			hs = append(hs, tui.Hint{Text: l.T("comma separates"), Rank: 1})
 		}
 		return hs
 	}
 	if s.searching {
-		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}, {Text: "words AND", Rank: 1}}
+		return []tui.Hint{{Text: l.T("enter keep"), Rank: 0}, {Text: l.T("esc clear"), Rank: 0}, {Text: l.T("words AND"), Rank: 1}}
 	}
 	if s.kf.focus {
-		return s.kf.help()
+		return s.kf.help(l)
 	}
-	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "[ ] view", Rank: 1}, {Text: "F scope", Rank: 3}, {Text: "a alias", Rank: 0},
-		{Text: "f folder", Rank: 3}, {Text: "t tags", Rank: 4}, {Text: "N note", Rank: 5}, {Text: "h hide", Rank: 6},
-		{Text: "v reviewed", Rank: 2}, {Text: "n/p next", Rank: 2}, {Text: "/ search", Rank: 3}, {Text: "q quit", Rank: 0}}
+	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("[ ] view"), Rank: 1}, {Text: l.T("F scope"), Rank: 3}, {Text: l.T("a alias"), Rank: 0},
+		{Text: l.T("f folder"), Rank: 3}, {Text: l.T("t tags"), Rank: 4}, {Text: l.T("N note"), Rank: 5}, {Text: l.T("h hide"), Rank: 6},
+		{Text: l.T("v reviewed"), Rank: 2}, {Text: l.T("n/p next"), Rank: 2}, {Text: l.T("/ search"), Rank: 3}, {Text: m.quitHint(), Rank: 0}}
 }
 
-func (s *contactsScreen) guide() tui.Section {
-	return tui.Section{Title: "Contacts", Keys: []tui.Key{
-		{Keys: "[ ]", What: "view: all, unaliased, drifted, collisions, group-only"},
-		{Keys: "/", What: "search: every word must match a name, old name, alias, username, folder, tag or note"},
-		{Keys: "F", What: "scope pills: kinds, group-only, hidden, size; space toggles"},
-		filterGuide[1],
-		{Keys: "n / p", What: "next / previous unaliased or drifted contact"},
-		{Keys: "a", What: "alias (starts from the upstream name); locks the name in exports"},
-		{Keys: "f", What: "folder (tab cycles the vault's folders)"},
-		{Keys: "t / N", What: "tags (comma separated) / note"},
-		{Keys: "h", What: "hide or show"},
-		{Keys: "v", What: "mark reviewed: accept the current upstream name"},
-		{Keys: "enter / tab", What: "inspect (narrow: show the card); esc back"},
+func (s *contactsScreen) guide(l loc) tui.Section {
+	return tui.Section{Title: l.T("Contacts"), Keys: []tui.Key{
+		{Keys: "[ ]", What: l.T("view: all, unaliased, drifted, collisions, group-only")},
+		{Keys: "/", What: l.T("search: every word must match a name, old name, alias, username, folder, tag or note")},
+		{Keys: "F", What: l.T("scope pills: kinds, group-only, hidden, size; space toggles")},
+		filterGuide(l)[1],
+		{Keys: "n / p", What: l.T("next / previous unaliased or drifted contact")},
+		{Keys: "a", What: l.T("alias (starts from the upstream name); locks the name in exports")},
+		{Keys: "f", What: l.T("folder (tab cycles the vault's folders)")},
+		{Keys: "t / N", What: l.T("tags (comma separated) / note")},
+		{Keys: "h", What: l.T("hide or show")},
+		{Keys: "v", What: l.T("mark reviewed: accept the current upstream name")},
+		{Keys: "enter / tab", What: l.T("inspect (narrow: show the card); esc back")},
 	}}
 }

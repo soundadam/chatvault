@@ -239,11 +239,11 @@ func TestSyncSummaryAccounts(t *testing.T) {
 	r := &pipeline.Report{Added: 5, Revised: 1, Changed: []string{"x"}, Accounts: []pipeline.AccountReport{
 		{Account: "wxid_a_1111", Added: 5}, {Account: "wxid_b_2222", Err: errors.New("no\nkey")}}}
 	want := "synced 2 accounts: 5 new (wxid_a_1111 +5, wxid_b_2222 failed: no key), 1 revised, 1 databases changed"
-	if got := syncSummary(r, false); got != want {
+	if got := syncSummary(loc{}, r, false); got != want {
 		t.Fatalf("summary = %q\nwant      %q", got, want)
 	}
 	r.Accounts = r.Accounts[:1]
-	if got := syncSummary(r, false); !strings.HasPrefix(got, "synced: 5 new, 1 revised") {
+	if got := syncSummary(loc{}, r, false); !strings.HasPrefix(got, "synced: 5 new, 1 revised") {
 		t.Fatalf("one-account summary = %q", got)
 	}
 }

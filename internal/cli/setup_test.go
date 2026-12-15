@@ -28,7 +28,7 @@ func TestSetupHints(t *testing.T) {
 		if got := tc.s.hint(); tc.cli == "" && got != "" || !strings.Contains(got, tc.cli) {
 			t.Errorf("step %d hint = %q, want %q", tc.s.step, got, tc.cli)
 		}
-		if got := tc.s.uiHint(); !strings.Contains(got, tc.tui) {
+		if got := tc.s.uiHint(loc{}); !strings.Contains(got, tc.tui) {
 			t.Errorf("step %d uiHint = %q, want %q", tc.s.step, got, tc.tui)
 		}
 	}

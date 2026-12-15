@@ -30,7 +30,7 @@ const (
 // group (or lands under "Additional Commands"); names not registered are
 // ignored.
 var rootGroups = map[string]string{
-	"ui": groupStart, "check": groupStart, "status": groupStart,
+	"ui": groupStart, "demo": groupStart, "check": groupStart, "status": groupStart,
 	"sync": groupSync, "media": groupSync, "scope": groupSync,
 	"chats": groupBrowse, "show": groupBrowse, "search": groupBrowse,
 	"chat": groupBrowse, "contacts": groupBrowse, "alias": groupBrowse,
@@ -50,6 +50,11 @@ type App struct {
 
 	// VaultDir is set from --vault, else the default.
 	VaultDir string
+	// Lang is --lang: the interactive screen's language, en or zh; empty
+	// leaves it to $CHATVAULT_LANG, the saved choice, then the locale.
+	Lang string
+	// Getenv reads the environment; nil is os.Getenv.
+	Getenv func(string) string
 }
 
 // Execute parses args and runs the selected command, returning the process
@@ -123,6 +128,7 @@ otherwise.`,
 		},
 	}
 	root.PersistentFlags().StringVar(&app.VaultDir, "vault", "", "vault directory (default $CHATVAULT_HOME or ~/Documents/ChatVault)")
+	root.PersistentFlags().StringVar(&app.Lang, "lang", "", "interactive screen language: en or zh (default $CHATVAULT_LANG, the saved choice, then the system locale)")
 	root.AddGroup(
 		&cobra.Group{ID: groupStart, Title: "start here"},
 		&cobra.Group{ID: groupSync, Title: "sync into the vault"},
@@ -138,6 +144,7 @@ otherwise.`,
 		app.newBackupCommand(),
 		app.newStatusCommand(),
 		app.newUICommand(),
+		app.newDemoCommand(),
 		app.newChatsCommand(),
 		app.newShowCommand(),
 		app.newSearchCommand(),

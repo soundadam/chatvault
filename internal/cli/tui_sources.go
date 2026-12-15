@@ -43,15 +43,22 @@ type sourcesLoadedMsg struct {
 	platforms []PlatformOverview
 }
 
-func (s *sourcesScreen) name() string            { return "Sources" }
+func (s *sourcesScreen) name(l loc) string       { return l.T("Sources") }
 func (s *sourcesScreen) typing(*uiModel) bool    { return false }
 func (s *sourcesScreen) open(m *uiModel) tea.Cmd { return s.reload(m) }
 
-// reload checks the platforms and accounts off the UI loop.
+// reload checks the platforms and accounts off the UI loop, worded in the
+// screen's language. What is shown stays until the new checks come (no
+// blank pane on a language switch); seq drops checks overtaken by later
+// ones. A demo never inspects this machine: its sources are made up from
+// the demo vault.
 func (s *sourcesScreen) reload(m *uiModel) tea.Cmd {
 	s.seq++
 	s.loading = true
-	seq, ctx, v := s.seq, m.ctx, m.v
+	seq, ctx, v, l := s.seq, withUILang(m.ctx, m.loc.code()), m.v, m.loc
+	if m.demo != nil {
+		return func() tea.Msg { return sourcesLoadedMsg{seq: seq, platforms: demoPlatforms(ctx, l, v)} }
+	}
 	return func() tea.Msg { return sourcesLoadedMsg{seq: seq, platforms: inspectPlatforms(ctx, v)} }
 }
 
@@ -110,32 +117,36 @@ func (s *sourcesScreen) selected() (*PlatformOverview, *AccountStatus) {
 // why it cannot.
 func (s *sourcesScreen) setup(m *uiModel) tea.Cmd {
 	p, a := s.selected()
+	l := m.loc
 	switch {
 	case p == nil:
 		return nil
+	case m.demo != nil:
+		m.setStatus(m.demoRefusal(l.T("setup")), true)
+		return nil
 	case m.syncing:
-		m.setStatus("setup: wait for the sync to finish", true)
+		m.setStatus(l.T("setup: wait for the sync to finish"), true)
 		return nil
 	case a == nil:
-		m.setStatus(fmt.Sprintf("%s: no account on this Mac; open %s, log in once, then press r", p.DisplayName, p.DisplayName), true)
+		m.setStatus(l.Tf("%s: no account on this Mac; open %s, log in once, then press r", p.DisplayName, p.DisplayName), true)
 		return nil
 	case !a.OnDisk:
-		m.setStatus(accountName(*a)+" is not on this Mac: setup needs the app's data here", true)
+		m.setStatus(l.Tf("%s is not on this Mac: setup needs the app's data here", accountName(*a)), true)
 		return nil
 	case !p.CanSetup:
-		m.setStatus(setupRefusal(*p, *a), true)
+		m.setStatus(setupRefusal(l, *p, *a), true)
 		return nil
 	}
-	cmd := startPlatformSetup(m.ctx, m.app, a.Platform, a.ID)
+	cmd := startPlatformSetup(withUILang(m.ctx, l.code()), m.app, a.Platform, a.ID)
 	if cmd == nil {
-		m.setStatus(setupRefusal(*p, *a), true)
+		m.setStatus(setupRefusal(l, *p, *a), true)
 		return nil
 	}
-	verb := "setting up "
 	if a.Configured {
-		verb = "re-running setup for "
+		m.setStatus(l.Tf("re-running setup for %s %s…", p.DisplayName, a.ID), false)
+	} else {
+		m.setStatus(l.Tf("setting up %s %s…", p.DisplayName, a.ID), false)
 	}
-	m.setStatus(verb+p.DisplayName+" "+a.ID+"…", false)
 	return cmd
 }
 
@@ -163,18 +174,22 @@ func (s *sourcesScreen) sync(m *uiModel) tea.Cmd {
 func (s *sourcesScreen) catalog(m *uiModel) tea.Cmd {
 	_, sel := s.selected()
 	a := s.syncable()
+	l := m.loc
 	switch {
+	case m.demo != nil:
+		m.setStatus(m.demoRefusal(l.T("chat list sync")), true)
+		return nil
 	case m.syncing:
-		m.setStatus("chat list: wait for the sync to finish", true)
+		m.setStatus(l.T("chat list: wait for the sync to finish"), true)
 		return nil
 	case sel == nil:
-		m.setStatus("chat list: pick an account", true)
+		m.setStatus(l.T("chat list: pick an account"), true)
 		return nil
 	case a == nil && !sel.OnDisk:
-		m.setStatus("chat list: "+accountName(*sel)+" is not on this Mac", true)
+		m.setStatus(l.Tf("chat list: %s is not on this Mac", accountName(*sel)), true)
 		return nil
 	case a == nil:
-		m.setStatus("chat list: set up "+accountName(*sel)+" first (K)", true)
+		m.setStatus(l.Tf("chat list: set up %s first (K)", accountName(*sel)), true)
 		return nil
 	}
 	m.setStatus("", false)
@@ -208,7 +223,7 @@ func (s *sourcesScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	}
 	switch k.String() {
 	case "q", "esc":
-		return tea.Quit
+		return m.quit()
 	case "up", "k":
 		s.move(s.cursor - 1)
 	case "down", "j":
@@ -283,7 +298,7 @@ func (s *sourcesScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 // maps each line to its row (-1 for headers and gaps), and off is the
 // first line shown so the cursor stays in view in rows lines.
 func (s *sourcesScreen) listLines(m *uiModel, w, rows int) (lines []string, rowAt []int, off int) {
-	th := m.theme
+	th, l := m.theme, m.loc
 	muted := th.MutedStyle()
 	cur := 0
 	add := func(l string, row int) {
@@ -298,11 +313,11 @@ func (s *sourcesScreen) listLines(m *uiModel, w, rows int) (lines []string, rowA
 		if i > 0 {
 			add("", -1)
 		}
-		add(" "+th.Title(scrSources).Render(p.DisplayName)+muted.Render(" · "+p.VersionLabel()), -1)
+		add(" "+th.Title(scrSources).Render(p.DisplayName)+muted.Render(" · "+versionLabel(l, p)), -1)
 		if len(p.Accounts) == 0 {
-			what := "no local accounts"
+			what := l.T("no local accounts")
 			if !p.Installed {
-				what = "not installed"
+				what = l.T("not installed")
 			}
 			add(tui.Row(th, muted.Render(what), "", w, ri == s.cursor, muted), ri)
 			ri++
@@ -311,7 +326,7 @@ func (s *sourcesScreen) listLines(m *uiModel, w, rows int) (lines []string, rowA
 		for _, a := range p.Accounts {
 			right := a.StateLabel
 			if a.InVault {
-				right += fmt.Sprintf(" · %d msgs", a.Messages)
+				right += l.Tf(" · %d msgs", a.Messages)
 			}
 			if w < 40 {
 				right = a.StateLabel
@@ -330,81 +345,84 @@ func (s *sourcesScreen) listLines(m *uiModel, w, rows int) (lines []string, rowA
 // detailLines are the right pane: the selected platform's header and
 // checks, then the account's state, figures and setup guidance.
 func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	muted := th.MutedStyle()
 	acc := scrSources
 	p, a := s.selected()
 	if p == nil {
-		return []string{" " + muted.Render("no messaging app to show")}
+		return []string{" " + muted.Render(l.T("no messaging app to show"))}
 	}
-	lines := platformHeader(th, acc, *p, w)
+	lines := platformHeader(l, th, acc, *p, w)
 	if p.Summary != "" {
 		lines = append(lines, wrapLines(p.Summary, w, " ", " ", th.Status(platformStatus(*p)))...)
 	}
 	lines = append(lines, "")
-	lines = append(lines, checkLines(th, acc, *p, w)...)
+	lines = append(lines, checkLines(l, th, acc, *p, w)...)
 	lines = append(lines, "")
 	if a == nil {
-		what := "No account of " + p.DisplayName + " on this Mac yet: open it, log in once, then press r."
+		what := l.Tf("No account of %s on this Mac yet: open it, log in once, then press r.", p.DisplayName)
 		if !p.Installed {
-			what = p.DisplayName + " is not installed on this Mac. Install it, log in once, then press r."
+			what = l.Tf("%s is not installed on this Mac. Install it, log in once, then press r.", p.DisplayName)
 		}
 		lines = append(lines, wrapLines(what, w, " ", " ", muted)...)
 		lines = append(lines, "")
-		return append(lines, stepLines(th, acc, *p, w)...)
+		return append(lines, stepLines(l, th, acc, *p, w)...)
 	}
 
 	field := func(label, value string) string { return " " + muted.Render(tui.Fit(label, 10)) + value }
-	lines = append(lines, " "+th.Title(acc).Render("Account "+a.ID))
+	lines = append(lines, " "+th.Title(acc).Render(l.Tf("Account %s", a.ID)))
 	if a.Self != "" && a.Self != a.ID {
-		lines = append(lines, field("self", a.Self))
+		lines = append(lines, field(l.T("self"), a.Self))
 	}
-	lines = append(lines, field("state", th.Status(a.Status).Render(or(a.StateLabel, "unknown"))))
+	lines = append(lines, field(l.T("state"), th.Status(a.Status).Render(or(a.StateLabel, l.T("unknown")))))
 	if a.TotalDBs > 0 {
-		dbs := fmt.Sprintf("%d/%d essential databases readable", a.ReadyDBs, a.TotalDBs)
+		dbs := l.Tf("%d/%d essential databases readable", a.ReadyDBs, a.TotalDBs)
 		if a.OptionalSkipped > 0 {
-			dbs += fmt.Sprintf(" · %d auxiliary skipped", a.OptionalSkipped)
+			dbs += l.Tf(" · %d auxiliary skipped", a.OptionalSkipped)
 		}
-		lines = append(lines, field("databases", dbs))
+		lines = append(lines, field(l.T("databases"), dbs))
 	}
 	if a.InVault {
-		synced := "never synced"
+		synced := l.T("never synced")
 		if a.LastRun > 0 {
-			synced = "last sync " + time.Unix(a.LastRun, 0).Format("2006-01-02 15:04")
+			synced = l.Tf("last sync %s", time.Unix(a.LastRun, 0).Format("2006-01-02 15:04"))
 		}
-		lines = append(lines, field("vault", fmt.Sprintf("%d chats · %d messages · ", a.Chats, a.Messages)+muted.Render(synced)))
+		lines = append(lines, field(l.T("vault"), l.Tf("%d chats · %d messages · ", a.Chats, a.Messages)+muted.Render(synced)))
 	} else {
-		lines = append(lines, field("vault", muted.Render("not in the vault yet")))
+		lines = append(lines, field(l.T("vault"), muted.Render(l.T("not in the vault yet"))))
 	}
-	if !a.OnDisk {
-		lines = append(lines, field("here", muted.Render("not on this Mac: the vault keeps what it has")))
+	switch {
+	case m.demo != nil:
+		lines = append(lines, field(l.T("here"), muted.Render(l.T("made up: nothing on this computer is read"))))
+	case !a.OnDisk:
+		lines = append(lines, field(l.T("here"), muted.Render(l.T("not on this Mac: the vault keeps what it has"))))
 	}
 	if a.Issue != "" {
 		lines = append(lines, wrapLines(a.Issue, w, " ", " ", th.WarnStyle())...)
 	}
 	lines = append(lines, "")
 	if !a.Configured || s.showGuide {
-		lines = append(lines, stepLines(th, acc, *p, w)...)
+		lines = append(lines, stepLines(l, th, acc, *p, w)...)
 	} else {
 		if p.ReconfigureNote != "" {
 			lines = append(lines, wrapLines(p.ReconfigureNote, w, " ", " ", muted)...)
 		}
-		lines = append(lines, " "+muted.Render("i setup guide"))
+		lines = append(lines, " "+muted.Render(l.T("i setup guide")))
 	}
 	if (!p.CanSetup || !a.OnDisk) && a.SetupHint != "" {
-		lines = append(lines, "", " "+th.Title(acc).Render("From the command line"))
+		lines = append(lines, "", " "+th.Title(acc).Render(l.T("From the command line")))
 		lines = append(lines, wrapLines(a.SetupHint, w, " ", " ", lineStyle(th))...)
 	}
 	var keys []string
 	if a.OnDisk && p.CanSetup {
 		if a.Configured {
-			keys = append(keys, "K re-run setup")
+			keys = append(keys, l.T("K re-run setup"))
 		} else {
-			keys = append(keys, "K set up")
+			keys = append(keys, l.T("K set up"))
 		}
 	}
 	if a.Configured && a.OnDisk {
-		keys = append(keys, "s sync this account", "C chat list only (for 5 Scope)")
+		keys = append(keys, l.T("s sync this account"), l.T("C chat list only (for 5 Scope)"))
 	}
 	if len(keys) > 0 {
 		lines = append(lines, "")
@@ -416,22 +434,25 @@ func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
 }
 
 func (s *sourcesScreen) view(m *uiModel, w, h int) string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	acc := th.Accent(scrSources)
 	rows := tui.InnerRows(h)
 	if !s.loaded {
-		return tui.Panel{Title: "Sources", Lines: []string{" " + th.MutedStyle().Render("checking apps and accounts…")}, Focused: true, Accent: acc}.Render(th, w, h)
+		return tui.Panel{Title: l.T("Sources"), Lines: []string{" " + th.MutedStyle().Render(l.T("checking apps and accounts…"))}, Focused: true, Accent: acc}.Render(th, w, h)
 	}
 	if len(s.platforms) == 0 {
-		lines := wrapLines("No supported messaging app was found on this machine. Install WeChat or QQ, log in once, then press r.", tui.Inner(w), " ", " ", th.MutedStyle())
-		return tui.Panel{Title: "Sources", Lines: lines, Focused: true, Accent: acc}.Render(th, w, h)
+		lines := wrapLines(l.T("No supported messaging app was found on this machine. Install WeChat or QQ, log in once, then press r."), tui.Inner(w), " ", " ", th.MutedStyle())
+		return tui.Panel{Title: l.T("Sources"), Lines: lines, Focused: true, Accent: acc}.Render(th, w, h)
 	}
-	title := "Sources"
+	title := l.T("Sources")
+	if m.demo != nil {
+		title = l.T("Sources · demo")
+	}
 	if s.loading {
-		title += " · checking…"
+		title += l.T(" · checking…")
 	}
 	sp := splitBody(w, 36, 58)
-	detailTitle := "Details"
+	detailTitle := l.T("Details")
 	if p, a := s.selected(); a != nil {
 		detailTitle = p.DisplayName + " · " + a.ID
 	} else if p != nil {
@@ -440,7 +461,7 @@ func (s *sourcesScreen) view(m *uiModel, w, h int) string {
 	if !sp.wide && s.detail {
 		lines := s.detailLines(m, tui.Inner(w))
 		s.scroll = min(s.scroll, max(0, len(lines)-rows))
-		return tui.Panel{Title: detailTitle, Info: "esc back", Lines: lines[s.scroll:], Focused: true, Accent: acc}.Render(th, w, h)
+		return tui.Panel{Title: detailTitle, Info: l.T("esc back"), Lines: lines[s.scroll:], Focused: true, Accent: acc}.Render(th, w, h)
 	}
 	list, _, off := s.listLines(m, tui.Inner(sp.leftW), rows)
 	info := ""
@@ -457,43 +478,44 @@ func (s *sourcesScreen) view(m *uiModel, w, h int) string {
 }
 
 func (s *sourcesScreen) help(m *uiModel) []tui.Hint {
-	h := []tui.Hint{{Text: "↑↓ move", Rank: 0}}
+	l := m.loc
+	h := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}}
 	if !sourcesSplit(m).wide {
 		if s.detail {
-			h = []tui.Hint{{Text: "↑↓ scroll", Rank: 0}, {Text: "esc back", Rank: 0}}
+			h = []tui.Hint{{Text: l.T("↑↓ scroll"), Rank: 0}, {Text: l.T("esc back"), Rank: 0}}
 		} else {
-			h = append(h, tui.Hint{Text: "enter details", Rank: 0})
+			h = append(h, tui.Hint{Text: l.T("enter details"), Rank: 0})
 		}
 	}
 	_, a := s.selected()
 	if a != nil && a.OnDisk {
 		if a.Configured {
-			h = append(h, tui.Hint{Text: "K re-run setup", Rank: 2})
+			h = append(h, tui.Hint{Text: l.T("K re-run setup"), Rank: 2})
 		} else {
-			h = append(h, tui.Hint{Text: "K set up", Rank: 0})
+			h = append(h, tui.Hint{Text: l.T("K set up"), Rank: 0})
 		}
 	}
 	if s.syncable() != nil {
-		h = append(h, tui.Hint{Text: "s sync this", Rank: 1}, tui.Hint{Text: "C chat list", Rank: 2})
+		h = append(h, tui.Hint{Text: l.T("s sync this"), Rank: 1}, tui.Hint{Text: l.T("C chat list"), Rank: 2})
 	} else {
-		h = append(h, tui.Hint{Text: m.acct.syncHint(), Rank: 3})
+		h = append(h, tui.Hint{Text: m.acct.syncHint(l), Rank: 3})
 	}
-	h = append(h, tui.Hint{Text: "i guide", Rank: 3}, tui.Hint{Text: "r recheck", Rank: 3})
+	h = append(h, tui.Hint{Text: l.T("i guide"), Rank: 3}, tui.Hint{Text: l.T("r recheck"), Rank: 3})
 	if !s.detail {
-		h = append(h, tui.Hint{Text: "q quit", Rank: 0})
+		h = append(h, tui.Hint{Text: m.quitHint(), Rank: 0})
 	}
 	return h
 }
 
-func (s *sourcesScreen) guide() tui.Section {
-	return tui.Section{Title: "Sources", Keys: []tui.Key{
-		{Keys: "↑↓ j k g G", What: "move through the apps' accounts (or click one; the wheel moves too)"},
-		{Keys: "enter", What: "narrow: show the details (esc back); on an account not set up: set it up"},
-		{Keys: "K", What: "set up the account, or run its setup again (runs in this terminal)"},
-		{Keys: "s", What: "sync the selected account (one set up and on this machine)"},
-		{Keys: "C", What: "sync its contacts and chat list only, to choose chats in 5 Scope"},
-		{Keys: "i", What: "show or hide the setup walkthrough"},
-		{Keys: "pgup pgdn", What: "scroll the details"},
-		{Keys: "r", What: "check the apps, versions and accounts again"},
+func (s *sourcesScreen) guide(l loc) tui.Section {
+	return tui.Section{Title: l.T("Sources"), Keys: []tui.Key{
+		{Keys: "↑↓ j k g G", What: l.T("move through the apps' accounts (or click one; the wheel moves too)")},
+		{Keys: "enter", What: l.T("narrow: show the details (esc back); on an account not set up: set it up")},
+		{Keys: "K", What: l.T("set up the account, or run its setup again (runs in this terminal)")},
+		{Keys: "s", What: l.T("sync the selected account (one set up and on this machine)")},
+		{Keys: "C", What: l.T("sync its contacts and chat list only, to choose chats in 5 Scope")},
+		{Keys: "i", What: l.T("show or hide the setup walkthrough")},
+		{Keys: "pgup pgdn", What: l.T("scroll the details")},
+		{Keys: "r", What: l.T("check the apps, versions and accounts again")},
 	}}
 }

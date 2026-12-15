@@ -62,7 +62,7 @@ func Modal(t Theme, title string, sections []Section, footer string, bg string, 
 		for _, k := range s.Keys {
 			// Wrap what a key does under itself when the screen is narrow.
 			whatW := max(10, w-2-3-kw-2-1)
-			for j, l := range strings.Split(ansi.Wrap(k.What, whatW, ""), "\n") {
+			for j, l := range Wrap(k.What, whatW) {
 				keys := Fit(k.Keys, kw)
 				if j > 0 {
 					keys = Fit("", kw)

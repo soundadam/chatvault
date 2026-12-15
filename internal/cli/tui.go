@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -29,26 +28,43 @@ func (app *App) newUICommand() *cobra.Command {
 	}
 }
 
+// runUI runs the workspace on the vault. The language is --lang, else
+// $CHATVAULT_LANG, else the one saved with L, else the system locale. d on
+// onboarding ends the workspace program and runs the demo in one of its
+// own; q there comes back to a fresh workspace (see tui_demo.go).
 func (app *App) runUI(ctx context.Context) error {
 	v, err := app.open(true)
 	if err != nil {
 		return err
 	}
 	defer v.Close()
-	m := newUIModel(ctx, app, v)
-	_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(app.In), tea.WithOutput(app.Out)).Run()
-	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
-		return nil
+	saved, has, _ := v.UIPref(ctx, vault.UILang)
+	lang, _ := resolveUILang(app.Lang, app.getenv, saved, has)
+	for {
+		m := newUIModel(ctx, app, v)
+		m.setLoc(newLoc(lang))
+		if err := app.runProgram(ctx, m); err != nil || m.next != nextDemo || ctx.Err() != nil {
+			return err
+		}
+		got, back, err := app.runDemo(ctx, demoOptions{lang: m.loc.code(), back: true})
+		if got != m.loc.code() {
+			// L in the demo: the choice is the user's, so keep it.
+			_ = v.SetUIPref(ctx, vault.UILang, got)
+		}
+		if err != nil || !back {
+			return err
+		}
+		lang = got
 	}
-	return err
 }
 
 func newUIModel(ctx context.Context, app *App, v *vault.Vault) *uiModel {
 	m := &uiModel{app: app, ctx: ctx, v: v, updater: tuiv2.New(app.Identity), theme: tui.NewTheme(true)}
-	m.filter = newInput("/ ", "words in a name, old name, username or folder")
+	m.filter = newInput("/ ", "")
 	m.view.kindFilter = newChatsFilter()
 	m.input = newInput("", "")
 	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, newSearchScreen(), &scopeScreen{}, &sourcesScreen{}, &storageScreen{}}
+	m.relabel()
 	return m
 }
 
@@ -78,6 +94,13 @@ type uiModel struct {
 	v       *vault.Vault
 	updater tuiv2.Updater
 	theme   tui.Theme
+	loc     loc // the screen's language; L switches it
+
+	demo *demoState // browsing the made-up demo vault; see tui_demo.go
+	next int        // what runUI does when the program ends (nextDemo, ...)
+	tour *tour      // the guided tour, while it runs; see tui_tour.go
+
+	tourOnStart bool // Init opens the tour (the demo, unless --no-tour)
 
 	width, height int
 	screens       []screen
@@ -129,7 +152,11 @@ type uiModel struct {
 }
 
 func (m *uiModel) Init() tea.Cmd {
-	return tea.Batch(m.load(), m.updater.Init(), tea.RequestBackgroundColor, m.indexSearch())
+	cmds := []tea.Cmd{m.load(), m.updater.Init(), tea.RequestBackgroundColor, m.indexSearch()}
+	if m.tourOnStart {
+		cmds = append(cmds, m.startTour())
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *uiModel) setStatus(s string, isErr bool) { m.status, m.statusErr = s, isErr }
@@ -199,6 +226,11 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		switch k {
 		case "esc", "enter", "?", "f1", "q":
 			m.guide = false
+		case "L":
+			return m.toggleLang()
+		case "T":
+			m.guide = false
+			return m.startTour()
 		}
 		return nil
 	}
@@ -212,7 +244,17 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		if len(k) == 1 && k[0] >= '1' && int(k[0]-'1') < len(m.screens) {
 			return m.switchTo(int(k[0] - '1'))
 		}
+		if cmd, ok := m.tourKey(k); ok {
+			return cmd
+		}
 		switch k {
+		case "L":
+			return m.toggleLang()
+		case "T":
+			if m.tour != nil {
+				return m.endTour()
+			}
+			return m.startTour()
 		case "ctrl+k":
 			return m.openSearch()
 		case "?", "f1":
@@ -269,12 +311,22 @@ func (m *uiModel) handleMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 		_, hits := m.nav()
 		for _, h := range hits {
 			if mo.X >= h.X0 && mo.X < h.X1 {
+				switch h.Tab {
+				case tui.HitLang:
+					return m.toggleLang()
+				case tui.HitBadge:
+					m.guide = true
+					return nil
+				}
 				return m.switchTo(h.Tab)
 			}
 		}
 		return nil
 	}
-	y := mo.Y - tui.NavHeight
+	if th := m.tourHeight(); th > 0 && mo.Y < tui.NavHeight+th {
+		return m.tourMouse(mo, click)
+	}
+	y := mo.Y - tui.NavHeight - m.tourHeight()
 	if y >= m.bodyHeight() {
 		return nil
 	}
@@ -291,19 +343,37 @@ func (m *uiModel) size() (w, h int) {
 	return max(20, w), max(8, h)
 }
 
-// bodyHeight is the rows between the navigation bar and the footer.
+// bodyHeight is the rows between the navigation bar (and the tour bar,
+// when the tour runs) and the footer.
 func (m *uiModel) bodyHeight() int {
 	_, h := m.size()
-	return max(3, h-tui.NavHeight-len(m.footer("")))
+	return max(3, h-tui.NavHeight-m.tourHeight()-len(m.footer("")))
 }
 
 func (m *uiModel) nav() (string, []tui.Hit) {
 	w, _ := m.size()
 	tabs := make([]tui.Tab, len(m.screens))
 	for i, s := range m.screens {
-		tabs[i] = tui.Tab{Key: fmt.Sprint(i + 1), Name: s.name()}
+		tabs[i] = tui.Tab{Key: fmt.Sprint(i + 1), Name: s.name(m.loc)}
 	}
-	return tui.Nav(m.theme, "chatvault", m.app.Identity.Version, tabs, m.active, w)
+	bar := tui.NavBar{Brand: "chatvault", Version: m.app.Identity.Version, Lang: m.langChip()}
+	if m.demo != nil {
+		bar.Badge = m.loc.T("DEMO")
+	}
+	return tui.NavWith(m.theme, bar, tabs, m.active, w)
+}
+
+// langChip is the language chip and hint: the other language, named in its
+// own script so a user who cannot read this one still finds it.
+func (m *uiModel) langChip() string { return "L " + m.loc.other().native() }
+
+// quitHint is the key help for q: in a demo opened from onboarding, q
+// leaves the demo instead of quitting.
+func (m *uiModel) quitHint() string {
+	if m.demo != nil && m.demo.back {
+		return m.loc.T("q leave demo")
+	}
+	return m.loc.T("q quit")
 }
 
 func (m *uiModel) View() tea.View {
@@ -314,16 +384,21 @@ func (m *uiModel) View() tea.View {
 	} else {
 		s := m.screens[m.active]
 		nav, _ := m.nav()
-		help := append(s.help(m), tui.Hint{Text: "? keys", Rank: 1}, tui.Hint{Text: fmt.Sprintf("1-%d screens", len(m.screens)), Rank: 6})
+		help := append(s.help(m), tui.Hint{Text: m.loc.T("? keys"), Rank: 1}, tui.Hint{Text: m.langChip(), Rank: 1},
+			tui.Hint{Text: m.loc.Tf("1-%d screens", len(m.screens)), Rank: 6})
 		// A picks what the lists show and what s syncs, so every screen names it.
-		help = append(help, m.acct.hint()...)
+		help = append(help, m.acct.hint(m.loc)...)
 		if m.typing() {
 			help = s.help(m)
 		}
-		out = nav + "\n" + s.view(m, w, m.bodyHeight()) + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
+		out = nav + "\n"
+		if t := m.tourView(w); t != "" {
+			out += t + "\n"
+		}
+		out += s.view(m, w, m.bodyHeight()) + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 	}
 	if m.guide {
-		out = tui.Modal(m.theme, "Keyboard guide", m.guideSections(), "esc, enter or ? closes", out, w, h)
+		out = tui.Modal(m.theme, m.loc.T("Keyboard guide"), m.guideSections(), m.loc.T("esc, enter or ? closes · L 中文/English"), out, w, h)
 	}
 	v := tea.NewView(out)
 	v.AltScreen = true
@@ -333,24 +408,31 @@ func (m *uiModel) View() tea.View {
 
 // guideSections are the global keys and then the shown screen's.
 func (m *uiModel) guideSections() []tui.Section {
-	global := tui.Section{Title: "Everywhere", Keys: []tui.Key{
-		{Keys: "1 2 3 4", What: "browse: Chats, Contacts, Media, Search"},
-		{Keys: "5 6 7", What: "control: Scope (what sync stores), Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)"},
-		{Keys: "alt+1-7", What: "switch screens while typing"},
-		{Keys: "ctrl+k", What: "search messages"},
-		{Keys: "click", What: "a tab, a row or a pane; the wheel scrolls"},
-		{Keys: "s", What: "sync now (every configured source, or the one A shows)"},
-		{Keys: "M", What: "rescan missing and pending media"},
-	}}
-	global.Keys = append(global.Keys, m.acct.guideKey()...)
-	global.Keys = append(global.Keys, []tui.Key{
-		{Keys: "? / F1", What: "this guide"},
-		{Keys: "q / ctrl+c", What: "quit"},
-	}...)
+	l := m.loc
 	if m.onboard != nil {
-		return []tui.Section{onboardGuide()}
+		return []tui.Section{onboardGuide(l)}
 	}
-	return []tui.Section{global, m.screens[m.active].guide()}
+	global := tui.Section{Title: l.T("Everywhere"), Keys: []tui.Key{
+		{Keys: "1 2 3 4", What: l.T("browse: Chats, Contacts, Media, Search")},
+		{Keys: "5 6 7", What: l.T("control: Scope (what sync stores), Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)")},
+		{Keys: "alt+1-7", What: l.T("switch screens while typing")},
+		{Keys: "ctrl+k", What: l.T("search messages")},
+		{Keys: "click", What: l.T("a tab, a row or a pane; the wheel scrolls")},
+		{Keys: "s", What: l.T("sync now (every configured source, or the one A shows)")},
+		{Keys: "M", What: l.T("rescan missing and pending media")},
+	}}
+	global.Keys = append(global.Keys, m.acct.guideKey(l)...)
+	global.Keys = append(global.Keys, []tui.Key{
+		{Keys: "L", What: l.T("中文 / English: switch the screen's language (saved)")},
+		{Keys: "T", What: l.T("take the guided tour of the seven screens (T again ends it)")},
+		{Keys: "? / F1", What: l.T("this guide")},
+	}...)
+	if m.demo != nil && m.demo.back {
+		global.Keys = append(global.Keys, tui.Key{Keys: "q", What: l.T("leave the demo (ctrl+c quits)")})
+	} else {
+		global.Keys = append(global.Keys, tui.Key{Keys: "q / ctrl+c", What: l.T("quit")})
+	}
+	return []tui.Section{global, m.screens[m.active].guide(l)}
 }
 
 // footer is the sync, status and update lines plus key help, each cut to
@@ -362,9 +444,10 @@ func (m *uiModel) footer(help string) []string {
 	if m.syncing {
 		line := m.syncLine
 		if m.syncErrs > 0 {
-			line += fmt.Sprintf(" · %d unreadable", m.syncErrs)
+			line += m.loc.Tf(" · %d unreadable", m.syncErrs)
 		}
-		out = append(out, th.OKStyle().Bold(true).Render("syncing ")+ansi.Truncate(line, w-8, "…"))
+		head := m.loc.T("syncing ")
+		out = append(out, th.OKStyle().Bold(true).Render(head)+ansi.Truncate(line, w-ansi.StringWidth(head), "…"))
 	}
 	if m.status != "" {
 		st := th.OKStyle()

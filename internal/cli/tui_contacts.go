@@ -67,13 +67,13 @@ type (
 
 func newContactsScreen() *contactsScreen {
 	return &contactsScreen{
-		search: newInput("/ ", "words in a name, old name, alias, username, folder, tag or note"),
+		search: newInput("/ ", ""),
 		input:  newInput("", ""),
 		kf:     newContactsFilter(),
 	}
 }
 
-func (s *contactsScreen) name() string { return "Contacts" }
+func (s *contactsScreen) name(l loc) string { return l.T("Contacts") }
 
 func (s *contactsScreen) typing(*uiModel) bool { return s.searching || s.editFor != "" }
 
@@ -244,7 +244,7 @@ func (s *contactsScreen) next(m *uiModel, d int) tea.Cmd {
 			return s.move(m, j)
 		}
 	}
-	m.setStatus("nothing left to triage here", false)
+	m.setStatus(m.loc.T("nothing left to triage here"), false)
 	return nil
 }
 
@@ -265,7 +265,7 @@ func (s *contactsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	c := s.selected()
 	switch k.String() {
 	case "q":
-		return tea.Quit
+		return m.quit()
 	case "esc":
 		switch {
 		case s.inspect:
@@ -304,16 +304,20 @@ func (s *contactsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		return s.open(m)
 	case "a", "f", "t", "N":
 		if c != nil {
-			return s.startEdit(c, map[string]string{"a": "alias", "f": "folder", "t": "tags", "N": "note"}[k.String()])
+			return s.startEdit(m.loc, c, map[string]string{"a": "alias", "f": "folder", "t": "tags", "N": "note"}[k.String()])
 		}
 	case "h":
 		if c != nil {
 			hide := !c.Hidden
-			return s.save(m, c, vault.Pref{Hidden: &hide}, map[bool]string{true: "hidden: ", false: "shown: "}[hide]+c.Name)
+			done := m.loc.Tf("shown: %s", c.Name)
+			if hide {
+				done = m.loc.Tf("hidden: %s", c.Name)
+			}
+			return s.save(m, c, vault.Pref{Hidden: &hide}, done)
 		}
 	case "v":
 		if c != nil {
-			return s.save(m, c, vault.Pref{Reviewed: true}, "reviewed: "+c.Name)
+			return s.save(m, c, vault.Pref{Reviewed: true}, m.loc.Tf("reviewed: %s", c.Name))
 		}
 	}
 	return nil
@@ -345,13 +349,13 @@ func (s *contactsScreen) searchKey(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 
 // startEdit opens the prompt for field of c, filled with its value; an
 // empty alias starts from the upstream name, so it is one key to lock.
-func (s *contactsScreen) startEdit(c *vault.Contact, field string) tea.Cmd {
+func (s *contactsScreen) startEdit(l loc, c *vault.Contact, field string) tea.Cmd {
 	val := map[string]string{"alias": c.Alias, "folder": c.Folder, "tags": strings.Join(c.Tags, ", "), "note": c.Note}[field]
 	if field == "alias" && val == "" {
 		val = or(c.Remark, or(c.Nickname, c.UpstreamName))
 	}
 	s.editFor, s.folderAt = field, -1
-	s.input.Prompt = field + ": "
+	s.input.Prompt = editLabel(l, field) + ": "
 	s.input.SetValue(val)
 	s.input.CursorEnd()
 	return s.input.Focus()
@@ -394,9 +398,9 @@ func (s *contactsScreen) editKey(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		case "note":
 			p.Note = &val
 		}
-		msg := field + " saved for " + c.Name
+		msg := m.loc.Tf("%s saved for %s", editLabel(m.loc, field), c.Name)
 		if field == "alias" || field == "folder" {
-			msg += "; exports follow on the next sync"
+			msg = m.loc.Tf("%s saved for %s; exports follow on the next sync", editLabel(m.loc, field), c.Name)
 		}
 		return s.save(m, c, p, msg)
 	}

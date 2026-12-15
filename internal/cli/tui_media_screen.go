@@ -43,7 +43,7 @@ type mediaLoadedMsg struct {
 	err   error
 }
 
-func (s *mediaScreen) name() string            { return "Media" }
+func (s *mediaScreen) name(l loc) string       { return l.T("Media") }
 func (s *mediaScreen) typing(*uiModel) bool    { return s.searching }
 func (s *mediaScreen) open(m *uiModel) tea.Cmd { return s.reload(m) }
 
@@ -124,10 +124,10 @@ func (s *mediaScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	wide := s.split(m).wide
 	switch k.String() {
 	case "q":
-		return tea.Quit
+		return m.quit()
 	case "/":
 		if s.query.Prompt == "" {
-			s.query = newInput("/ ", "file name, message or chat")
+			s.query = newInput("/ ", m.loc.T("file name, message or chat"))
 		}
 		s.searching, s.detail = true, false
 		return s.query.Focus()
@@ -178,7 +178,7 @@ func (s *mediaScreen) openSelected(m *uiModel, reveal bool) tea.Cmd {
 		return nil
 	}
 	if it.Status != vault.MediaStored || it.RelPath == "" {
-		m.setStatus(notStoredHint(it.Attachment), true)
+		m.setStatus(notStoredHint(m.loc, it.Attachment), true)
 		return nil
 	}
 	return openStored(m, it.Attachment, reveal)
@@ -219,13 +219,20 @@ func (s *mediaScreen) view(m *uiModel, w, h int) string {
 }
 
 func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	in := tui.Inner(w)
-	filter := fmt.Sprintf("f %s · t %s", or(mediaStatuses[s.status], "all"), or(mediaRoles[s.role], "all kinds"))
+	status, role := l.T("all"), l.T("all kinds")
+	if st := mediaStatuses[s.status]; st != "" {
+		status = mediaStatusName(l, st)
+	}
+	if r := mediaRoles[s.role]; r != "" {
+		role = roleName(l, r)
+	}
+	filter := fmt.Sprintf("f %s · t %s", status, role)
 	if s.loaded {
-		filter += fmt.Sprintf(" · %d shown", len(s.items))
+		filter += " · " + l.Tf("%d shown", len(s.items))
 		if len(s.items) == mediaLimit {
-			filter += " (newest)"
+			filter += l.T(" (newest)")
 		}
 	}
 	lines := []string{" " + th.MutedStyle().Render(filter)}
@@ -236,9 +243,11 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	case s.err != nil:
 		lines = append(lines, " "+th.ErrStyle().Render(s.err.Error()))
 	case !s.loaded:
-		lines = append(lines, " "+th.MutedStyle().Render("loading…"))
+		lines = append(lines, " "+th.MutedStyle().Render(l.T("loading…")))
 	case len(s.items) == 0:
-		lines = append(lines, " "+th.MutedStyle().Render("No attachments match. f and t change the filters, / searches; M rescans."))
+		for _, t := range tui.Wrap(l.T("No attachments match. f and t change the filters, / searches; M rescans."), max(10, in-2)) {
+			lines = append(lines, " "+th.MutedStyle().Render(t))
+		}
 	}
 	for i, end := s.off(m), s.off(m)+s.rows(m); i < len(s.items) && i < end; i++ {
 		it := &s.items[i]
@@ -246,22 +255,22 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		if in < 50 {
 			date = time.Unix(it.Time, 0).Format("01-02")
 		}
-		left := date + "  " + attachmentLabel(it.Attachment, "") + "  " + it.ChatName
-		lines = append(lines, tui.Row(th, left, m.acct.tag(it.SourceID)+attachmentState(it.Attachment)+" ", in, i == s.cursor, th.Status(it.Status)))
+		left := date + "  " + attachmentLabel(l, it.Attachment, "") + "  " + it.ChatName
+		lines = append(lines, tui.Row(th, left, m.acct.tag(it.SourceID)+attachmentState(l, it.Attachment)+" ", in, i == s.cursor, th.Status(it.Status)))
 	}
 	info := ""
 	if len(s.items) > s.rows(m) {
 		info = fmt.Sprintf("%d/%d", s.cursor+1, len(s.items))
 	}
-	return tui.Panel{Title: "Media" + m.acct.title(), Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrMedia)}.Render(th, w, h)
+	return tui.Panel{Title: l.T("Media") + m.acct.title(l), Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrMedia)}.Render(th, w, h)
 }
 
 func (s *mediaScreen) detailPanel(m *uiModel, w, h int, focused bool) string {
-	th := m.theme
-	p := tui.Panel{Title: "Attachment", Focused: focused, Accent: th.Accent(scrMedia)}
+	th, l := m.theme, m.loc
+	p := tui.Panel{Title: l.T("Attachment"), Focused: focused, Accent: th.Accent(scrMedia)}
 	it := s.selected()
 	if it == nil {
-		p.Lines = []string{"", " " + th.MutedStyle().Render("Select an attachment to see where it is.")}
+		p.Lines = []string{"", " " + th.MutedStyle().Render(l.T("Select an attachment to see where it is."))}
 		return p.Render(th, w, h)
 	}
 	in := tui.Inner(w)
@@ -273,58 +282,59 @@ func (s *mediaScreen) detailPanel(m *uiModel, w, h int, focused bool) string {
 	if chat != it.Chat {
 		chat += " (" + it.Chat + ")"
 	}
-	field("chat", chat+" · "+or(it.Kind, "?"))
-	field("date", time.Unix(it.Time, 0).Format("2006-01-02 15:04"))
-	kind := a.Role
+	field(l.T("chat"), chat+" · "+or(kindName(l, it.Kind), "?"))
+	field(l.T("date"), time.Unix(it.Time, 0).Format("2006-01-02 15:04"))
+	kind := roleName(l, a.Role)
 	if a.Variant != "" {
-		kind += " · " + attachmentLabel(a, "")
+		kind += " · " + attachmentLabel(l, a, "")
 	}
-	field("kind", kind)
+	field(l.T("kind"), kind)
 	if a.Filename != "" {
-		field("file", a.Filename)
+		field(l.T("file"), a.Filename)
 	}
 	if a.Size > 0 {
-		field("size", humanSize(a.Size))
+		field(l.T("size"), humanSize(a.Size))
 	}
-	p.Lines = append(p.Lines, " "+th.MutedStyle().Render(tui.Fit("status", 9))+" "+th.Status(a.Status).Render(a.Status))
+	p.Lines = append(p.Lines, " "+th.MutedStyle().Render(tui.Fit(l.T("status"), 9))+" "+th.Status(a.Status).Render(mediaStatusName(l, a.Status)))
 	if a.RelPath != "" {
-		field("vault", a.RelPath)
+		field(l.T("vault"), a.RelPath)
 	}
 	if a.SourcePath != "" {
-		field("wechat", a.SourcePath)
+		field(l.T("upstream"), a.SourcePath)
 	}
 	if it.Text != "" {
-		field("message", oneLine(it.Text))
+		field(l.T("message"), oneLine(it.Text))
 	}
 	p.Lines = append(p.Lines, "")
 	if a.Status == vault.MediaStored && a.RelPath != "" {
-		p.Lines = append(p.Lines, " "+th.MutedStyle().Render("enter open · O reveal in Finder"))
+		p.Lines = append(p.Lines, " "+th.MutedStyle().Render(l.T("enter open · O reveal in Finder")))
 	} else {
-		for _, l := range strings.Split(ansi.Wrap(notStoredHint(a), max(10, in-2), ""), "\n") {
-			p.Lines = append(p.Lines, " "+th.WarnStyle().Render(l))
+		for _, t := range tui.Wrap(notStoredHint(l, a), max(10, in-2)) {
+			p.Lines = append(p.Lines, " "+th.WarnStyle().Render(t))
 		}
 	}
 	return p.Render(th, w, h)
 }
 
 func (s *mediaScreen) help(m *uiModel) []tui.Hint {
+	l := m.loc
 	if s.searching {
-		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}}
+		return []tui.Hint{{Text: l.T("enter keep"), Rank: 0}, {Text: l.T("esc clear"), Rank: 0}}
 	}
-	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "enter open", Rank: 0}, {Text: "O reveal", Rank: 2},
-		{Text: "f status", Rank: 1}, {Text: "t kind", Rank: 1}, {Text: "/ search", Rank: 2}, {Text: "tab pane", Rank: 4},
-		{Text: "M rescan", Rank: 3}, {Text: "q quit", Rank: 0}}
+	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open"), Rank: 0}, {Text: l.T("O reveal"), Rank: 2},
+		{Text: l.T("f status"), Rank: 1}, {Text: l.T("t kind"), Rank: 1}, {Text: l.T("/ search"), Rank: 2}, {Text: l.T("tab pane"), Rank: 4},
+		{Text: l.T("M rescan"), Rank: 3}, {Text: m.quitHint(), Rank: 0}}
 }
 
-func (s *mediaScreen) guide() tui.Section {
-	return tui.Section{Title: "Media", Keys: []tui.Key{
-		{Keys: "↑↓ j k", What: "move through attachments, newest first"},
-		{Keys: "f", What: "filter by status: all, stored, missing, pending"},
-		{Keys: "t", What: "filter by kind: all, image, video, file, voice"},
-		{Keys: "/", What: "search file names, message text and chat names (esc clears)"},
-		{Keys: "enter", What: "open in its app (narrow: show details first)"},
-		{Keys: "O", What: "reveal in Finder"},
-		{Keys: "tab / esc", What: "switch to / leave the detail pane"},
-		{Keys: "r", What: "reload"},
+func (s *mediaScreen) guide(l loc) tui.Section {
+	return tui.Section{Title: l.T("Media"), Keys: []tui.Key{
+		{Keys: "↑↓ j k", What: l.T("move through attachments, newest first")},
+		{Keys: "f", What: l.T("filter by status: all, stored, missing, pending")},
+		{Keys: "t", What: l.T("filter by kind: all, image, video, file, voice")},
+		{Keys: "/", What: l.T("search file names, message text and chat names (esc clears)")},
+		{Keys: "enter", What: l.T("open in its app (narrow: show details first)")},
+		{Keys: "O", What: l.T("reveal in Finder")},
+		{Keys: "tab / esc", What: l.T("switch to / leave the detail pane")},
+		{Keys: "r", What: l.T("reload")},
 	}}
 }

@@ -43,6 +43,40 @@ var minSteps = []int{0, 2, 5, 20}
 var kindShort = map[string]string{"direct": "dir", "group": "grp", "official": "off", "openim": "oim",
 	"other": "oth", "member": "g-o"}
 
+// kindName is a chat kind as the screen names it: the kind itself in
+// English, as the vault and the command line spell it.
+func kindName(l loc, k string) string {
+	if !l.zh() {
+		return k
+	}
+	switch k {
+	case "direct":
+		return l.T("direct")
+	case "group":
+		return l.T("group")
+	case "official":
+		return l.T("official")
+	case "openim":
+		return l.T("openim")
+	case "other":
+		return l.T("other")
+	case "member", "group-only":
+		return l.T("group-only")
+	}
+	return k
+}
+
+// kindShortName is kindName for a narrow pill row.
+func kindShortName(l loc, k string) string {
+	if !l.zh() {
+		return or(kindShort[k], k)
+	}
+	if k == "member" {
+		return l.T("g-o")
+	}
+	return kindName(l, k)
+}
+
 func newChatsFilter() kindFilter {
 	return kindFilter{key: vault.ViewChats, kinds: chatKinds, short: kindShort}
 }
@@ -54,11 +88,11 @@ func newContactsFilter() kindFilter {
 		labels: map[string]string{"member": "group-only"}, short: kindShort, hidden: true, defHidden: true}
 }
 
-func (f *kindFilter) label(k string) string {
-	if l, ok := f.labels[k]; ok {
-		return l
+func (f *kindFilter) label(l loc, k string) string {
+	if lb, ok := f.labels[k]; ok {
+		return kindName(l, lb)
 	}
-	return k
+	return kindName(l, k)
 }
 
 // pills is how many pills there are: the kinds, hidden and size.
@@ -81,34 +115,38 @@ func (f *kindFilter) active() bool {
 
 // summary names what the filter keeps, for the panel title: the kinds when
 // some are off, then hidden and size when they differ from the default.
-func (f *kindFilter) summary() string {
+func (f *kindFilter) summary(l loc) string {
 	var parts []string
 	if len(f.off) > 0 {
 		// Name the smaller side: "direct,group" or "no official,openim".
 		var on, off []string
 		for _, k := range f.kinds {
 			if f.off[k] {
-				off = append(off, f.label(k))
+				off = append(off, f.label(l, k))
 			} else {
-				on = append(on, f.label(k))
+				on = append(on, f.label(l, k))
 			}
 		}
 		switch {
 		case len(on) == 0:
-			parts = append(parts, "no kinds")
+			parts = append(parts, l.T("no kinds"))
 		case len(off) < len(on):
-			parts = append(parts, "no "+strings.Join(off, ","))
+			parts = append(parts, l.Tf("no %s", strings.Join(off, ",")))
 		default:
 			parts = append(parts, strings.Join(on, ","))
 		}
 	}
 	if f.hidden != f.defHidden {
-		parts = append(parts, map[bool]string{true: "+hidden", false: "no hidden"}[f.hidden])
+		if f.hidden {
+			parts = append(parts, l.T("+hidden"))
+		} else {
+			parts = append(parts, l.T("no hidden"))
+		}
 	}
 	if f.min > 0 {
-		parts = append(parts, fmt.Sprintf("≥%d msgs", f.min))
+		parts = append(parts, l.Tf("≥%d msgs", f.min))
 	}
-	return or(strings.Join(parts, " · "), "all")
+	return or(strings.Join(parts, " · "), l.T("all"))
 }
 
 // toggle flips pill i: a kind on or off, hidden rows shown or not, or the
@@ -189,6 +227,7 @@ func (f *kindFilter) loadedPref(p vault.ViewFilter, ok bool) {
 // handleKey handles a key while the pills have the keys. It reports whether the
 // filter changed, so the list is filtered again.
 func (f *kindFilter) handleKey(m *uiModel, k string) bool {
+	l := m.loc
 	n := f.pills()
 	switch k {
 	case "esc", "enter", "F", "q":
@@ -209,15 +248,15 @@ func (f *kindFilter) handleKey(m *uiModel, k string) bool {
 		return true
 	case "a":
 		f.reset()
-		m.setStatus("showing all; d saves it as the default", false)
+		m.setStatus(l.T("showing all; d saves it as the default"), false)
 		return true
 	case "u":
 		if f.hasSaved {
 			f.fromPref(f.saved)
-			m.setStatus("back to the saved default", false)
+			m.setStatus(l.T("back to the saved default"), false)
 		} else {
 			f.reset()
-			m.setStatus("no saved default: showing all", false)
+			m.setStatus(l.T("no saved default: showing all"), false)
 		}
 		return true
 	case "d":
@@ -227,14 +266,14 @@ func (f *kindFilter) handleKey(m *uiModel, k string) bool {
 			return false
 		}
 		f.saved, f.hasSaved = p, true
-		m.setStatus("saved as the default view: "+f.summary(), false)
+		m.setStatus(l.Tf("saved as the default view: %s", f.summary(l)), false)
 	}
 	return false
 }
 
 // click toggles the pill at x of the pill row, reporting whether one was hit.
-func (f *kindFilter) click(th tui.Theme, w, x int) bool {
-	_, hits := f.render(th, w, nil)
+func (f *kindFilter) click(l loc, th tui.Theme, w, x int) bool {
+	_, hits := f.render(l, th, w, nil)
 	for _, h := range hits {
 		if x >= h.X0 && x < h.X1 {
 			f.at = h.Tab
@@ -246,33 +285,41 @@ func (f *kindFilter) click(th tui.Theme, w, x int) bool {
 }
 
 // pillText is pill i's text, long or short.
-func (f *kindFilter) pillText(i int, short bool) string {
+func (f *kindFilter) pillText(l loc, i int, short bool) string {
 	mark := func(on bool) string { return map[bool]string{true: "●", false: "○"}[on] }
 	switch {
 	case i < len(f.kinds):
 		k := f.kinds[i]
-		l := f.label(k)
+		name := f.label(l, k)
 		if short {
-			l = or(f.short[k], l)
+			name = kindShortName(l, k)
 		}
-		return mark(!f.off[k]) + l
+		return mark(!f.off[k]) + name
 	case i == len(f.kinds):
-		return mark(f.hidden) + map[bool]string{false: "hidden", true: "hid"}[short]
+		if short {
+			return mark(f.hidden) + l.T("hid")
+		}
+		return mark(f.hidden) + l.T("hidden")
 	}
-	if f.min == 0 {
-		return map[bool]string{false: "any size", true: "any"}[short]
+	switch {
+	case f.min == 0 && short:
+		return l.T("any")
+	case f.min == 0:
+		return l.T("any size")
+	case short:
+		return fmt.Sprintf("≥%d", f.min)
 	}
-	return fmt.Sprintf("≥%d", f.min) + map[bool]string{false: " msgs", true: ""}[short]
+	return l.Tf("≥%d msgs", f.min)
 }
 
 // render draws the pills in w cells and says where each is, from x 0 of the
 // row; accent colours the shown kinds.
-func (f *kindFilter) render(th tui.Theme, w int, accent color.Color) (string, []tui.Hit) {
+func (f *kindFilter) render(l loc, th tui.Theme, w int, accent color.Color) (string, []tui.Hit) {
 	short := false
 	width := func() int {
 		n := 1
 		for i := range f.pills() {
-			n += ansi.StringWidth(f.pillText(i, short)) + 1
+			n += ansi.StringWidth(f.pillText(l, i, short)) + 1
 		}
 		return n
 	}
@@ -288,7 +335,7 @@ func (f *kindFilter) render(th tui.Theme, w int, accent color.Color) (string, []
 	b.WriteString(" ")
 	x := 1
 	for i := range f.pills() {
-		t := f.pillText(i, short)
+		t := f.pillText(l, i, short)
 		st := on
 		switch {
 		case f.focus && i == f.at:
@@ -304,15 +351,17 @@ func (f *kindFilter) render(th tui.Theme, w int, accent color.Color) (string, []
 }
 
 // help is the hints while the pills have the keys.
-func (f *kindFilter) help() []tui.Hint {
-	return []tui.Hint{{Text: "←→ move", Rank: 0}, {Text: "space toggle", Rank: 0}, {Text: "o only", Rank: 2},
-		{Text: "a all", Rank: 1}, {Text: "d save default", Rank: 1}, {Text: "u saved", Rank: 3}, {Text: "esc done", Rank: 0}}
+func (f *kindFilter) help(l loc) []tui.Hint {
+	return []tui.Hint{{Text: l.T("←→ move"), Rank: 0}, {Text: l.T("space toggle"), Rank: 0}, {Text: l.T("o only"), Rank: 2},
+		{Text: l.T("a all"), Rank: 1}, {Text: l.T("d save default"), Rank: 1}, {Text: l.T("u saved"), Rank: 3}, {Text: l.T("esc done"), Rank: 0}}
 }
 
 // filterGuide is the keyboard guide's lines for the pills.
-var filterGuide = []tui.Key{
-	{Keys: "F", What: "filter pills: ←→ move, space toggle, o only this kind"},
-	{Keys: "F then a / d / u", What: "show all / save as the default view / back to the saved default"},
+func filterGuide(l loc) []tui.Key {
+	return []tui.Key{
+		{Keys: "F", What: l.T("filter pills: ←→ move, space toggle, o only this kind")},
+		{Keys: l.T("F then a / d / u"), What: l.T("show all / save as the default view / back to the saved default")},
+	}
 }
 
 // queryTerms splits a search into lowercase words; every one must match.

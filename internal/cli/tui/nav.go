@@ -17,10 +17,28 @@ type Tab struct {
 // NavHeight is how many rows the navigation bar takes.
 const NavHeight = 3
 
-// Hit is a clickable span of one row: cells [X0, X1) are tab Tab.
+// Hit is a clickable span of one row: cells [X0, X1) are tab Tab, or one
+// of the bar's extras (HitLang, HitBadge).
 type Hit struct {
 	X0, X1 int
 	Tab    int
+}
+
+// The extras a Hit can name instead of a tab.
+const (
+	HitLang  = -1 // the language chip
+	HitBadge = -2 // the badge, as DEMO
+)
+
+// NavBar is what the navigation bar shows besides the tabs.
+type NavBar struct {
+	Brand, Version string
+	// Badge is a mode the user must never lose sight of, as DEMO: drawn
+	// after the brand on every layout that has room for anything.
+	Badge string
+	// Lang is the language chip at the right, as "L 中文": the first thing
+	// to go when the bar is short of room.
+	Lang string
 }
 
 // navLevel is one way of drawing the bar, from the fullest to the most
@@ -75,10 +93,13 @@ func navLayout(lv navLevel, brand, version string, tabs []Tab, active int) (head
 }
 
 // navWidth is the cells a layout takes after the left border.
-func navWidth(head string, chips []string, gap string) int {
+func navWidth(head, badge, lang string, chips []string, gap string) int {
 	n := 1 // the leading space
 	if head != "" {
 		n += ansi.StringWidth(head) + 2
+	}
+	if badge != "" {
+		n += ansi.StringWidth(badge) + 2 + 1
 	}
 	for i, c := range chips {
 		n += ansi.StringWidth(c)
@@ -86,23 +107,50 @@ func navWidth(head string, chips []string, gap string) int {
 			n += ansi.StringWidth(gap)
 		}
 	}
+	if lang != "" {
+		n += 1 + ansi.StringWidth(lang) + 2
+	}
 	return n
 }
 
-// Nav draws the navigation bar w cells wide: the brand, its version and the
-// tabs, the active one in its accent. It picks the fullest layout whose
-// measured width fits: dropping the version first, then the tabs' keys,
-// then the brand, and at last naming only the active tab, the others by
-// key. It returns where each tab is on the middle row.
+// Nav draws the navigation bar w cells wide with no badge or language chip;
+// see NavWith.
 func Nav(t Theme, brand, version string, tabs []Tab, active, w int) (string, []Hit) {
+	return NavWith(t, NavBar{Brand: brand, Version: version}, tabs, active, w)
+}
+
+// NavWith draws the navigation bar w cells wide: the brand, its version,
+// the badge and the tabs, the active one in its accent, and the language
+// chip at the right. It picks the fullest layout whose measured width fits,
+// trying each level first with the language chip and then without, so the
+// chip goes first, then the version, then the tabs' keys, then the brand,
+// and at last every tab name but the active one; the badge stays. It
+// returns where each tab and extra is on the middle row.
+func NavWith(t Theme, bar NavBar, tabs []Tab, active, w int) (string, []Hit) {
 	in := Inner(w)
-	var head, gap string
+	var head, gap, lang string
 	var chips []string
+	badge := bar.Badge
+	fit := false
+	langs := []string{""}
+	if bar.Lang != "" {
+		langs = []string{bar.Lang, ""}
+	}
 	for _, lv := range navLevels {
-		head, chips, gap = navLayout(lv, brand, version, tabs, active)
-		if navWidth(head, chips, gap) <= in {
+		for _, l := range langs {
+			head, chips, gap = navLayout(lv, bar.Brand, bar.Version, tabs, active)
+			lang = l
+			if navWidth(head, badge, lang, chips, gap) <= in {
+				fit = true
+				break
+			}
+		}
+		if fit {
 			break
 		}
+	}
+	if !fit && badge != "" && navWidth(head, "", "", chips, gap) <= in {
+		badge = "" // a bar too narrow for the badge and every tab key
 	}
 
 	var sb strings.Builder
@@ -111,12 +159,17 @@ func Nav(t Theme, brand, version string, tabs []Tab, active, w int) (string, []H
 		sb.WriteString(st.Render(s))
 		x += ansi.StringWidth(s)
 	}
+	var hits []Hit
 	put(" ", lipgloss.NewStyle())
 	if head != "" {
 		put(head, Fg(t.Brand).Bold(true))
 		put("  ", lipgloss.NewStyle())
 	}
-	var hits []Hit
+	if badge != "" && x+ansi.StringWidth(badge)+2 <= in+1 {
+		hits = append(hits, Hit{X0: x, X1: x + ansi.StringWidth(badge) + 2, Tab: HitBadge})
+		put(" "+badge+" ", lipgloss.NewStyle().Background(t.Warn).Foreground(chipText(t)).Bold(true))
+		put(" ", lipgloss.NewStyle())
+	}
 	for i, chip := range chips {
 		st := Fg(t.Muted)
 		if i == active {
@@ -129,6 +182,14 @@ func Nav(t Theme, brand, version string, tabs []Tab, active, w int) (string, []H
 		put(chip, st)
 		if i < len(chips)-1 && gap != "" && x < in+1 {
 			put(gap, lipgloss.NewStyle())
+		}
+	}
+	if lang != "" {
+		lw := ansi.StringWidth(lang) + 2
+		if pad := in + 1 - x - lw; pad >= 1 {
+			put(strings.Repeat(" ", pad), lipgloss.NewStyle())
+			hits = append(hits, Hit{X0: x, X1: x + lw, Tab: HitLang})
+			put(" "+lang+" ", Fg(t.Muted).Underline(true))
 		}
 	}
 	p := Panel{Lines: []string{sb.String()}}

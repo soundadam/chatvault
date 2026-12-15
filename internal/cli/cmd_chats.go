@@ -168,12 +168,22 @@ func (app *App) newShowCommand() *cobra.Command {
 // formatEntry is one message on one line, as "01-02 15:04  who: text",
 // followed by a badge per attachment drawn with style (nil: plain text).
 func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self string, style badgeStyle) string {
+	return formatEntryIn(nil, e, c, names, self, style)
+}
+
+// formatEntryIn is formatEntry in the interactive screen's language; nil
+// keeps the command line's words ("我", "[已撤回]"), which scripts read.
+func formatEntryIn(l *loc, e *vault.Entry, c *vault.Chat, names map[string]string, self string, style badgeStyle) string {
+	bl, me, recalled := loc{}, "我", " [已撤回]"
+	if l != nil {
+		bl, me, recalled = *l, l.T("me"), l.T(" [recalled]")
+	}
 	who := e.Sender
 	switch {
 	case e.Sender == "":
 		who = "?"
 	case e.Sender == self:
-		who = "我"
+		who = me
 	case e.Sender == c.Chat:
 		who = c.Name()
 	case names[e.Sender] != "":
@@ -184,11 +194,11 @@ func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self st
 	if e.Kind == "system" || e.Kind == "recall" {
 		return fmt.Sprintf("%s  · %s", t, text)
 	}
-	if b := attachmentBadges(e.Attachments, e.Text, style); b != "" {
+	if b := attachmentBadges(bl, e.Attachments, e.Text, style); b != "" {
 		text += " " + b
 	}
 	if e.Recalled {
-		text += " [已撤回]"
+		text += recalled
 	}
 	return fmt.Sprintf("%s  %s: %s", t, who, text)
 }

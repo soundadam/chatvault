@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
 	"github.com/soundadam/chatvault/internal/vault"
@@ -28,8 +27,9 @@ type loadedMsg struct {
 }
 
 func (m *uiModel) load() tea.Cmd {
-	v, ctx := m.v, m.ctx
-	probe := !m.onboardDismissed && !m.onboardProbed
+	v, ctx, lang := m.v, m.ctx, m.loc.code()
+	// A demo never looks at this machine's apps: it has its own sources.
+	probe := !m.onboardDismissed && !m.onboardProbed && m.demo == nil
 	return func() tea.Msg {
 		chats, err := v.Chats(ctx)
 		if err != nil {
@@ -46,7 +46,7 @@ func (m *uiModel) load() tea.Cmd {
 		}
 		msg := loadedMsg{chats: chats, sources: srcs, stats: st, setup: su, err: err, probed: probe && err == nil}
 		if msg.probed && len(chats) == 0 && st.Runs == 0 && len(srcs) == 0 {
-			msg.platforms = inspectPlatforms(ctx, v)
+			msg.platforms = inspectPlatforms(withUILang(ctx, lang), v)
 		}
 		if err == nil {
 			msg.history, msg.err = v.NameHistory(ctx)
@@ -89,7 +89,9 @@ func (m *uiModel) applyFilter() {
 		keep, keepSrc = c.Chat, c.SourceID
 	}
 	if m.selectID != "" {
-		keep, m.selectID = m.selectID, ""
+		// A chat named by id alone (a search jump, the tour) may be on
+		// another account than the one selected before.
+		keep, keepSrc, m.selectID = m.selectID, 0, ""
 	}
 	terms := queryTerms(m.filter.Value())
 	m.shown = m.shown[:0]
@@ -157,7 +159,7 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 			m.applyFilter()
 			return m.preview()
 		}
-		return tea.Quit
+		return m.quit()
 	case "up", "k":
 		m.cursor = max(0, m.cursor-1)
 	case "down", "j":
@@ -200,7 +202,7 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 	case "a", "f":
 		if c := m.selected(); c != nil {
 			m.editFor = map[string]string{"a": "alias", "f": "folder"}[msg.String()]
-			m.input.Prompt = m.editFor + ": "
+			m.input.Prompt = editLabel(m.loc, m.editFor) + ": "
 			// An empty alias starts from the upstream name, as in Contacts.
 			m.input.SetValue(map[string]string{"alias": or(c.Alias, c.ContactName), "folder": c.Folder}[m.editFor])
 			m.input.CursorEnd()
@@ -212,8 +214,10 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 			hide := !c.Hidden
 			if err := m.v.SetPref(m.ctx, c.SourceID, c.Chat, vault.Pref{Hidden: &hide}); err != nil {
 				m.setStatus(err.Error(), true)
+			} else if hide {
+				m.setStatus(m.loc.Tf("hidden: %s", c.Name()), false)
 			} else {
-				m.setStatus(map[bool]string{true: "hidden: ", false: "shown: "}[hide]+c.Name(), false)
+				m.setStatus(m.loc.Tf("shown: %s", c.Name()), false)
 			}
 			return m.load()
 		}
@@ -264,7 +268,7 @@ func (m *uiModel) updateEdit(msg tea.KeyPressMsg) tea.Cmd {
 		if err := m.v.SetPref(m.ctx, c.SourceID, c.Chat, p); err != nil {
 			m.setStatus(err.Error(), true)
 		} else {
-			m.setStatus(m.editFor+" saved for "+c.Chat+"; exports follow on the next sync", false)
+			m.setStatus(m.loc.Tf("%s saved for %s; exports follow on the next sync", editLabel(m.loc, m.editFor), c.Chat), false)
 		}
 		m.selectID = c.Chat
 		return m.load()
@@ -317,7 +321,7 @@ func (m *uiModel) chatsMouse(e mouseEvent) tea.Cmd {
 	}
 	m.mode = modeList
 	if e.y == 2 { // the filter pills
-		if m.view.click(m.theme, tui.Inner(sp.leftW), e.x-1) {
+		if m.view.click(m.loc, m.theme, tui.Inner(sp.leftW), e.x-1) {
 			m.applyFilter()
 		}
 		return m.preview()
@@ -346,13 +350,13 @@ func (m *uiModel) viewChats(w, h int) string {
 }
 
 func (m *uiModel) listPanel(w, h int, focused bool) string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	in := tui.Inner(w)
-	head := fmt.Sprintf("%d messages · %d chats", m.stats.Messages, m.stats.Chats)
+	head := l.Tf("%d messages · %d chats", m.stats.Messages, m.stats.Chats)
 	if m.stats.LastRun > 0 {
-		head += " · synced " + time.Unix(m.stats.LastRun, 0).Format("01-02 15:04")
+		head += l.Tf(" · synced %s", time.Unix(m.stats.LastRun, 0).Format("01-02 15:04"))
 	}
-	pills, _ := m.view.render(th, in, th.Accent(scrChats))
+	pills, _ := m.view.render(l, th, in, th.Accent(scrChats))
 	lines := []string{" " + tui.Fg(th.Text).Render(head), pills}
 	switch {
 	case m.mode == modeEdit:
@@ -360,8 +364,8 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 	case m.mode == modeFilter || m.filter.Value() != "":
 		lines = append(lines, " "+m.filter.View())
 	default:
-		line := fmt.Sprintf("%d shown", len(m.shown))
-		if ms := mediaSummary(m.stats); ms != "" {
+		line := l.Tf("%d shown", len(m.shown))
+		if ms := mediaSummary(l, m.stats); ms != "" {
 			line += " · " + ms
 		}
 		lines = append(lines, " "+th.MutedStyle().Render(line))
@@ -384,9 +388,9 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 			name = c.Folder + "/" + name
 		}
 		if c.Hidden {
-			name += " (hidden)"
+			name += l.T(" (hidden)")
 		}
-		right := fmt.Sprintf("%-8s %7d  %s ", c.Kind, c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
+		right := fmt.Sprintf("%s %7d  %s ", tui.Fit(kindName(l, c.Kind), 8), c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
 		if in < 46 { // narrow: leave out the kind, then the date
 			right = fmt.Sprintf("%7d  %s ", c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
 			if in < 34 {
@@ -399,7 +403,7 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 	if n := len(m.shown); n > rows {
 		info = fmt.Sprintf("%d/%d", m.cursor+1, n)
 	}
-	title := "Chats" + m.acct.title()
+	title := l.T("Chats") + m.acct.title(l)
 	if m.view.active() || m.filter.Value() != "" {
 		total := len(m.chats)
 		if m.acct.only != 0 {
@@ -411,16 +415,31 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 			}
 		}
 		// Say why rows are missing: Chats · direct,group · 312/907
-		title = fmt.Sprintf("%s · %s · %d/%d", title, m.view.summary(), len(m.shown), total)
+		title = fmt.Sprintf("%s · %s · %d/%d", title, m.view.summary(l), len(m.shown), total)
 	}
 	return tui.Panel{Title: title, Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrChats)}.Render(th, w, h)
 }
 
 // emptyLines say what to do when the vault has no chats yet, wrapped to w.
 func (m *uiModel) emptyLines(w int) []string {
-	text := "The vault is empty. " + m.setup.uiHint()
+	text := m.loc.T("The vault is empty.") + " " + m.setup.uiHint(m.loc)
 	if m.stats.Runs > 0 {
-		text = "No chats yet: the last sync found no messages. Press s to sync again, or run `chatvault check`."
+		text = m.loc.T("No chats yet: the last sync found no messages. Press s to sync again, or run `chatvault check`.")
 	}
-	return strings.Split(ansi.Wrap(text, max(10, w), ""), "\n")
+	return tui.Wrap(text, max(10, w))
+}
+
+// editLabel names what an edit prompt sets: "alias" or "folder".
+func editLabel(l loc, what string) string {
+	switch what {
+	case "alias":
+		return l.T("alias")
+	case "folder":
+		return l.T("folder")
+	case "tags":
+		return l.T("tags")
+	case "note":
+		return l.T("note")
+	}
+	return what
 }

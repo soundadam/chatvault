@@ -53,24 +53,38 @@ type storageCleanedMsg struct {
 	results []CleanResult
 }
 
-// storageGroups are the list's headings, in order, and the groups under
-// each.
-var storageGroups = []struct {
-	title  string
-	groups []string
-}{
-	{"Protected vault data", []string{StorageCore}},
-	{"Cache & working copies", []string{StorageCache, StorageWorking}},
-	{"Helper tools & temp files", []string{StorageTools}},
-	{"External outputs", []string{StorageOutputs}},
+// storageGroups are the list's groups under each heading, in order.
+var storageGroups = [][]string{
+	{StorageCore},
+	{StorageCache, StorageWorking},
+	{StorageTools},
+	{StorageOutputs},
 }
 
-func (s *storageScreen) name() string         { return "Storage" }
+// storageGroupTitle is heading i of storageGroups.
+func storageGroupTitle(l loc, i int) string {
+	switch i {
+	case 0:
+		return l.T("Protected vault data")
+	case 1:
+		return l.T("Cache & working copies")
+	case 2:
+		return l.T("Helper tools & temp files")
+	}
+	return l.T("External outputs")
+}
+
+func (s *storageScreen) name(l loc) string    { return l.T("Storage") }
 func (s *storageScreen) typing(*uiModel) bool { return false }
 
+// open measures the vault off the UI loop, its labels and explanations in
+// the screen's language (the helper tools' too, through withUILang). What
+// is shown stays until the new report comes, so a language switch does not
+// blank the panes; seq drops reports overtaken by later ones. A demo never
+// looks at helper tools outside its own folder.
 func (s *storageScreen) open(m *uiModel) tea.Cmd {
 	s.seq++
-	seq, v, ctx := s.seq, m.v, m.ctx
+	seq, v, ctx := s.seq, m.v, m.storageCtx()
 	return func() tea.Msg {
 		d := &storageData{}
 		var err error
@@ -116,7 +130,7 @@ func (s *storageScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 		s.order, s.cursor = s.order[:0], 0
 		for _, g := range storageGroups {
 			for i, e := range s.d.rep.Entries {
-				if !containsStr(g.groups, e.Group) {
+				if !containsStr(g, e.Group) {
 					continue
 				}
 				if e.ID == keep {
@@ -127,7 +141,7 @@ func (s *storageScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case storageCleanedMsg:
-		text, isErr := cleanStatus(r)
+		text, isErr := cleanStatus(m.loc, r)
 		m.setStatus(text, isErr)
 		return s.open(m), true
 	}
@@ -153,7 +167,7 @@ func (s *storageScreen) selected() *StorageEntry {
 // entryEmpty reports whether nothing is stored at e.
 func entryEmpty(e StorageEntry) bool { return e.Bytes == 0 && e.Files == 0 }
 
-// entryTag is an entry's status word in the list.
+// entryTag is an entry's status word in the list, as tagStyle takes it.
 func entryTag(e StorageEntry) string {
 	switch {
 	case e.Protected && e.Group == StorageOutputs:
@@ -166,6 +180,23 @@ func entryTag(e StorageEntry) string {
 		return "safe"
 	}
 	return "optional"
+}
+
+// tagName is a status word in the screen's language.
+func tagName(l loc, tag string) string {
+	switch tag {
+	case "output":
+		return l.T("output")
+	case "protected":
+		return l.T("protected")
+	case "auto-cleaned":
+		return l.T("auto-cleaned")
+	case "safe":
+		return l.T("safe")
+	case "optional":
+		return l.T("optional")
+	}
+	return tag
 }
 
 // tagStyle is the color of a status word.
@@ -184,21 +215,22 @@ func tagStyle(th tui.Theme, tag string) lipgloss.Style {
 // clean is d: the selected entry, unless it is protected or empty.
 func (s *storageScreen) clean(m *uiModel) tea.Cmd {
 	e := s.selected()
+	l := m.loc
 	switch {
 	case e == nil:
 		return nil
 	case m.syncing:
-		m.setStatus("clean: wait for the sync to finish", true)
+		m.setStatus(l.T("clean: wait for the sync to finish"), true)
 		return nil
 	case e.Protected:
-		m.setStatus(e.Label+" is protected and never deleted", false)
+		m.setStatus(l.Tf("%s is protected and never deleted", e.Label), false)
 		return nil
 	case !e.Cleanable || entryEmpty(*e):
-		m.setStatus(e.Label+" is already clean", false)
+		m.setStatus(l.Tf("%s is already clean", e.Label), false)
 		return nil
 	}
-	ctx, v, id, label := m.ctx, m.v, e.ID, e.Label
-	m.setStatus("cleaning "+label+"…", false)
+	ctx, v, id, label := m.storageCtx(), m.v, e.ID, e.Label
+	m.setStatus(l.Tf("cleaning %s…", label), false)
 	return func() tea.Msg {
 		r := cleanStorageByID(ctx, v, id)
 		r.Label = or(r.Label, label)
@@ -210,55 +242,56 @@ func (s *storageScreen) clean(m *uiModel) tea.Cmd {
 // sync working copies or helper tools kept for setup.
 func (s *storageScreen) cleanSafe(m *uiModel) tea.Cmd {
 	if m.syncing {
-		m.setStatus("clean: wait for the sync to finish", true)
+		m.setStatus(m.loc.T("clean: wait for the sync to finish"), true)
 		return nil
 	}
-	ctx, v := m.ctx, m.v
-	m.setStatus("cleaning safe redundant files…", false)
+	ctx, v := m.storageCtx(), m.v
+	m.setStatus(m.loc.T("cleaning safe redundant files…"), false)
 	return func() tea.Msg { return storageCleanedMsg{all: true, results: cleanAllSafeStorageEntries(ctx, v)} }
 }
 
 // keptNote is what the preview cache kept for export targets, and how to
 // drop it.
-func keptNote(kept int, targets []string) string {
-	return fmt.Sprintf("kept %d file%s linked by export targets %s — to drop them: `chatvault cache prune --all`, then `chatvault export run --rebuild`",
-		kept, plural(kept), strings.Join(targets, ", "))
+func keptNote(l loc, kept int, targets []string) string {
+	return l.Tn(kept, "kept %d file linked by export targets %s — to drop them: `chatvault cache prune --all`, then `chatvault export run --rebuild`",
+		"kept %d files linked by export targets %s — to drop them: `chatvault cache prune --all`, then `chatvault export run --rebuild`",
+		kept, strings.Join(targets, ", "))
 }
 
 // freed is "freed 2.0 KB in 1 file", or nothing to free.
-func freed(bytes int64, files int) string {
+func freed(l loc, bytes int64, files int) string {
 	if bytes == 0 && files == 0 {
-		return "nothing to free"
+		return l.T("nothing to free")
 	}
-	return fmt.Sprintf("freed %s in %d file%s", humanSize(bytes), files, plural(files))
+	return l.Tn(files, "freed %s in %d file", "freed %s in %d files", humanSize(bytes), files)
 }
 
 // cleanStatus is the status line after d or X.
-func cleanStatus(r storageCleanedMsg) (string, bool) {
+func cleanStatus(l loc, r storageCleanedMsg) (string, bool) {
 	if !r.all {
 		if len(r.results) == 0 {
-			return "nothing cleaned", false
+			return l.T("nothing cleaned"), false
 		}
 		c := r.results[0]
 		label := or(c.Label, c.ID)
 		if c.Err != nil {
-			s := "clean " + label + ": " + oneLine(c.Err.Error())
+			s := l.Tf("clean %s: %s", label, oneLine(c.Err.Error()))
 			if c.Bytes > 0 || c.Files > 0 {
-				s += " (" + freed(c.Bytes, c.Files) + " before that)"
+				s += l.Tf(" (%s before that)", freed(l, c.Bytes, c.Files))
 			}
 			return s, true
 		}
-		s := label + ": " + freed(c.Bytes, c.Files)
+		s := label + ": " + freed(l, c.Bytes, c.Files)
 		if c.Kept > 0 {
-			s += "; " + keptNote(c.Kept, c.Targets)
+			s += "; " + keptNote(l, c.Kept, c.Targets)
 		}
 		if c.Note != "" {
-			s += " (" + c.Note + ")"
+			s += l.Tf(" (%s)", c.Note)
 		}
 		return s, false
 	}
 	if len(r.results) == 0 {
-		return "safe cleanup: nothing to clean", false
+		return l.T("safe cleanup: nothing to clean"), false
 	}
 	var bytes int64
 	var files, kept int
@@ -279,15 +312,15 @@ func cleanStatus(r storageCleanedMsg) (string, bool) {
 			notes = append(notes, c.Note)
 		}
 	}
-	s := fmt.Sprintf("safe cleanup: %s across %d item%s", freed(bytes, files), len(r.results), plural(len(r.results)))
+	s := l.Tn(len(r.results), "safe cleanup: %s across %d item", "safe cleanup: %s across %d items", freed(l, bytes, files), len(r.results))
 	if kept > 0 {
-		s += "; " + keptNote(kept, targets)
+		s += "; " + keptNote(l, kept, targets)
 	}
 	if len(notes) > 0 {
-		s += " (" + strings.Join(notes, "; ") + ")"
+		s += l.Tf(" (%s)", strings.Join(notes, "; "))
 	}
 	if len(failed) > 0 {
-		return s + "; failed: " + strings.Join(failed, "; "), true
+		return s + l.Tf("; failed: %s", strings.Join(failed, "; ")), true
 	}
 	return s, false
 }
@@ -298,11 +331,14 @@ func (s *storageScreen) export(m *uiModel) tea.Cmd {
 	switch {
 	case s.d == nil:
 		return nil
+	case m.demo != nil:
+		m.setStatus(m.demoRefusal(m.loc.T("export")), true)
+		return nil
 	case len(s.d.exports) == 0:
-		m.setStatus("no export targets (optional): add one with `chatvault export add <name>`", false)
+		m.setStatus(m.loc.T("no export targets (optional): add one with `chatvault export add <name>`"), false)
 		return nil
 	case m.syncing:
-		m.setStatus("export: wait for the sync to finish", true)
+		m.setStatus(m.loc.T("export: wait for the sync to finish"), true)
 		return nil
 	}
 	return m.startExport()
@@ -336,7 +372,7 @@ func (s *storageScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	}
 	switch k.String() {
 	case "q", "esc":
-		return tea.Quit
+		return m.quit()
 	case "up", "k":
 		s.move(s.cursor - 1)
 	case "down", "j":
@@ -406,7 +442,7 @@ func (s *storageScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 // headings. rowAt maps lines to entries (-1 for the rest), and off is the
 // first line shown so the cursor stays in view in rows lines.
 func (s *storageScreen) listLines(m *uiModel, w, rows int) (lines []string, rowAt []int, off int) {
-	th, rep := m.theme, s.d.rep
+	th, rep, l := m.theme, s.d.rep, m.loc
 	muted := th.MutedStyle()
 	cur := 0
 	add := func(l string, row int) {
@@ -417,18 +453,18 @@ func (s *storageScreen) listLines(m *uiModel, w, rows int) (lines []string, rowA
 		}
 	}
 	sum := func(label, value string) { add(" "+muted.Render(tui.Fit(label, 13))+value, -1) }
-	sum("vault total", humanSize(rep.TotalVaultBytes))
-	sum("protected", humanSize(rep.CoreBytes))
-	sum("reclaimable", humanSize(rep.ReclaimableBytes)+muted.Render(" · ")+th.OKStyle().Render(humanSize(rep.SafeBytes)+" safe to clean"))
+	sum(l.T("vault total"), humanSize(rep.TotalVaultBytes))
+	sum(l.T("protected"), humanSize(rep.CoreBytes))
+	sum(l.T("reclaimable"), humanSize(rep.ReclaimableBytes)+muted.Render(" · ")+th.OKStyle().Render(l.Tf("%s safe to clean", humanSize(rep.SafeBytes))))
 	if rep.ToolsBytes > 0 {
-		sum("helper tools", humanSize(rep.ToolsBytes))
+		sum(l.T("helper tools"), humanSize(rep.ToolsBytes))
 	}
 	head := len(lines)
 	row := 0
-	for _, g := range storageGroups {
+	for gi, g := range storageGroups {
 		var idx []int
 		for _, i := range s.order[row:] {
-			if !containsStr(g.groups, rep.Entries[i].Group) {
+			if !containsStr(g, rep.Entries[i].Group) {
 				break
 			}
 			idx = append(idx, i)
@@ -437,15 +473,15 @@ func (s *storageScreen) listLines(m *uiModel, w, rows int) (lines []string, rowA
 			continue
 		}
 		add("", -1)
-		add(" "+th.Title(scrStorage).Render(g.title), -1)
+		add(" "+th.Title(scrStorage).Render(storageGroupTitle(l, gi)), -1)
 		for _, i := range idx {
 			e := rep.Entries[i]
-			size := "empty"
+			size := l.T("empty")
 			if !entryEmpty(e) {
 				size = humanSize(e.Bytes)
 			}
 			tag := entryTag(e)
-			right := fmt.Sprintf("%9s  %-13s", size, tag)
+			right := fmt.Sprintf("%9s  %s", size, tui.Fit(tagName(l, tag), 13))
 			if w < 46 {
 				right = size + " "
 			}
@@ -463,7 +499,7 @@ func (s *storageScreen) listLines(m *uiModel, w, rows int) (lines []string, rowA
 // detailLines are the right pane: the selected entry's card, then the vault
 // overview.
 func (s *storageScreen) detailLines(m *uiModel, w int) []string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	muted := th.MutedStyle()
 	var lines []string
 	if e := s.selected(); e != nil {
@@ -471,17 +507,17 @@ func (s *storageScreen) detailLines(m *uiModel, w int) []string {
 		if e.Path != "" {
 			lines = append(lines, " "+muted.Render(tui.Fit(e.Path, max(1, w-1))))
 		}
-		size := "empty"
+		size := l.T("empty")
 		if !entryEmpty(*e) {
-			size = fmt.Sprintf("%s in %d file%s", humanSize(e.Bytes), e.Files, plural(e.Files))
+			size = l.Tn(e.Files, "%s in %d file", "%s in %d files", humanSize(e.Bytes), e.Files)
 		}
-		lines = append(lines, " "+size+muted.Render(" · "+entryTag(*e)))
+		lines = append(lines, " "+size+muted.Render(" · "+tagName(l, entryTag(*e))))
 		if e.Summary != "" {
 			lines = append(lines, "")
 			lines = append(lines, wrapLines(e.Summary, w, " ", " ", lineStyle(th))...)
 		}
 		if e.AutoCleaned && entryEmpty(*e) {
-			lines = append(lines, "", " "+th.OKStyle().Bold(true).Render(tui.Fit("✓ auto-cleanup left zero residual files", max(1, w-1))))
+			lines = append(lines, "", " "+th.OKStyle().Bold(true).Render(tui.Fit(l.T("✓ auto-cleanup left zero residual files"), max(1, w-1))))
 		}
 		if e.Impact != "" {
 			lines = append(lines, "")
@@ -490,11 +526,11 @@ func (s *storageScreen) detailLines(m *uiModel, w int) []string {
 		lines = append(lines, "")
 		switch {
 		case e.Protected:
-			lines = append(lines, " "+tui.Fg(th.Accent(scrStorage)).Render("protected · never deleted"))
+			lines = append(lines, " "+tui.Fg(th.Accent(scrStorage)).Render(l.T("protected · never deleted")))
 		case e.Cleanable && !entryEmpty(*e):
-			lines = append(lines, " "+th.WarnStyle().Render("d clean this item"))
+			lines = append(lines, " "+th.WarnStyle().Render(l.T("d clean this item")))
 		default:
-			lines = append(lines, " "+th.OKStyle().Render("already clean"))
+			lines = append(lines, " "+th.OKStyle().Render(l.T("already clean")))
 		}
 		lines = append(lines, " "+tui.Fg(th.Faint).Render(strings.Repeat("─", max(1, w-2))))
 	}
@@ -504,148 +540,152 @@ func (s *storageScreen) detailLines(m *uiModel, w int) []string {
 // overviewLines are the vault at a glance: totals, messages by kind,
 // media, exports, backups and recent syncs.
 func (s *storageScreen) overviewLines(m *uiModel, w int) []string {
-	th, st := m.theme, s.d.stats
+	th, st, l := m.theme, s.d.stats, m.loc
 	head := th.Title(scrStorage)
 	muted := th.MutedStyle()
 	when := func(t int64) string {
 		if t == 0 {
-			return "never"
+			return l.T("never")
 		}
 		return time.Unix(t, 0).Format("01-02 15:04")
 	}
 	wrapped := func(text string) []string { return wrapLines(text, w-1, " ", " ", muted) }
-	last := "never synced: press s"
+	last := l.T("never synced: press s")
 	if st.LastRun > 0 {
-		last = fmt.Sprintf("last sync %s · %d runs · %d revisions", time.Unix(st.LastRun, 0).Format("2006-01-02 15:04"), st.Runs, st.Revisions)
+		last = l.Tf("last sync %s · %d runs · %d revisions", time.Unix(st.LastRun, 0).Format("2006-01-02 15:04"), st.Runs, st.Revisions)
 	}
 	lines := []string{
-		" " + head.Render("Vault overview"),
-		" " + fmt.Sprintf("%d messages · %d chats · %d contacts", st.Messages, st.Chats, st.Contacts),
+		" " + head.Render(l.T("Vault overview")),
+		" " + l.Tf("%d messages · %d chats · %d contacts", st.Messages, st.Chats, st.Contacts),
 		" " + muted.Render(last),
 	}
 	barW := min(20, max(6, w-36))
 	bar := func(label string, n, total int, c color.Color, tail string) string {
 		return " " + tui.Fit(label, 9) + tui.Bar(th, n, total, barW, c) + " " + tail
 	}
-	lines = append(lines, "", " "+head.Render("Messages by kind"))
+	lines = append(lines, "", " "+head.Render(l.T("Messages by kind")))
 	if len(s.d.kinds) == 0 {
-		lines = append(lines, " "+muted.Render("no messages yet"))
+		lines = append(lines, " "+muted.Render(l.T("no messages yet")))
 	}
 	for _, k := range s.d.kinds {
-		lines = append(lines, bar(k.Kind, k.Messages, st.Messages, th.Accent(scrChats), fmt.Sprintf("%d · %d chats", k.Messages, k.Chats)))
+		lines = append(lines, bar(kindName(l, k.Kind), k.Messages, st.Messages, th.Accent(scrChats), l.Tf("%d · %d chats", k.Messages, k.Chats)))
 	}
 	total := st.MediaStored + st.MediaPending + st.MediaMissing
-	lines = append(lines, "", " "+head.Render("Media"))
+	lines = append(lines, "", " "+head.Render(l.T("Media")))
 	if total == 0 {
-		lines = append(lines, " "+muted.Render("no attachments yet"))
+		lines = append(lines, " "+muted.Render(l.T("no attachments yet")))
 	} else {
 		lines = append(lines,
-			bar("stored", st.MediaStored, total, th.OK, fmt.Sprintf("%d (%s)", st.MediaStored, humanSize(st.MediaBytes))),
-			bar("pending", st.MediaPending, total, th.Pending, fmt.Sprint(st.MediaPending)),
-			bar("missing", st.MediaMissing, total, th.Warn, fmt.Sprint(st.MediaMissing)))
+			bar(l.T("stored"), st.MediaStored, total, th.OK, fmt.Sprintf("%d (%s)", st.MediaStored, humanSize(st.MediaBytes))),
+			bar(l.T("pending"), st.MediaPending, total, th.Pending, fmt.Sprint(st.MediaPending)),
+			bar(l.T("missing"), st.MediaMissing, total, th.Warn, fmt.Sprint(st.MediaMissing)))
 		for _, r := range s.d.roles {
 			n := r.Stored + r.Pending + r.Missing
-			lines = append(lines, bar(r.Role, r.Stored, n, th.Accent(scrMedia), fmt.Sprintf("%d/%d stored", r.Stored, n)))
+			lines = append(lines, bar(roleName(l, r.Role), r.Stored, n, th.Accent(scrMedia), l.Tf("%d/%d stored", r.Stored, n)))
 		}
 	}
 
-	lines = append(lines, "", " "+head.Render("Exports"))
+	lines = append(lines, "", " "+head.Render(l.T("Exports")))
 	if len(s.d.exports) == 0 {
-		lines = append(lines, wrapped("None, and none needed: exports are optional. "+
-			"This screen and MCP clients read the vault directly.")...)
-		lines = append(lines, wrapped("For Markdown or JSONL files as well: chatvault export add <name>")...)
+		lines = append(lines, wrapped(l.T("None, and none needed: exports are optional. This screen and MCP clients read the vault directly."))...)
+		lines = append(lines, wrapped(l.T("For Markdown or JSONL files as well: chatvault export add <name>"))...)
 	}
 	for _, t := range s.d.exports {
 		mode := or(t.Config.MediaMode, "relative")
-		lines = append(lines, " "+tui.Fit(t.Name, 10)+" "+t.Config.Format+" · media "+mode+" · "+muted.Render(when(t.Updated)),
+		lines = append(lines, " "+tui.Fit(t.Name, 10)+" "+t.Config.Format+" · "+l.Tf("media %s", mode)+" · "+muted.Render(when(t.Updated)),
 			"   "+muted.Render(tui.Fit(tilde(t.Dir), max(1, w-4))))
 	}
 	if len(s.d.exports) > 0 {
-		lines = append(lines, " "+th.OKStyle().Render("e export now"))
+		lines = append(lines, " "+th.OKStyle().Render(l.T("e export now")))
 	}
-	lines = append(lines, "", " "+head.Render("Backups"))
+	lines = append(lines, "", " "+head.Render(l.T("Backups")))
 	if len(s.d.backups) == 0 {
-		lines = append(lines, " "+muted.Render("none: chatvault backup add"))
+		lines = append(lines, " "+muted.Render(l.T("none: chatvault backup add")))
 	}
 	for _, b := range s.d.backups {
-		what := "plain"
+		what := l.T("plain")
 		if b.Encrypted() {
-			what = "encrypted"
+			what = l.T("encrypted")
 		}
 		if b.Config.IncludeMedia {
-			what += " + media"
+			what += l.T(" + media")
 		}
 		lines = append(lines, " "+tui.Fit(b.Name, 10)+" "+what+" · "+muted.Render(when(b.Updated)),
 			"   "+muted.Render(tui.Fit(tilde(b.Dir), max(1, w-4))))
 	}
-	lines = append(lines, "", " "+head.Render("Recent syncs"))
+	lines = append(lines, "", " "+head.Render(l.T("Recent syncs")))
 	if len(s.d.runs) == 0 {
-		lines = append(lines, " "+muted.Render("none yet"))
+		lines = append(lines, " "+muted.Render(l.T("none yet")))
 	}
 	for _, r := range s.d.runs {
-		took := "unfinished"
+		took := l.T("unfinished")
 		if r.Finished > 0 {
 			took = (time.Duration(r.Finished-r.Started) * time.Second).String()
 		}
 		lines = append(lines, " "+time.Unix(r.Started, 0).Format("01-02 15:04")+"  "+
-			fmt.Sprintf("+%d new · %d revised", r.Added, r.Revised)+" · "+muted.Render(took))
+			l.Tf("+%d new · %d revised", r.Added, r.Revised)+" · "+muted.Render(took))
 	}
-	return append(append(lines, ""), wrapped("s sync now · M rescan media · r refresh")...)
+	return append(append(lines, ""), wrapped(l.T("s sync now · M rescan media · r refresh"))...)
 }
 
 func (s *storageScreen) view(m *uiModel, w, h int) string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	acc := th.Accent(scrStorage)
 	rows := tui.InnerRows(h)
+	title := l.T("Storage")
+	if m.demo != nil {
+		title = l.T("Storage · demo folder")
+	}
 	if s.d == nil {
-		line := th.MutedStyle().Render("measuring…")
+		line := th.MutedStyle().Render(l.T("measuring…"))
 		if s.err != nil {
 			line = th.ErrStyle().Render(s.err.Error())
 		}
-		return tui.Panel{Title: "Storage", Lines: []string{" " + line}, Focused: true, Accent: acc}.Render(th, w, h)
+		return tui.Panel{Title: title, Lines: []string{" " + line}, Focused: true, Accent: acc}.Render(th, w, h)
 	}
 	sp := splitBody(w, 40, 56)
 	if !sp.wide && s.detail {
 		lines := s.detailLines(m, tui.Inner(w))
 		s.scroll = min(s.scroll, max(0, len(lines)-rows))
-		return tui.Panel{Title: "Details & vault overview", Info: "esc back", Lines: lines[s.scroll:], Focused: true, Accent: acc}.Render(th, w, h)
+		return tui.Panel{Title: l.T("Details & vault overview"), Info: l.T("esc back"), Lines: lines[s.scroll:], Focused: true, Accent: acc}.Render(th, w, h)
 	}
 	list, _, off := s.listLines(m, tui.Inner(sp.leftW), rows)
-	left := tui.Panel{Title: "Storage", Info: humanSize(s.d.rep.TotalVaultBytes), Lines: list[off:], Focused: true, Accent: acc}.Render(th, sp.leftW, h)
+	left := tui.Panel{Title: title, Info: humanSize(s.d.rep.TotalVaultBytes), Lines: list[off:], Focused: true, Accent: acc}.Render(th, sp.leftW, h)
 	if !sp.wide {
 		return left
 	}
 	lines := s.detailLines(m, tui.Inner(sp.right))
 	s.scroll = min(s.scroll, max(0, len(lines)-rows))
-	return joinPanes(left, tui.Panel{Title: "Details & vault overview", Lines: lines[s.scroll:], Accent: acc}.Render(th, sp.right, h))
+	return joinPanes(left, tui.Panel{Title: l.T("Details & vault overview"), Lines: lines[s.scroll:], Accent: acc}.Render(th, sp.right, h))
 }
 
 func (s *storageScreen) help(m *uiModel) []tui.Hint {
+	l := m.loc
 	if s.detail && !storageSplit(m).wide {
-		return []tui.Hint{{Text: "↑↓ scroll", Rank: 0}, {Text: "esc back", Rank: 0}, {Text: "d clean", Rank: 1}}
+		return []tui.Hint{{Text: l.T("↑↓ scroll"), Rank: 0}, {Text: l.T("esc back"), Rank: 0}, {Text: l.T("d clean"), Rank: 1}}
 	}
-	h := []tui.Hint{{Text: "↑↓ move", Rank: 0}}
+	h := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}}
 	if !storageSplit(m).wide {
-		h = append(h, tui.Hint{Text: "enter details", Rank: 0})
+		h = append(h, tui.Hint{Text: l.T("enter details"), Rank: 0})
 	}
 	if e := s.selected(); e != nil && !e.Protected && e.Cleanable && !entryEmpty(*e) {
-		h = append(h, tui.Hint{Text: "d clean", Rank: 0})
+		h = append(h, tui.Hint{Text: l.T("d clean"), Rank: 0})
 	}
-	h = append(h, tui.Hint{Text: "X clean safe", Rank: 1})
+	h = append(h, tui.Hint{Text: l.T("X clean safe"), Rank: 1})
 	if s.d != nil && len(s.d.exports) > 0 {
-		h = append(h, tui.Hint{Text: "e export", Rank: 2})
+		h = append(h, tui.Hint{Text: l.T("e export"), Rank: 2})
 	}
-	return append(h, tui.Hint{Text: m.acct.syncHint(), Rank: 2}, tui.Hint{Text: "r refresh", Rank: 3}, tui.Hint{Text: "q quit", Rank: 0})
+	return append(h, tui.Hint{Text: m.acct.syncHint(l), Rank: 2}, tui.Hint{Text: l.T("r refresh"), Rank: 3}, tui.Hint{Text: m.quitHint(), Rank: 0})
 }
 
-func (s *storageScreen) guide() tui.Section {
-	return tui.Section{Title: "Storage", Keys: []tui.Key{
-		{Keys: "↑↓ j k g G", What: "move through the storage areas (or click one; the wheel moves too)"},
-		{Keys: "enter", What: "narrow: show the details and vault overview (esc back)"},
-		{Keys: "d / x", What: "clean the selected area; protected data (vault.sqlite, media/, outputs) is never deleted"},
-		{Keys: "X", What: "clean every safe redundant file: unused cache, leftover snapshots, residual helper copies"},
-		{Keys: "e", What: "bring the export targets up to date (exports are optional)"},
-		{Keys: "pgup pgdn", What: "scroll the details"},
-		{Keys: "r", What: "measure again"},
+func (s *storageScreen) guide(l loc) tui.Section {
+	return tui.Section{Title: l.T("Storage"), Keys: []tui.Key{
+		{Keys: "↑↓ j k g G", What: l.T("move through the storage areas (or click one; the wheel moves too)")},
+		{Keys: "enter", What: l.T("narrow: show the details and vault overview (esc back)")},
+		{Keys: "d / x", What: l.T("clean the selected area; protected data (vault.sqlite, media/, outputs) is never deleted")},
+		{Keys: "X", What: l.T("clean every safe redundant file: unused cache, leftover snapshots, residual helper copies")},
+		{Keys: "e", What: l.T("bring the export targets up to date (exports are optional)")},
+		{Keys: "pgup pgdn", What: l.T("scroll the details")},
+		{Keys: "r", What: l.T("measure again")},
 	}}
 }

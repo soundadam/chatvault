@@ -335,7 +335,7 @@ func TestCleanStatus(t *testing.T) {
 		{storageCleanedMsg{all: true, results: []CleanResult{{Label: "A", Bytes: 1024, Files: 1}, {Label: "B", Bytes: 1024, Files: 2, Err: errors.New("denied")}}},
 			"safe cleanup: freed 2.0 KB in 3 files across 2 items; failed: B: denied", true},
 	} {
-		got, isErr := cleanStatus(c.msg)
+		got, isErr := cleanStatus(loc{}, c.msg)
 		if got != c.want || isErr != c.isErr {
 			t.Errorf("cleanStatus(%+v) = %q, %v; want %q, %v", c.msg, got, isErr, c.want, c.isErr)
 		}

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +55,7 @@ func (m *uiModel) loadMonth(c vault.Chat, i int, at monthAt) tea.Cmd {
 // loadMonthHit is loadMonth; given a search hit, it loads the hit's month
 // instead and shows it from the hit's message.
 func (m *uiModel) loadMonthHit(c vault.Chat, i int, at monthAt, hit *vault.SearchHit) tea.Cmd {
-	v, ctx, th := m.v, m.ctx, m.theme
+	v, ctx, th, l := m.v, m.ctx, m.theme, m.loc
 	badge := func(b string, stored bool) string {
 		b = strings.ReplaceAll(b, " ", " ") // so a badge wraps whole
 		if stored {
@@ -98,7 +97,7 @@ func (m *uiModel) loadMonthHit(c vault.Chat, i int, at monthAt, hit *vault.Searc
 		var marks []attMark
 		day, hitLine := "", 0
 		err = v.EntriesWithMedia(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
-			if d := time.Unix(e.Time, 0).Format("2006-01-02 Mon"); d != day {
+			if d := dayHeading(l, time.Unix(e.Time, 0)); d != day {
 				day = d
 				lines = append(lines, "", th.MutedStyle().Render("── "+d+" ──"))
 			}
@@ -108,7 +107,7 @@ func (m *uiModel) loadMonthHit(c vault.Chat, i int, at monthAt, hit *vault.Searc
 			if hit != nil && e.ID == hit.MessageID {
 				hitLine = len(lines) + 1
 			}
-			lines = append(lines, formatEntry(e, &c, names, src.Self, badge)[6:])
+			lines = append(lines, formatEntryIn(&l, e, &c, names, src.Self, badge)[6:])
 			return nil
 		})
 		return monthMsg{source: c.SourceID, chat: c.Chat, months: months, month: i, lines: lines, files: files, marks: marks, at: at, hit: hitLine, err: err}
@@ -151,13 +150,13 @@ func (m *uiModel) monthLoaded(msg monthMsg) {
 func (m *uiModel) revealed(msg revealMsg) {
 	switch {
 	case msg.err != nil && msg.path != "":
-		m.setStatus("could not open "+tilde(msg.path)+": "+msg.err.Error(), true)
+		m.setStatus(m.loc.Tf("could not open %s: %s", tilde(msg.path), msg.err.Error()), true)
 	case msg.err != nil:
 		m.setStatus(msg.err.Error(), true)
 	case msg.opened:
-		m.setStatus("opened: "+tilde(msg.path), false)
+		m.setStatus(m.loc.Tf("opened: %s", tilde(msg.path)), false)
 	default:
-		m.setStatus("shown: "+tilde(msg.path), false)
+		m.setStatus(m.loc.Tf("shown: %s", tilde(msg.path)), false)
 	}
 }
 
@@ -197,7 +196,7 @@ var revealPath = func(p string) error {
 // reveal shows c's export file for month (empty: the latest) in the file
 // browser.
 func (m *uiModel) reveal(c vault.Chat, month string) tea.Cmd {
-	v, ctx := m.v, m.ctx
+	v, ctx, l := m.v, m.ctx, m.loc
 	return func() tea.Msg {
 		files, err := export.ChatFiles(ctx, v, c.SourceID, c.Chat)
 		if err != nil {
@@ -205,10 +204,22 @@ func (m *uiModel) reveal(c vault.Chat, month string) tea.Cmd {
 		}
 		f, _, ok := exportFile(files, month)
 		if !ok {
-			return revealMsg{err: errors.New("no export file for " + c.Name() + " yet: press s to sync, which writes the exports")}
+			if m.demo != nil {
+				return revealMsg{err: errors.New(l.T("the demo has no export targets, so no export files: set up exports on your own vault"))}
+			}
+			return revealMsg{err: errors.New(l.Tf("no export file for %s yet: press s to sync, which writes the exports", c.Name()))}
 		}
 		return revealMsg{path: f.Path, err: revealPath(f.Path)}
 	}
+}
+
+// dayHeading is a day in the reader, as "2026-03-02 Mon" or
+// "2026-03-02 周一".
+func dayHeading(l loc, t time.Time) string {
+	if l.zh() {
+		return t.Format("2006-01-02") + " " + []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}[t.Weekday()]
+	}
+	return t.Format("2006-01-02 Mon")
 }
 
 // tilde shortens a path under the home directory to ~/...
@@ -318,8 +329,12 @@ func wrapRows(l string, w int) []string {
 		return []string{ansi.Truncate(l, w, "…")}
 	}
 	head, body := ansi.Cut(l, 0, indent), ansi.Cut(l, indent, n)
-	out := strings.Split(ansi.Wrap(body, w-indent, ""), "\n")
-	if ansi.StringWidth(out[0]) < (w-indent)/2 {
+	var out []string
+	if ansi.Strip(body) == body {
+		// Plain text, as most messages are: tui.Wrap keeps English words
+		// whole and never starts a row with "，" or "。".
+		out = tui.Wrap(body, w-indent)
+	} else if out = strings.Split(ansi.Wrap(body, w-indent, ""), "\n"); ansi.StringWidth(out[0]) < (w-indent)/2 {
 		// A long run with no spaces, as Chinese text is, went whole onto
 		// the next row: break it where the row ends instead.
 		out = strings.Split(ansi.Hardwrap(body, w-indent, true), "\n")
@@ -336,11 +351,11 @@ func wrapRows(l string, w int) []string {
 
 // readerPanel is the chat's month, or a hint when no chat is shown.
 func (m *uiModel) readerPanel(w, h int, focused bool) string {
-	th := m.theme
-	p := tui.Panel{Title: "Reader", Focused: focused, Accent: th.Accent(scrChats)}
+	th, l := m.theme, m.loc
+	p := tui.Panel{Title: l.T("Reader"), Focused: focused, Accent: th.Accent(scrChats)}
 	c := m.chat
 	if c == nil {
-		p.Lines = []string{"", " " + th.MutedStyle().Render("Select a chat to read it here.")}
+		p.Lines = []string{"", " " + th.MutedStyle().Render(l.T("Select a chat to read it here."))}
 		return p.Render(th, w, h)
 	}
 	p.Title = c.Name()
@@ -349,9 +364,9 @@ func (m *uiModel) readerPanel(w, h int, focused bool) string {
 	}
 	if len(m.months) > 0 {
 		mc := m.months[m.month]
-		p.Info = fmt.Sprintf("%s (%d) · month %d/%d", mc.Month.Format("2006-01"), mc.Count, m.month+1, len(m.months))
+		p.Info = l.Tf("%s (%d) · month %d/%d", mc.Month.Format("2006-01"), mc.Count, m.month+1, len(m.months))
 		if n := len(m.marks); n > 0 {
-			p.Info += fmt.Sprintf(" · %d with media", n)
+			p.Info += l.Tf(" · %d with media", n)
 		}
 	}
 	in := tui.Inner(w)
@@ -374,7 +389,7 @@ func (m *uiModel) readerPanel(w, h int, focused bool) string {
 		p.Lines = append(p.Lines, row)
 	}
 	if m.lines == nil {
-		p.Lines = append(p.Lines, " "+th.MutedStyle().Render("loading…"))
+		p.Lines = append(p.Lines, " "+th.MutedStyle().Render(l.T("loading…")))
 	}
 	return p.Render(th, w, h)
 }
@@ -387,11 +402,14 @@ func (m *uiModel) fileLine(w int) string {
 	}
 	f, others, ok := exportFile(m.files, m.months[m.month].Month.Format("2006-01"))
 	if !ok {
-		return ansi.Truncate("not exported yet: sync writes the exports", w, "…")
+		if m.demo != nil {
+			return ansi.Truncate(m.loc.T("demo: no export targets"), w, "…")
+		}
+		return ansi.Truncate(m.loc.T("not exported yet: sync writes the exports"), w, "…")
 	}
 	tail := ""
 	if len(others) > 0 {
-		tail = " (also " + strings.Join(others, ", ") + ")"
+		tail = m.loc.Tf(" (also %s)", strings.Join(others, ", "))
 	}
 	p := tilde(f.Path)
 	if over := ansi.StringWidth(p) + ansi.StringWidth(tail) - w; over > 0 {

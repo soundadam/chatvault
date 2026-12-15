@@ -125,7 +125,7 @@ func TestAttachmentLabels(t *testing.T) {
 		{vault.Attachment{Role: "image", Variant: "thumb", Status: vault.MediaPending}, "[图片]", "[thumb · pending]"},
 		{vault.Attachment{Role: "file", Filename: strings.Repeat("长", 30) + ".pdf", Status: vault.MediaMissing}, "", "[" + strings.Repeat("长", 13) + "….pdf · missing]"},
 	} {
-		if got := attachmentBadges([]vault.Attachment{c.a}, c.text, nil); got != c.want {
+		if got := attachmentBadges(loc{}, []vault.Attachment{c.a}, c.text, nil); got != c.want {
 			t.Errorf("badge for %+v = %q, want %q", c.a, got, c.want)
 		}
 	}
@@ -309,7 +309,7 @@ func TestSyncProgressAndSummary(t *testing.T) {
 		{pipeline.Event{Stage: pipeline.StageBackup, Item: "nas", Done: 3, Total: 12}, "backup 3/12 MB (25%) · nas"},
 		{pipeline.Event{Stage: pipeline.StageParse}, "parse"},
 	} {
-		if got := progressLine(c.e); got != c.want {
+		if got := progressLine(loc{}, c.e); got != c.want {
 			t.Errorf("progressLine(%+v) = %q, want %q", c.e, got, c.want)
 		}
 	}

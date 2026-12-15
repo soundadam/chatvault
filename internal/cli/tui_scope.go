@@ -48,7 +48,7 @@ type scopeLoadedMsg struct {
 	err      error
 }
 
-func (s *scopeScreen) name() string            { return "Scope" }
+func (s *scopeScreen) name(l loc) string       { return l.T("Scope") }
 func (s *scopeScreen) typing(*uiModel) bool    { return s.typingQ }
 func (s *scopeScreen) open(m *uiModel) tea.Cmd { return s.reload(m) }
 
@@ -111,7 +111,7 @@ func (s *scopeScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 	}
 	switch {
 	case r.err != nil:
-		m.setStatus("scope: "+r.err.Error(), true)
+		m.setStatus(m.loc.Tf("scope: %s", r.err.Error()), true)
 	case r.note != "":
 		m.setStatus(r.note, false)
 	}
@@ -178,12 +178,17 @@ func (s *scopeScreen) mark(m *uiModel, mark string) tea.Cmd {
 		return nil
 	}
 	s.picked = nil
-	verb := map[string]string{vault.MarkInclude: "included", vault.MarkExclude: "excluded", "": "cleared"}[mark]
+	l := m.loc
+	did := map[string]string{
+		vault.MarkInclude: l.Tn(len(ids), "included %d chat", "included %d chats", len(ids)),
+		vault.MarkExclude: l.Tn(len(ids), "excluded %d chat", "excluded %d chats", len(ids)),
+		"":                l.Tn(len(ids), "cleared %d chat", "cleared %d chats", len(ids)),
+	}[mark]
 	return s.change(m, func(ctx context.Context, v *vault.Vault, src vault.Source) (string, error) {
 		if err := v.MarkChats(ctx, src.ID, mark, ids); err != nil {
 			return "", err
 		}
-		return scopeNote(ctx, v, src, fmt.Sprintf("%s %d chat%s", verb, len(ids), plural(len(ids))), ids)
+		return scopeNote(l, ctx, v, src, did, ids)
 	})
 }
 
@@ -196,17 +201,18 @@ func (s *scopeScreen) toggleMode(m *uiModel) tea.Cmd {
 	if s.mode() == vault.ScopeSelected {
 		mode = vault.ScopeAll
 	}
+	l := m.loc
 	return s.change(m, func(ctx context.Context, v *vault.Vault, src vault.Source) (string, error) {
 		if err := v.SetScopeMode(ctx, src.ID, mode); err != nil {
 			return "", err
 		}
-		return scopeNote(ctx, v, src, "mode "+mode, nil)
+		return scopeNote(l, ctx, v, src, l.Tf("mode %s", scopeModeName(l, mode)), nil)
 	})
 }
 
 // scopeNote is what a change did and means for the next sync: messages kept
 // of chats now out of scope, a backfill to come.
-func scopeNote(ctx context.Context, v *vault.Vault, src vault.Source, did string, ids []string) (string, error) {
+func scopeNote(l loc, ctx context.Context, v *vault.Vault, src vault.Source, did string, ids []string) (string, error) {
 	chats, err := v.ScopeChats(ctx, src.ID)
 	if err != nil {
 		return "", err
@@ -222,12 +228,14 @@ func scopeNote(ctx context.Context, v *vault.Vault, src vault.Source, did string
 		}
 	}
 	if kept > 0 {
-		did += fmt.Sprintf("; the vault keeps the %d message%s it has of them (append-only)", kept, plural(kept))
+		did += l.Tn(kept, "; the vault keeps the %d message it has of them (append-only)",
+			"; the vault keeps the %d messages it has of them (append-only)", kept)
 	}
 	if n, err := v.PendingBackfill(ctx, src.ID); err != nil {
 		return "", err
 	} else if n > 0 {
-		did += fmt.Sprintf("; the next sync reads the account again to backfill %d chat%s", n, plural(n))
+		did += l.Tn(n, "; the next sync reads the account again to backfill %d chat",
+			"; the next sync reads the account again to backfill %d chats", n)
 	}
 	return did, nil
 }
@@ -244,7 +252,7 @@ func (s *scopeScreen) syncCatalog(m *uiModel) tea.Cmd {
 		cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
 			return tuiSync(ctx, v, opt, progress)
 		})
-		m.syncLine = "starting · chat list only"
+		m.syncLine = m.loc.T("starting · chat list only")
 		return cmd
 	}
 	return m.startSyncFor(s.src.Platform, s.src.Account, true)
@@ -294,10 +302,10 @@ func (s *scopeScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	last := len(s.shown) - 1
 	switch k.String() {
 	case "q":
-		return tea.Quit
+		return m.quit()
 	case "/":
 		if s.query.Prompt == "" {
-			s.query = newInput("/ ", "name or id")
+			s.query = newInput("/ ", m.loc.T("name or id"))
 		}
 		s.typingQ = true
 		return s.query.Focus()
@@ -369,41 +377,87 @@ func (s *scopeScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 	return nil
 }
 
+// scopeModeName is a scope mode as the screen names it.
+func scopeModeName(l loc, mode string) string {
+	switch mode {
+	case vault.ScopeAll:
+		return l.T("all")
+	case vault.ScopeSelected:
+		return l.T("selected")
+	}
+	return mode
+}
+
+// scopeStateName is a chat's scope column, as scopeState, in the screen's
+// language.
+func scopeStateName(l loc, state string) string {
+	switch state {
+	case "backfill":
+		return l.T("backfill")
+	case "in":
+		return l.T("in")
+	case "out·kept":
+		return l.T("out·kept")
+	case "out":
+		return l.T("out")
+	}
+	return state
+}
+
+// scopeMarkName is a chat's mark, "-" for none.
+func scopeMarkName(l loc, mark string) string {
+	switch mark {
+	case vault.MarkInclude:
+		return l.T("include")
+	case vault.MarkExclude:
+		return l.T("exclude")
+	case "":
+		return "-"
+	}
+	return mark
+}
+
 // scopeStatus is the theme status a chat's state is drawn in: in green,
 // a backfill to come in yellow, out muted.
 var scopeStatus = map[string]string{"in": "ok", "backfill": "warn"}
 
 func (s *scopeScreen) view(m *uiModel, w, h int) string {
-	th := m.theme
+	th, l := m.theme, m.loc
 	in := tui.Inner(w)
-	title := "Scope"
+	title := l.T("Scope")
 	if s.has() && s.accounts > 1 {
 		title += " · " + sourceLabel(s.sources, s.src.ID)
 	}
 	p := tui.Panel{Title: title, Focused: true, Accent: th.Accent(scrScope)}
 	muted := func(t string) string { return " " + th.MutedStyle().Render(t) }
+	wrapped := func(t string) []string {
+		var out []string
+		for _, x := range tui.Wrap(t, max(10, in-2)) {
+			out = append(out, muted(x))
+		}
+		return out
+	}
 	switch {
 	case s.err != nil && !s.has():
 		p.Lines = []string{" " + th.ErrStyle().Render(s.err.Error())}
 		return p.Render(th, w, h)
 	case !s.loaded:
-		p.Lines = []string{muted("loading…")}
+		p.Lines = []string{muted(l.T("loading…"))}
 		return p.Render(th, w, h)
 	case s.accounts == 0:
-		p.Lines = []string{muted("The vault has no account yet."), "",
-			muted("C stores the contacts and chat list of every configured account, no messages,"),
-			muted("so you can choose the chats to sync before the first sync.")}
+		p.Lines = append(append(wrapped(l.T("The vault has no account yet.")), ""),
+			wrapped(l.T("C stores the contacts and chat list of every configured account, no messages, so you can choose the chats to sync before the first sync."))...)
 		return p.Render(th, w, h)
 	case !s.has():
-		p.Lines = []string{muted(fmt.Sprintf("The scope is per account and the vault has %d.", s.accounts)), "",
-			muted("A picks the account to show.")}
+		p.Lines = append(append(wrapped(l.Tf("The scope is per account and the vault has %d.", s.accounts)), ""),
+			wrapped(l.T("A picks the account to show."))...)
 		return p.Render(th, w, h)
 	}
 
 	mode := s.mode()
 	what := map[string]string{
-		vault.ScopeAll:      "sync stores every chat but the excluded ones",
-		vault.ScopeSelected: "sync stores only the included chats",
+		vault.ScopeAll:      l.T("sync stores every chat but the excluded ones"),
+		vault.ScopeSelected: l.T("sync stores only the included chats"),
 	}[mode]
 	inScope, marked, kept, keptMsgs := 0, 0, 0, 0
 	for i := range s.chats {
@@ -419,10 +473,10 @@ func (s *scopeScreen) view(m *uiModel, w, h int) string {
 			keptMsgs += c.Count
 		}
 	}
-	p.Lines = append(p.Lines, " "+th.Title(scrScope).Render("mode "+mode)+th.MutedStyle().Render(" · "+what+" · m switches"))
-	counts := fmt.Sprintf("%d known · %d in scope · %d marked", len(s.chats), inScope, marked)
+	p.Lines = append(p.Lines, " "+th.Title(scrScope).Render(l.Tf("mode %s", scopeModeName(l, mode)))+th.MutedStyle().Render(" · "+what+l.T(" · m switches")))
+	counts := l.Tf("%d known · %d in scope · %d marked", len(s.chats), inScope, marked)
 	if len(s.picked) > 0 {
-		counts += fmt.Sprintf(" · %d picked", len(s.picked))
+		counts += l.Tf(" · %d picked", len(s.picked))
 	}
 	if s.typingQ || s.query.Value() != "" {
 		p.Lines = append(p.Lines, " "+s.query.View()+"  "+th.MutedStyle().Render(counts))
@@ -431,21 +485,23 @@ func (s *scopeScreen) view(m *uiModel, w, h int) string {
 	}
 	var notes []string
 	if mode == vault.ScopeSelected && inScope == 0 {
-		notes = append(notes, "nothing is included: sync stores no messages of this account")
+		notes = append(notes, l.T("nothing is included: sync stores no messages of this account"))
 	}
 	if s.backfill > 0 {
-		notes = append(notes, fmt.Sprintf("next sync reads the account again to backfill %d chat%s", s.backfill, plural(s.backfill)))
+		notes = append(notes, l.Tn(s.backfill, "next sync reads the account again to backfill %d chat",
+			"next sync reads the account again to backfill %d chats", s.backfill))
 	}
 	if kept > 0 {
-		notes = append(notes, fmt.Sprintf("the vault keeps %d message%s of %d out-of-scope chat%s (append-only)", keptMsgs, plural(keptMsgs), kept, plural(kept)))
+		notes = append(notes, l.Tf("the vault keeps %s of %s (append-only)",
+			l.Tn(keptMsgs, "%d message", "%d messages", keptMsgs), l.Tn(kept, "%d out-of-scope chat", "%d out-of-scope chats", kept)))
 	}
 	switch {
 	case len(notes) > 0:
 		p.Lines = append(p.Lines, " "+th.WarnStyle().Render(strings.Join(notes, " · ")))
 	case len(s.chats) == 0:
-		p.Lines = append(p.Lines, muted("No chat known yet: C stores the chat list, no messages."))
+		p.Lines = append(p.Lines, muted(l.T("No chat known yet: C stores the chat list, no messages.")))
 	default:
-		p.Lines = append(p.Lines, muted("space picks · i include · x exclude · c clear"))
+		p.Lines = append(p.Lines, muted(l.T("space picks · i include · x exclude · c clear")))
 	}
 
 	for i, end := s.off(m), s.off(m)+s.rows(m); i < len(s.shown) && i < end; i++ {
@@ -459,9 +515,9 @@ func (s *scopeScreen) view(m *uiModel, w, h int) string {
 			name += " (" + c.Chat.Chat + ")"
 		}
 		state := scopeState(c)
-		right := fmt.Sprintf("%-8s %-7s %7d msgs ", state, or(c.Mark, "-"), c.Count)
+		right := tui.Fit(scopeStateName(l, state), 8) + " " + tui.Fit(scopeMarkName(l, c.Mark), 7) + " " + l.Tf("%7d msgs ", c.Count)
 		if in < 50 {
-			right = state + " "
+			right = scopeStateName(l, state) + " "
 		}
 		p.Lines = append(p.Lines, tui.Row(th, box+name, right, in, i == s.cursor, th.Status(scopeStatus[state])))
 	}
@@ -472,24 +528,25 @@ func (s *scopeScreen) view(m *uiModel, w, h int) string {
 }
 
 func (s *scopeScreen) help(m *uiModel) []tui.Hint {
+	l := m.loc
 	if s.typingQ {
-		return []tui.Hint{{Text: "enter keep", Rank: 0}, {Text: "esc clear", Rank: 0}}
+		return []tui.Hint{{Text: l.T("enter keep"), Rank: 0}, {Text: l.T("esc clear"), Rank: 0}}
 	}
-	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "space pick", Rank: 0}, {Text: "i include", Rank: 0},
-		{Text: "x exclude", Rank: 0}, {Text: "c clear", Rank: 1}, {Text: "m mode", Rank: 1}, {Text: "a pick all", Rank: 3},
-		{Text: "C chat list", Rank: 2}, {Text: "/ filter", Rank: 2}, {Text: "q quit", Rank: 0}}
+	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("space pick"), Rank: 0}, {Text: l.T("i include"), Rank: 0},
+		{Text: l.T("x exclude"), Rank: 0}, {Text: l.T("c clear"), Rank: 1}, {Text: l.T("m mode"), Rank: 1}, {Text: l.T("a pick all"), Rank: 3},
+		{Text: l.T("C chat list"), Rank: 2}, {Text: l.T("/ filter"), Rank: 2}, {Text: m.quitHint(), Rank: 0}}
 }
 
-func (s *scopeScreen) guide() tui.Section {
-	return tui.Section{Title: "Scope (selective sync)", Keys: []tui.Key{
-		{Keys: "↑↓ j k", What: "move through the account's chats, newest first"},
-		{Keys: "space / enter", What: "pick a chat (or click it); a picks every listed chat"},
-		{Keys: "i x c", What: "include, exclude or clear the picked chats (or the one under the cursor)"},
-		{Keys: "m", What: "switch the mode: all (every chat but the excluded) or selected (only the included)"},
-		{Keys: "C", What: "sync the contacts and chat list only, no messages (sync --catalog)"},
-		{Keys: "/", What: "filter by name or id (esc clears)"},
-		{Keys: "esc", What: "drop the picks"},
-		{Keys: "r", What: "reload"},
-		{Keys: "", What: "Excluding keeps what the vault has (it only grows); including again backfills on the next sync."},
+func (s *scopeScreen) guide(l loc) tui.Section {
+	return tui.Section{Title: l.T("Scope (selective sync)"), Keys: []tui.Key{
+		{Keys: "↑↓ j k", What: l.T("move through the account's chats, newest first")},
+		{Keys: "space / enter", What: l.T("pick a chat (or click it); a picks every listed chat")},
+		{Keys: "i x c", What: l.T("include, exclude or clear the picked chats (or the one under the cursor)")},
+		{Keys: "m", What: l.T("switch the mode: all (every chat but the excluded) or selected (only the included)")},
+		{Keys: "C", What: l.T("sync the contacts and chat list only, no messages (sync --catalog)")},
+		{Keys: "/", What: l.T("filter by name or id (esc clears)")},
+		{Keys: "esc", What: l.T("drop the picks")},
+		{Keys: "r", What: l.T("reload")},
+		{Keys: "", What: l.T("Excluding keeps what the vault has (it only grows); including again backfills on the next sync.")},
 	}}
 }

@@ -14,6 +14,7 @@ import (
 const (
 	ViewChats    = "view.chats"    // the Chats list's saved filter (a ViewFilter)
 	ViewContacts = "view.contacts" // the Contacts list's saved scope (a ViewFilter)
+	UILang       = "ui.lang"       // the interactive screen's language, "en" or "zh"
 )
 
 // ViewFilter is a list screen's saved filter. Its zero value shows

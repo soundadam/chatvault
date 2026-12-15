@@ -32,7 +32,7 @@ func statusMark(s string) string {
 func wrapLines(text string, w int, first, indent string, st lipgloss.Style) []string {
 	ww := max(8, w-ansi.StringWidth(indent)-1)
 	var out []string
-	for i, l := range strings.Split(ansi.Wrap(oneLine(text), ww, ""), "\n") {
+	for i, l := range tui.Wrap(oneLine(text), ww) {
 		lead := indent
 		if i == 0 {
 			lead = first
@@ -73,9 +73,24 @@ func platformName(ps []PlatformOverview, platform string) string {
 	return platform
 }
 
+// versionLabel is p.VersionLabel in the screen's language.
+func versionLabel(l loc, p PlatformOverview) string {
+	switch {
+	case p.AppVersion == demoVersion:
+		return l.T("demo · made-up data")
+	case !p.Installed:
+		return l.T("not installed")
+	case p.AppVersion == "" && p.AppBuild != "":
+		return l.Tf("build %s", p.AppBuild)
+	case p.AppVersion == "" && p.AppBuild == "":
+		return l.T("installed")
+	}
+	return p.VersionLabel()
+}
+
 // platformHeader is "<DisplayName> · <version>" and the app's path.
-func platformHeader(th tui.Theme, acc int, p PlatformOverview, w int) []string {
-	lines := []string{" " + th.Title(acc).Render(p.DisplayName) + th.MutedStyle().Render(" · "+p.VersionLabel())}
+func platformHeader(l loc, th tui.Theme, acc int, p PlatformOverview, w int) []string {
+	lines := []string{" " + th.Title(acc).Render(p.DisplayName) + th.MutedStyle().Render(" · "+versionLabel(l, p))}
 	if p.AppPath != "" {
 		lines = append(lines, " "+th.MutedStyle().Render(tui.Fit(tilde(p.AppPath), max(1, w-1))))
 	}
@@ -84,10 +99,10 @@ func platformHeader(th tui.Theme, acc int, p PlatformOverview, w int) []string {
 
 // checkLines are the platform's environment and version checks, each with
 // its status marker, label and wrapped detail.
-func checkLines(th tui.Theme, acc int, p PlatformOverview, w int) []string {
-	lines := []string{" " + th.Title(acc).Render("Environment & version checks")}
+func checkLines(l loc, th tui.Theme, acc int, p PlatformOverview, w int) []string {
+	lines := []string{" " + th.Title(acc).Render(l.T("Environment & version checks"))}
 	if len(p.Checks) == 0 {
-		return append(lines, " "+th.MutedStyle().Render("no checks for this app"))
+		return append(lines, " "+th.MutedStyle().Render(l.T("no checks for this app")))
 	}
 	for _, c := range p.Checks {
 		mark := th.Status(c.Status).Render(statusMark(c.Status))
@@ -101,10 +116,10 @@ func checkLines(th tui.Theme, acc int, p PlatformOverview, w int) []string {
 
 // stepLines are the platform's setup walkthrough, numbered and wrapped
 // under each number.
-func stepLines(th tui.Theme, acc int, p PlatformOverview, w int) []string {
-	lines := []string{" " + th.Title(acc).Render("How setup works")}
+func stepLines(l loc, th tui.Theme, acc int, p PlatformOverview, w int) []string {
+	lines := []string{" " + th.Title(acc).Render(l.T("How setup works"))}
 	if len(p.Steps) == 0 {
-		return append(lines, " "+th.MutedStyle().Render("no setup steps for this app"))
+		return append(lines, " "+th.MutedStyle().Render(l.T("no setup steps for this app")))
 	}
 	for i, st := range p.Steps {
 		n := fmt.Sprintf(" %d. ", i+1)

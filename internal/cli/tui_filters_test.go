@@ -158,7 +158,7 @@ func TestUIChatsFilterSaveDefaultAndReset(t *testing.T) {
 func TestUIChatsFilterPillClick(t *testing.T) {
 	dir, _ := seedAliasVault(t)
 	m := chatsModel(t, openVault(t, dir), 80, 20)
-	_, hits := m.view.render(m.theme, tui.Inner(80), nil)
+	_, hits := m.view.render(loc{}, m.theme, tui.Inner(80), nil)
 	group := hits[1]
 	y := tui.NavHeight + 2 // the panel's border, the stats, then the pills
 	click(m, 1+group.X0, y)
@@ -241,7 +241,7 @@ func TestUIContactsScopePills(t *testing.T) {
 	}
 
 	// A click on the group-only pill brings them back.
-	_, hits := s2.kf.render(m2.theme, tui.Inner(contactsSplit(120).leftW), nil)
+	_, hits := s2.kf.render(loc{}, m2.theme, tui.Inner(contactsSplit(120).leftW), nil)
 	click(m2, 1+hits[len(chatKinds)].X0, tui.NavHeight+2)
 	if len(s2.shown) != 4 || strings.Contains(plain(m2), "filtered out") {
 		t.Fatalf("click did not show group-only speakers: %d\n%s", len(s2.shown), plain(m2))
@@ -281,20 +281,20 @@ func TestUIContactsSearchEarlierNamesAndWords(t *testing.T) {
 
 func TestKindFilterSummaryAndPref(t *testing.T) {
 	f := newChatsFilter()
-	if f.summary() != "all" || f.active() {
-		t.Fatalf("fresh filter: %q %v", f.summary(), f.active())
+	if f.summary(loc{}) != "all" || f.active() {
+		t.Fatalf("fresh filter: %q %v", f.summary(loc{}), f.active())
 	}
 	f.toggle(2) // official
-	if got := f.summary(); got != "no official" {
+	if got := f.summary(loc{}); got != "no official" {
 		t.Fatalf("one off: %q", got)
 	}
 	f.only(0)
-	if got := f.summary(); got != "direct" {
+	if got := f.summary(loc{}); got != "direct" {
 		t.Fatalf("only direct: %q", got)
 	}
 	f.toggle(len(f.kinds))     // hidden
 	f.toggle(len(f.kinds) + 1) // ≥2
-	if got := f.summary(); got != "direct · +hidden · ≥2 msgs" {
+	if got := f.summary(loc{}); got != "direct · +hidden · ≥2 msgs" {
 		t.Fatalf("all three: %q", got)
 	}
 	if !f.allows("direct", true, 2) || f.allows("direct", true, 1) || f.allows("group", false, 9) || f.allows("weird", false, 9) {
@@ -302,17 +302,17 @@ func TestKindFilterSummaryAndPref(t *testing.T) {
 	}
 	g := newChatsFilter()
 	g.fromPref(f.toPref())
-	if g.summary() != f.summary() {
-		t.Fatalf("pref round trip: %q != %q", g.summary(), f.summary())
+	if g.summary(loc{}) != f.summary(loc{}) {
+		t.Fatalf("pref round trip: %q != %q", g.summary(loc{}), f.summary(loc{}))
 	}
 	f.reset()
 	if f.active() {
-		t.Fatalf("reset left %q", f.summary())
+		t.Fatalf("reset left %q", f.summary(loc{}))
 	}
 	// Contacts show hidden contacts unless told otherwise; "+hidden" is no
 	// news there.
 	c := newContactsFilter()
-	if c.summary() != "all" || !c.allows("member", true, 0) {
-		t.Fatalf("contacts default: %q", c.summary())
+	if c.summary(loc{}) != "all" || !c.allows("member", true, 0) {
+		t.Fatalf("contacts default: %q", c.summary(loc{}))
 	}
 }
