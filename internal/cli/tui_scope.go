@@ -13,9 +13,70 @@ import (
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
-// scopeHeader is how many lines the Scope list has above its rows: the
-// mode, the counts and the notes.
-const scopeHeader = 3
+// headerLines is how many lines the Scope list has above its rows: the
+// mode and the counts, then the notes (warnings, or in detailed hints the
+// keys). The quiet view leaves out the third line when it has nothing to
+// warn about. view, rows and mouse all count with it.
+func (s *scopeScreen) headerLines(m *uiModel) int {
+	if m.detailed || len(s.chats) == 0 || len(s.notes(m)) > 0 {
+		return 3
+	}
+	return 2
+}
+
+// scopeTally counts the account's chats: in scope, marked, and kept in the
+// vault though out of scope, with those chats' messages.
+type scopeTally struct{ inScope, marked, kept, keptMsgs int }
+
+func (s *scopeScreen) tally() scopeTally {
+	var t scopeTally
+	for i := range s.chats {
+		c := &s.chats[i]
+		if c.InScope {
+			t.inScope++
+		}
+		if c.Mark != "" {
+			t.marked++
+		}
+		if c.Kept() {
+			t.kept++
+			t.keptMsgs += c.Count
+		}
+	}
+	return t
+}
+
+// notes are the warnings above the Scope list: nothing included, chats the
+// next sync backfills, and out-of-scope messages the vault keeps. The
+// quiet view says each in a few words.
+func (s *scopeScreen) notes(m *uiModel) []string {
+	l, t := m.loc, s.tally()
+	var notes []string
+	if s.mode() == vault.ScopeSelected && t.inScope == 0 {
+		if m.detailed {
+			notes = append(notes, l.T("nothing is included: sync stores no messages of this account"))
+		} else {
+			notes = append(notes, l.T("nothing included: no messages sync"))
+		}
+	}
+	if s.backfill > 0 {
+		if m.detailed {
+			notes = append(notes, l.Tn(s.backfill, "next sync reads the account again to backfill %d chat",
+				"next sync reads the account again to backfill %d chats", s.backfill))
+		} else {
+			notes = append(notes, l.Tf("backfill %d", s.backfill))
+		}
+	}
+	if t.kept > 0 {
+		if m.detailed {
+			notes = append(notes, l.Tf("the vault keeps %s of %s (append-only)",
+				l.Tn(t.keptMsgs, "%d message", "%d messages", t.keptMsgs), l.Tn(t.kept, "%d out-of-scope chat", "%d out-of-scope chats", t.kept)))
+		} else {
+			notes = append(notes, l.Tn(t.keptMsgs, "%d msg kept", "%d msgs kept", t.keptMsgs))
+		}
+	}
+	return notes
+}
 
 // scopeScreen is selective sync, as `chatvault scope`: one account's chats
 // with whether sync stores them, picked one or many at a time to include,
@@ -266,7 +327,7 @@ func (s *scopeScreen) mode() string {
 }
 
 func (s *scopeScreen) rows(m *uiModel) int {
-	return max(1, tui.InnerRows(m.bodyHeight())-scopeHeader)
+	return max(1, tui.InnerRows(m.bodyHeight())-s.headerLines(m))
 }
 
 func (s *scopeScreen) off(m *uiModel) int { return max(0, s.cursor-s.rows(m)+1) }
@@ -367,7 +428,7 @@ func (s *scopeScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 		s.cursor = max(0, min(len(s.shown)-1, s.cursor+e.wheel*3))
 		return nil
 	}
-	row := e.y - 1 - scopeHeader // the border and the header lines
+	row := e.y - 1 - s.headerLines(m) // the border and the header lines
 	if i := s.off(m) + row; row >= 0 && i < len(s.shown) {
 		if i == s.cursor {
 			return s.key(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
@@ -459,22 +520,13 @@ func (s *scopeScreen) view(m *uiModel, w, h int) string {
 		vault.ScopeAll:      l.T("sync stores every chat but the excluded ones"),
 		vault.ScopeSelected: l.T("sync stores only the included chats"),
 	}[mode]
-	inScope, marked, kept, keptMsgs := 0, 0, 0, 0
-	for i := range s.chats {
-		c := &s.chats[i]
-		if c.InScope {
-			inScope++
-		}
-		if c.Mark != "" {
-			marked++
-		}
-		if c.Kept() {
-			kept++
-			keptMsgs += c.Count
-		}
+	t := s.tally()
+	badge := " " + th.Title(scrScope).Render(l.Tf("mode %s", scopeModeName(l, mode)))
+	if m.detailed {
+		badge += th.MutedStyle().Render(" · " + what + l.T(" · m switches"))
 	}
-	p.Lines = append(p.Lines, " "+th.Title(scrScope).Render(l.Tf("mode %s", scopeModeName(l, mode)))+th.MutedStyle().Render(" · "+what+l.T(" · m switches")))
-	counts := l.Tf("%d known · %d in scope · %d marked", len(s.chats), inScope, marked)
+	p.Lines = append(p.Lines, badge)
+	counts := l.Tf("%d known · %d in scope · %d marked", len(s.chats), t.inScope, t.marked)
 	if len(s.picked) > 0 {
 		counts += l.Tf(" · %d picked", len(s.picked))
 	}
@@ -483,24 +535,12 @@ func (s *scopeScreen) view(m *uiModel, w, h int) string {
 	} else {
 		p.Lines = append(p.Lines, muted(counts))
 	}
-	var notes []string
-	if mode == vault.ScopeSelected && inScope == 0 {
-		notes = append(notes, l.T("nothing is included: sync stores no messages of this account"))
-	}
-	if s.backfill > 0 {
-		notes = append(notes, l.Tn(s.backfill, "next sync reads the account again to backfill %d chat",
-			"next sync reads the account again to backfill %d chats", s.backfill))
-	}
-	if kept > 0 {
-		notes = append(notes, l.Tf("the vault keeps %s of %s (append-only)",
-			l.Tn(keptMsgs, "%d message", "%d messages", keptMsgs), l.Tn(kept, "%d out-of-scope chat", "%d out-of-scope chats", kept)))
-	}
-	switch {
+	switch notes := s.notes(m); {
 	case len(notes) > 0:
 		p.Lines = append(p.Lines, " "+th.WarnStyle().Render(strings.Join(notes, " · ")))
 	case len(s.chats) == 0:
 		p.Lines = append(p.Lines, muted(l.T("No chat known yet: C stores the chat list, no messages.")))
-	default:
+	case m.detailed:
 		p.Lines = append(p.Lines, muted(l.T("space picks · i include · x exclude · c clear")))
 	}
 

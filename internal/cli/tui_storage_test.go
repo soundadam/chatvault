@@ -137,8 +137,8 @@ func TestUIStorageBreakdownAndOverview(t *testing.T) {
 		"Cache & working copies", "Preview & voice cache 2.0 KB safe", "Sync snapshots empty auto-cleaned", "Sync working copies empty optional",
 		"Helper tools & temp files", "QQ temp app copy 3.0 MB auto-cleaned",
 		"External outputs", "Export · notes", "Backup · nas", "output",
-		// The first entry's card.
-		"Append-only plaintext SQLite vault", "Protected core data", "protected · never deleted",
+		// The first entry's card (quiet: its state, not its prose).
+		"protected · never deleted",
 		// The vault overview below it.
 		"Vault overview", "Messages by kind", "direct", "stored", "2 (25 B)", "pending", "missing",
 		"notes md · media clone", "nas plain + media", "e export now", "Recent syncs", "+34 new",
@@ -150,7 +150,24 @@ func TestUIStorageBreakdownAndOverview(t *testing.T) {
 	if t.Failed() {
 		t.Fatalf("storage:\n%s", plain(m))
 	}
+	for _, no := range []string{"Append-only plaintext SQLite vault", "Protected core data", "s sync now · M rescan media"} {
+		if strings.Contains(got, no) {
+			t.Errorf("quiet storage shows %q", no)
+		}
+	}
 	checkFits(t, m)
+	m.detailed = true
+	got = folded(plain(m))
+	for _, want := range []string{"Append-only plaintext SQLite vault", "Protected core data", "protected · never deleted", "Vault overview", "s sync now · M rescan media"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("detailed storage lacks %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Fatalf("detailed storage:\n%s", plain(m))
+	}
+	checkFits(t, m)
+	m.detailed = false
 
 	// An empty auto-cleaned entry says cleanup left nothing behind.
 	selectEntry(t, m, "working:snapshots")
@@ -347,6 +364,16 @@ func TestUIStorageNoExports(t *testing.T) {
 	resize(m, 120, 40)
 	press(m, "7")
 	got := folded(plain(m))
+	// Quiet: the overview says there are none, without the advice.
+	if !strings.Contains(got, "Exports") || !strings.Contains(got, "none") || strings.Contains(got, "exports are optional") {
+		t.Fatalf("quiet storage without exports:\n%s", plain(m))
+	}
+	if strings.Contains(got, "e export") || strings.Contains(got, "External outputs") {
+		t.Fatalf("e or outputs offered with no export targets:\n%s", plain(m))
+	}
+	checkFits(t, m)
+	m.detailed = true
+	got = folded(plain(m))
 	for _, want := range []string{"exports are optional", "read the vault directly", "chatvault export add <name>"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("storage without exports lacks %q:\n%s", want, plain(m))

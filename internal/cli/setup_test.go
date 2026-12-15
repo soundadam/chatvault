@@ -62,6 +62,11 @@ func TestUIEmptyVaultSaysWhatToDo(t *testing.T) {
 	m := newUIModel(ctx, app, v)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m.Update(loadedMsg{setup: setup{step: stepKeys}})
+	// Quiet (the default): one line saying where to go.
+	if got := view(m); !strings.Contains(got, "No chats yet") || !strings.Contains(got, "6 Sources") || strings.Contains(got, "chatvault keys extract") {
+		t.Fatalf("quiet empty view:\n%s", got)
+	}
+	m.detailed = true
 	got := view(m)
 	if !strings.Contains(got, "The vault is empty.") || !strings.Contains(got, "chatvault keys extract") {
 		t.Fatalf("empty view:\n%s", got)

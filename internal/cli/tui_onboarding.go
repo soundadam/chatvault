@@ -288,6 +288,8 @@ func (m *uiModel) onboardKey(k tea.KeyPressMsg) tea.Cmd {
 		m.guide = true
 	case "L":
 		return m.toggleLang()
+	case "I":
+		return m.toggleHints()
 	case "d":
 		return m.enterDemo()
 	case "esc":
@@ -462,7 +464,9 @@ func (m *uiModel) onboardRight(w int) (lines []string, start int) {
 		lines = append(lines, wrapLines(l.Tf("%s %s (setup runs in this terminal, then comes back here)", label, a.ID), w,
 			" "+th.OKStyle().Bold(true).Render("enter")+" ", "       ", lineStyle(th))...)
 	}
-	lines = append(lines, wrapLines(l.T("r recheck · d try the demo · esc skip to the workspace · q quit"), w, " ", " ", muted)...)
+	if m.detailed { // the footer names these keys too
+		lines = append(lines, wrapLines(l.T("r recheck · d try the demo · esc skip to the workspace · q quit"), w, " ", " ", muted)...)
+	}
 	return lines, start
 }
 
@@ -535,7 +539,8 @@ func (m *uiModel) onboardView(w int) string {
 		help = append(help, tui.Hint{Text: l.T("enter set up"), Rank: 0})
 	}
 	help = append(help, tui.Hint{Text: l.T("d demo"), Rank: 1}, tui.Hint{Text: m.langChip(), Rank: 0}, tui.Hint{Text: l.T("r recheck"), Rank: 3},
-		tui.Hint{Text: l.T("esc skip"), Rank: 0}, tui.Hint{Text: l.T("? keys"), Rank: 4}, tui.Hint{Text: l.T("q quit"), Rank: 1})
+		tui.Hint{Text: l.T("esc skip"), Rank: 0}, tui.Hint{Text: l.T("? keys"), Rank: 4}, tui.Hint{Text: m.hintsChip(), Rank: 4},
+		tui.Hint{Text: l.T("q quit"), Rank: 1})
 	return nav + "\n" + body + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 }
 
@@ -548,6 +553,7 @@ func onboardGuide(l loc) tui.Section {
 		{Keys: "s", What: l.T("once set up: sync now and open 1 Chats")},
 		{Keys: "d", What: l.T("try the demo: a sample vault in a temporary folder, with a guided tour; q comes back here")},
 		{Keys: "L", What: l.T("中文 / English: switch the screen's language (saved)")},
+		{Keys: "I", What: l.T("toggle quiet view / detailed hints (saved)")},
 		{Keys: "pgup pgdn", What: l.T("scroll the setup pane (the wheel scrolls too)")},
 		{Keys: "r", What: l.T("check the apps and accounts again")},
 		{Keys: "esc / 1-7", What: l.T("skip to the workspace (6 Sources sets up accounts any time)")},

@@ -455,9 +455,15 @@ func (s *searchScreen) listPanel(m *uiModel, w, h int) string {
 		lines = append(lines, " "+th.ErrStyle().Render(l.Tf("search index: %s", s.idxErr.Error())))
 	}
 	if len(s.hits) == 0 && s.err == nil {
-		hint := l.T("Type to search every chat's messages and file names; all words must match.")
+		hint := l.T("Type to search messages and filenames.")
+		if m.detailed {
+			hint = l.T("Type to search every chat's messages and file names; all words must match.")
+		}
 		if s.ran != "" && !s.searching && (len(s.terms()) > 0 || s.role != 0) {
-			hint = l.T("No messages match. c, t and H change the filters.")
+			hint = l.T("No messages match.")
+			if m.detailed {
+				hint = l.T("No messages match. c, t and H change the filters.")
+			}
 		}
 		for _, t := range tui.Wrap(hint, max(10, in-2)) {
 			lines = append(lines, " "+th.MutedStyle().Render(t))
@@ -500,6 +506,9 @@ func (s *searchScreen) previewPanel(m *uiModel, w, h int) string {
 	hit := s.selected()
 	if hit == nil {
 		p.Lines = []string{""}
+		if !m.detailed { // quiet: the empty frame says enough
+			return p.Render(th, w, h)
+		}
 		for _, t := range tui.Wrap(l.T("The selected message's day shows here; enter opens it in Chats."), max(10, tui.Inner(w)-2)) {
 			p.Lines = append(p.Lines, " "+th.MutedStyle().Render(t))
 		}

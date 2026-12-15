@@ -49,6 +49,10 @@ func TestUIScopeScreen(t *testing.T) {
 	if !strings.Contains(m.status, "excluded 1 chat") || !strings.Contains(m.status, "keeps the 1 message") || len(s.picked) != 0 {
 		t.Fatalf("status after x: %q, picked %v", m.status, s.picked)
 	}
+	if got := plain(m); !strings.Contains(got, "out·kept") || !strings.Contains(got, "1 msg kept") {
+		t.Fatalf("quiet view after x:\n%s", got)
+	}
+	m.detailed = true
 	if got := plain(m); !strings.Contains(got, "out·kept") || !strings.Contains(got, "keeps 1 message of 1 out-of-scope chat (append-only)") {
 		t.Fatalf("view after x:\n%s", got)
 	}
@@ -117,6 +121,11 @@ func TestUIScopeScreen(t *testing.T) {
 	if got := plain(m); !strings.Contains(got, "next sync reads the account again to backfill 1 chat") {
 		t.Fatalf("view with a backfill:\n%s", got)
 	}
+	m.detailed = false
+	if got := plain(m); !strings.Contains(got, "backfill 1 · 1 msg kept") || strings.Contains(got, "append-only") || s.headerLines(m) != 3 {
+		t.Fatalf("quiet view with a backfill:\n%s", got)
+	}
+	m.detailed = true
 
 	// C syncs the chat list only, of this account.
 	var got []pipeline.Options

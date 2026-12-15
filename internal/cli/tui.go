@@ -29,8 +29,9 @@ func (app *App) newUICommand() *cobra.Command {
 }
 
 // runUI runs the workspace on the vault. The language is --lang, else
-// $CHATVAULT_LANG, else the one saved with L, else the system locale. d on
-// onboarding ends the workspace program and runs the demo in one of its
+// $CHATVAULT_LANG, else the one saved with L, else the system locale. The
+// hints are $CHATVAULT_UI_HINTS, else the ones saved with I, else quiet. d
+// on onboarding ends the workspace program and runs the demo in one of its
 // own; q there comes back to a fresh workspace (see tui_demo.go).
 func (app *App) runUI(ctx context.Context) error {
 	v, err := app.open(true)
@@ -40,12 +41,16 @@ func (app *App) runUI(ctx context.Context) error {
 	defer v.Close()
 	saved, has, _ := v.UIPref(ctx, vault.UILang)
 	lang, _ := resolveUILang(app.Lang, app.getenv, saved, has)
+	savedHints, hasHints, _ := v.UIPref(ctx, vault.UIHints)
+	detailed := resolveUIHints(app.getenv, savedHints, hasHints)
 	for {
 		m := newUIModel(ctx, app, v)
 		m.setLoc(newLoc(lang))
+		m.detailed = detailed
 		if err := app.runProgram(ctx, m); err != nil || m.next != nextDemo || ctx.Err() != nil {
 			return err
 		}
+		detailed = m.detailed
 		got, back, err := app.runDemo(ctx, demoOptions{lang: m.loc.code(), back: true})
 		if got != m.loc.code() {
 			// L in the demo: the choice is the user's, so keep it.
@@ -106,6 +111,7 @@ type uiModel struct {
 	screens       []screen
 	active        int  // the shown screen
 	guide         bool // the keyboard guide is open
+	detailed      bool // I: show prose, legends and key hints; false is the quiet view
 	acct          accountSel
 
 	// First-run onboarding: shown instead of the workspace on a new vault
@@ -153,6 +159,11 @@ type uiModel struct {
 
 func (m *uiModel) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.load(), m.updater.Init(), tea.RequestBackgroundColor, m.indexSearch()}
+	if m.demo != nil && m.app != nil {
+		// A demo has no saved hints of its own: $CHATVAULT_UI_HINTS, else
+		// quiet (runUI sets the real vault's before its program starts).
+		m.detailed = resolveUIHints(m.app.getenv, "", false)
+	}
 	if m.tourOnStart {
 		cmds = append(cmds, m.startTour())
 	}
@@ -228,6 +239,8 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.guide = false
 		case "L":
 			return m.toggleLang()
+		case "I":
+			return m.toggleHints()
 		case "T":
 			m.guide = false
 			return m.startTour()
@@ -250,6 +263,8 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		switch k {
 		case "L":
 			return m.toggleLang()
+		case "I":
+			return m.toggleHints()
 		case "T":
 			if m.tour != nil {
 				return m.endTour()
@@ -384,12 +399,20 @@ func (m *uiModel) View() tea.View {
 	} else {
 		s := m.screens[m.active]
 		nav, _ := m.nav()
-		help := append(s.help(m), tui.Hint{Text: m.loc.T("? keys"), Rank: 1}, tui.Hint{Text: m.langChip(), Rank: 1},
-			tui.Hint{Text: m.loc.Tf("1-%d screens", len(m.screens)), Rank: 6})
-		// A picks what the lists show and what s syncs, so every screen names it.
-		help = append(help, m.acct.hint(m.loc)...)
-		if m.typing() {
+		var help []tui.Hint
+		switch {
+		case m.typing():
 			help = s.help(m)
+		case !m.detailed:
+			// Quiet: the screen's first keys, then how to learn the rest
+			// (the panel titles still name the account A shows).
+			help = append(quietHelp(s.help(m)), tui.Hint{Text: m.loc.T("? keys"), Rank: 0},
+				tui.Hint{Text: m.hintsChip(), Rank: 0}, tui.Hint{Text: m.langChip(), Rank: 1})
+		default:
+			help = append(s.help(m), tui.Hint{Text: m.loc.T("? keys"), Rank: 1}, tui.Hint{Text: m.hintsChip(), Rank: 1},
+				tui.Hint{Text: m.langChip(), Rank: 1}, tui.Hint{Text: m.loc.Tf("1-%d screens", len(m.screens)), Rank: 6})
+			// A picks what the lists show and what s syncs, so every screen names it.
+			help = append(help, m.acct.hint(m.loc)...)
 		}
 		out = nav + "\n"
 		if t := m.tourView(w); t != "" {
@@ -398,7 +421,7 @@ func (m *uiModel) View() tea.View {
 		out += s.view(m, w, m.bodyHeight()) + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 	}
 	if m.guide {
-		out = tui.Modal(m.theme, m.loc.T("Keyboard guide"), m.guideSections(), m.loc.T("esc, enter or ? closes · L 中文/English"), out, w, h)
+		out = tui.Modal(m.theme, m.loc.T("Keyboard guide"), m.guideSections(), m.loc.T("esc, enter or ? closes · I hints · L 中文/English"), out, w, h)
 	}
 	v := tea.NewView(out)
 	v.AltScreen = true
@@ -424,6 +447,7 @@ func (m *uiModel) guideSections() []tui.Section {
 	global.Keys = append(global.Keys, m.acct.guideKey(l)...)
 	global.Keys = append(global.Keys, []tui.Key{
 		{Keys: "L", What: l.T("中文 / English: switch the screen's language (saved)")},
+		{Keys: "I", What: l.T("toggle quiet view / detailed hints (saved)")},
 		{Keys: "T", What: l.T("take the guided tour of the seven screens (T again ends it)")},
 		{Keys: "? / F1", What: l.T("this guide")},
 	}...)

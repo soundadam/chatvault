@@ -54,7 +54,7 @@ var zhCatalog = map[string]string{
 	"? keys":         "? 按键",
 	"1-%d screens":   "1-%d 切换页面",
 	"Keyboard guide": "按键指南",
-	"esc, enter or ? closes · L 中文/English": "esc、enter 或 ? 关闭 · L 中文/English",
+	// The guide's footer is in "Hints / quiet mode" at the end.
 	"Everywhere":                             "全局",
 	"browse: Chats, Contacts, Media, Search": "浏览：会话、联系人、媒体、搜索",
 	"control: Scope (what sync stores), Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)": "管理：范围（同步保存哪些会话）、来源（应用、账号、设置）、存储（磁盘占用、清理、导出）",
@@ -642,4 +642,23 @@ var zhCatalog = map[string]string{
 	"Migration snapshots": "升级前快照",
 	"Full copies of vault.sqlite taken before each schema upgrade, doctor rebuild, or merge; only the newest 3 are kept.":          "每次升级数据库结构、doctor 重建或合并前保存的 vault.sqlite 完整副本；只保留最新 3 份。",
 	"Safe to delete once the vault works. Deleting removes your way back to the state before the last upgrade, rebuild, or merge.": "确认存档库正常后可放心删除。删除后将无法回到上次升级、重建或合并之前的状态。",
+
+	// Hints / quiet mode
+	"details shown · I hides":      "已显示详细说明 · 按 I 切回简洁",
+	"quiet view · I shows details": "已切至简洁视图 · 按 I 显示说明",
+	"%s (not saved: %s)":           "%s（未保存：%s）",
+	"I details":                    "I 说明",
+	"I quiet":                      "I 简洁",
+	"toggle quiet view / detailed hints (saved)":      "切换简洁视图与详细说明（自动保存）",
+	"esc, enter or ? closes · I hints · L 中文/English": "esc、enter 或 ? 关闭 · I 说明 · L 中文/English",
+	"No chats yet — open 6 Sources or press s.":       "暂无聊天 — 请前往 6 来源或按 s 同步。",
+	"as %q → %q (v)":                         "复核时为 %q → 现为 %q（v）",
+	"No matching attachments.":               "没有匹配的附件。",
+	"Type to search messages and filenames.": "输入关键词搜索消息与文件名。",
+	"No messages match.":                     "没有匹配的消息。",
+	"nothing included: no messages sync":     "未包含任何聊天：不会同步消息",
+	"backfill %d":                            "待补回 %d",
+	"%d msgs kept":                           "保留 %d 条消息",
+	"none":                                   "暂无",
+	"For an MCP client's settings: chatvault mcp config": "MCP 客户端配置：chatvault mcp config",
 }

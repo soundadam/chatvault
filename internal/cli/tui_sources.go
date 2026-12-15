@@ -352,12 +352,22 @@ func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
 	if p == nil {
 		return []string{" " + muted.Render(l.T("no messaging app to show"))}
 	}
+	// The quiet view keeps what a set-up account needs: its checks (whole
+	// for any that warn or fail), state, figures and issues, but not the
+	// platform's summary (the list names each account's state), notes and
+	// keys around them; an account still to set up keeps its summary and
+	// steps.
+	quiet := !m.detailed && !s.showGuide && a != nil && a.Configured
 	lines := platformHeader(l, th, acc, *p, w)
-	if p.Summary != "" {
+	if p.Summary != "" && !quiet {
 		lines = append(lines, wrapLines(p.Summary, w, " ", " ", th.Status(platformStatus(*p)))...)
 	}
 	lines = append(lines, "")
-	lines = append(lines, checkLines(l, th, acc, *p, w)...)
+	if m.detailed {
+		lines = append(lines, checkLines(l, th, acc, *p, w)...)
+	} else {
+		lines = append(lines, compactCheckLines(l, th, acc, *p, w)...)
+	}
 	lines = append(lines, "")
 	if a == nil {
 		what := l.Tf("No account of %s on this Mac yet: open it, log in once, then press r.", p.DisplayName)
@@ -404,7 +414,7 @@ func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
 	if !a.Configured || s.showGuide {
 		lines = append(lines, stepLines(l, th, acc, *p, w)...)
 	} else {
-		if p.ReconfigureNote != "" {
+		if p.ReconfigureNote != "" && !quiet {
 			lines = append(lines, wrapLines(p.ReconfigureNote, w, " ", " ", muted)...)
 		}
 		lines = append(lines, " "+muted.Render(l.T("i setup guide")))
@@ -424,7 +434,7 @@ func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
 	if a.Configured && a.OnDisk {
 		keys = append(keys, l.T("s sync this account"), l.T("C chat list only (for 5 Scope)"))
 	}
-	if len(keys) > 0 {
+	if len(keys) > 0 && !quiet {
 		lines = append(lines, "")
 		for _, k := range keys {
 			lines = append(lines, " "+th.OKStyle().Render(k))

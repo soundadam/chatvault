@@ -55,12 +55,23 @@ func TestUISingleAccountHasNoSelector(t *testing.T) {
 func TestUIAccountSelector(t *testing.T) {
 	m, a, b := twoAccountModel(t, 100, 24)
 	got := folded(plain(m))
-	for _, want := range []string{"Chats · all accounts", "Shared wxid_a 2", "Shared wxid_b 2", "OnlyA wxid_a 2", "A account"} {
+	for _, want := range []string{"Chats · all accounts", "Shared wxid_a 2", "Shared wxid_b 2", "OnlyA wxid_a 2"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("chats of two accounts lack %q:\n%s", want, got)
 		}
 	}
+	// The A hint is a rank-2 footer hint: the quiet footer leaves it to
+	// the ? guide, the detailed one shows it.
+	if strings.Contains(got, "A account") {
+		t.Fatalf("quiet footer shows the A hint:\n%s", got)
+	}
 	checkFits(t, m)
+	m.detailed = true
+	if got := folded(plain(m)); !strings.Contains(got, "A account") {
+		t.Fatalf("detailed footer lacks the A hint:\n%s", got)
+	}
+	checkFits(t, m)
+	m.detailed = false
 	if len(m.shown) != 4 {
 		t.Fatalf("all accounts show %d chats, want 4", len(m.shown))
 	}
@@ -172,6 +183,9 @@ func TestUISyncSelectedSource(t *testing.T) {
 		return &pipeline.Report{Added: 1}, nil
 	}
 
+	// The detailed footer names the source s syncs; quiet leaves it to the
+	// panel title.
+	m.detailed = true
 	// All sources shown: s syncs every configured one.
 	pressDrive(m, "s")
 	if len(got) != 1 || got[0].Platform != "" || got[0].Account != "" || got[0].ToolVersion != "dev" {
@@ -212,6 +226,10 @@ func TestUISyncSelectedSource(t *testing.T) {
 
 func TestUIAccountHintNoun(t *testing.T) {
 	m, _, _ := twoAccountModel(t, 120, 30)
+	if got := plain(m); strings.Contains(got, "A account") || strings.Contains(got, "A source") {
+		t.Fatalf("quiet footer shows the A hint:\n%s", got)
+	}
+	m.detailed = true
 	if got := plain(m); !strings.Contains(got, "A account") || strings.Contains(got, "A source") {
 		t.Fatalf("one platform, two accounts:\n%s", got)
 	}

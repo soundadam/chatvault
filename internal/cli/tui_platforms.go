@@ -114,6 +114,35 @@ func checkLines(l loc, th tui.Theme, acc int, p PlatformOverview, w int) []strin
 	return lines
 }
 
+// compactCheckLines are checkLines for the quiet view: a passing (or
+// merely informational) check is one line, its detail cut to fit; a
+// warning, an error or any other status keeps its whole detail.
+func compactCheckLines(l loc, th tui.Theme, acc int, p PlatformOverview, w int) []string {
+	lines := []string{" " + th.Title(acc).Render(l.T("Environment & version checks"))}
+	if len(p.Checks) == 0 {
+		return append(lines, " "+th.MutedStyle().Render(l.T("no checks for this app")))
+	}
+	for _, c := range p.Checks {
+		mark := th.Status(c.Status).Render(statusMark(c.Status))
+		switch c.Status {
+		case "ok", "muted", "":
+			label := ansi.Truncate(c.Label, max(1, w-3), "…") // tui.Fit pads
+			if d := oneLine(c.Detail); d != "" {
+				if room := w - 3 - ansi.StringWidth(label) - 3; room >= 6 {
+					label += th.MutedStyle().Render(" · " + ansi.Truncate(d, room, "…"))
+				}
+			}
+			lines = append(lines, " "+mark+" "+label)
+		default:
+			lines = append(lines, " "+mark+" "+tui.Fit(c.Label, max(1, w-3)))
+			if c.Detail != "" {
+				lines = append(lines, wrapLines(c.Detail, w, "   ", "   ", th.MutedStyle())...)
+			}
+		}
+	}
+	return lines
+}
+
 // stepLines are the platform's setup walkthrough, numbered and wrapped
 // under each number.
 func stepLines(l loc, th tui.Theme, acc int, p PlatformOverview, w int) []string {
