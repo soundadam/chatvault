@@ -13,6 +13,8 @@ type MediaQuery struct {
 	Limit  int    // newest first; 0: 1000
 	// SourceID keeps one source's (account's) attachments; 0 keeps all.
 	SourceID int64
+	// InScopeOnly keeps only chats in scope (the active curated set).
+	InScopeOnly bool
 }
 
 // MediaItem is one attachment with the message and chat it belongs to.
@@ -37,6 +39,9 @@ func (v *Vault) MediaItems(ctx context.Context, q MediaQuery) ([]MediaItem, erro
 	}
 	if q.SourceID != 0 {
 		where, args = append(where, "a.source_id = ?"), append(args, q.SourceID)
+	}
+	if q.InScopeOnly {
+		where = append(where, notOutOfScopeSQL("m.source_id", "m.chat"))
 	}
 	for _, t := range SearchTerms(q.Query) {
 		pat := "%" + likeEscape(t) + "%"

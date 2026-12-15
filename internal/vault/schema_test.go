@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,6 +263,15 @@ func populateAt(t *testing.T, v *Vault, ver int) {
 	if ver >= 7 {
 		stmts = append(stmts, `UPDATE parsed SET recalled = 0`)
 	}
+	if ver >= 8 {
+		stmts = append(stmts,
+			`INSERT INTO sync_scope (source_id, mode, updated_at) VALUES (1, 'selected', 1700000007)`,
+			`INSERT INTO sync_scope_chats (source_id, chat, mark, updated_at) VALUES (1, 'wxid_bob', 'include', 1700000007)`,
+			`INSERT INTO chat_catalog (source_id, chat, kind, seen, skipped, run_id) VALUES (1, '1@chatroom', 'group', 3, 1, 1)`)
+	}
+	if ver >= 9 {
+		stmts = append(stmts, `INSERT INTO sync_scope_kinds (source_id, kind, mode, updated_at) VALUES (1, 'direct', 'all', 1700000008)`)
+	}
 	for _, s := range stmts {
 		if _, err := v.DB.Exec(s); err != nil {
 			t.Fatalf("v%d: %s: %v", ver, s, err)
@@ -447,5 +458,94 @@ func TestFailedSnapshotAbortsUpgrade(t *testing.T) {
 	ro.DB.QueryRow("PRAGMA user_version").Scan(&ver)
 	if ver != SchemaVersion()-1 {
 		t.Fatalf("user_version = %d after aborted upgrade, want %d", ver, SchemaVersion()-1)
+	}
+}
+
+// TestChatScopeV9 checks that v9 keeps v_chat_scope's twelve columns in
+// order, appends kind_mode, and decides in_scope exactly as v8 did until a
+// kind gets its own mode.
+func TestChatScopeV9(t *testing.T) {
+	const seed = `
+INSERT INTO sources (id, platform, account, self) VALUES (1, 'wechat', 'wxid_me_1', 'wxid_me');
+INSERT INTO runs (id, source_id, started_at) VALUES (1, 1, 1700000000);
+INSERT INTO chats (source_id, chat, kind, first_time, last_time, message_count) VALUES
+    (1, 'wxid_a', 'direct', 1, 10, 3), (1, '1@chatroom', 'group', 1, 20, 5), (1, '2@chatroom', 'group', 1, 30, 7);
+INSERT INTO chat_catalog (source_id, chat, kind, seen, skipped, run_id) VALUES
+    (1, 'wxid_b', 'direct', 4, 1, 1), (1, '3@chatroom', 'group', 9, 1, 1), (1, 'gh_x', 'official', 2, 1, 1);
+INSERT INTO sync_scope (source_id, mode, updated_at) VALUES (1, 'selected', 1);
+INSERT INTO sync_scope_chats (source_id, chat, mark, updated_at) VALUES
+    (1, '1@chatroom', 'include', 1), (1, 'wxid_a', 'exclude', 1), (1, 'wxid_ghost', 'include', 1);`
+	read := func(v *Vault, cols string) map[string]string {
+		t.Helper()
+		rows, err := v.DB.Query("SELECT chat, " + cols + " FROM v_chat_scope ORDER BY chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]string{}
+		for rows.Next() {
+			var chat, kind, mode, mark string
+			var in, n, seen, skipped, last int64
+			if err := rows.Scan(&chat, &kind, &mode, &mark, &in, &n, &seen, &skipped, &last); err != nil {
+				t.Fatal(err)
+			}
+			out[chat] = fmt.Sprint(kind, mode, mark, in, n, seen, skipped, last)
+		}
+		return out
+	}
+	const cols = "kind, mode, mark, in_scope, message_count, seen, skipped, last_time"
+	dir := t.TempDir()
+	v, err := openAt(dir, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.DB.Exec(seed); err != nil {
+		t.Fatal(err)
+	}
+	before := read(v, cols)
+	v.Close()
+	if v, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if got := read(v, cols); !maps.Equal(got, before) {
+		t.Fatalf("v9 view differs from v8 with no kind modes:\n got %v\nwant %v", got, before)
+	}
+	rows, err := v.DB.Query("SELECT * FROM v_chat_scope LIMIT 0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, _ := rows.Columns()
+	rows.Close()
+	want := []string{"source_id", "platform", "account", "chat", "kind", "mode", "mark", "in_scope",
+		"message_count", "seen", "skipped", "last_time", "kind_mode"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("v_chat_scope columns = %v, want %v", names, want)
+	}
+	// group: all brings in every group but an excluded one; the source stays
+	// selected for the other kinds.
+	if _, err := v.DB.Exec(`INSERT INTO sync_scope_kinds (source_id, kind, mode, updated_at) VALUES (1, 'group', 'all', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	scope := map[string]int{}
+	r2, err := v.DB.Query("SELECT chat, in_scope, kind_mode FROM v_chat_scope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for r2.Next() {
+		var chat, km string
+		var in int
+		if err := r2.Scan(&chat, &in, &km); err != nil {
+			t.Fatal(err)
+		}
+		scope[chat] = in
+		if wantKM := map[bool]string{true: "all"}[strings.HasSuffix(chat, "@chatroom")]; km != wantKM {
+			t.Errorf("%s kind_mode = %q, want %q", chat, km, wantKM)
+		}
+	}
+	r2.Close()
+	wantIn := map[string]int{"wxid_a": 0, "wxid_b": 0, "1@chatroom": 1, "2@chatroom": 1, "3@chatroom": 1, "gh_x": 0, "wxid_ghost": 1}
+	if !maps.Equal(scope, wantIn) {
+		t.Fatalf("in_scope with group: all = %v, want %v", scope, wantIn)
 	}
 }

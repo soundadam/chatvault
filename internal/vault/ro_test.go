@@ -425,4 +425,117 @@ func TestReadOnlyScope(t *testing.T) {
 	if _, err := ro.DB.Exec("DELETE FROM sync_scope"); err == nil {
 		t.Fatal("read-only vault accepted a write")
 	}
+
+	// Per-kind modes show in the summary and per chat.
+	if got := sums[s.src.ID]; got.Active != 1 || got.ColdArchive != 4 || len(got.KindModes) != 0 {
+		t.Fatalf("active/cold = %+v: alice active; bob, dave, eve, room1 cold", got)
+	}
+	must(s.v.SetScopeKindMode(ctx, s.src.ID, "group", ScopeAll))
+	sums, err = ro.ScopeSummaries(ctx)
+	must(err)
+	if got := sums[s.src.ID]; got.Active != 2 || got.ColdArchive != 3 || got.KindModes["group"] != ScopeAll {
+		t.Fatalf("group=all summary = %+v", got)
+	}
+	scopes, err = ro.ChatScopes(ctx, []PrefID{{s.src.ID, "room1@chatroom"}, {s.src.ID, "wxid_eve"}})
+	must(err)
+	if r := scopes[PrefID{s.src.ID, "room1@chatroom"}]; !r.InScope || r.KindMode != ScopeAll {
+		t.Fatalf("room1 scope = %+v", r)
+	}
+	if e := scopes[PrefID{s.src.ID, "wxid_eve"}]; e.InScope || e.KindMode != "" {
+		t.Fatalf("eve scope = %+v", e)
+	}
+	must(s.v.SetScopeKindMode(ctx, s.src.ID, "group", ""))
+	all := ScopeSummary{Mode: ScopeAll, KindModes: map[string]string{"official": ScopeSelected}}
+	if !all.Narrowed() {
+		t.Fatal("a selected kind should narrow the summary")
+	}
+}
+
+// TestInScopeOnly: each query's InScopeOnly drops exactly the chats
+// v_chat_scope has out of scope, and nothing when the flag is off.
+func TestInScopeOnly(t *testing.T) {
+	s, ro, _ := seedReadOnly(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.v.SetScopeMode(ctx, s.src.ID, ScopeSelected))
+	must(s.v.MarkChats(ctx, s.src.ID, MarkInclude, []string{"wxid_alice"}))
+	cold := func(src int64, chat string) bool { return src == s.src.ID && chat != "wxid_alice" }
+
+	cs, _, err := ro.ListChats(ctx, ChatFilter{IncludeHidden: true})
+	must(err)
+	in, n, err := ro.ListChats(ctx, ChatFilter{IncludeHidden: true, InScopeOnly: true})
+	must(err)
+	var want []string
+	for _, c := range cs {
+		if !cold(c.Chat.SourceID, c.Chat.Chat) {
+			want = append(want, c.Chat.Chat)
+		}
+	}
+	if got := chatNames(in); !slices.Equal(got, want) || n != len(want) || !slices.Contains(got, "wxid_alice") || len(cs) == len(in) {
+		t.Fatalf("in-scope chats = %v (%d), want %v", got, n, want)
+	}
+
+	hits, err := ro.Search(ctx, SearchQuery{HasMedia: true, IncludeHidden: true})
+	must(err)
+	inHits, err := ro.Search(ctx, SearchQuery{HasMedia: true, IncludeHidden: true, InScopeOnly: true})
+	must(err)
+	var wantHits []int64
+	for _, h := range hits {
+		if !cold(h.SourceID, h.Chat) {
+			wantHits = append(wantHits, h.MessageID)
+		}
+	}
+	var gotHits []int64
+	for _, h := range inHits {
+		gotHits = append(gotHits, h.MessageID)
+	}
+	if !slices.Equal(gotHits, wantHits) || len(gotHits) == 0 || len(hits) == len(inHits) {
+		t.Fatalf("in-scope hits = %v, want %v of %d", gotHits, wantHits, len(hits))
+	}
+
+	media, err := ro.MediaItems(ctx, MediaQuery{})
+	must(err)
+	inMedia, err := ro.MediaItems(ctx, MediaQuery{InScopeOnly: true})
+	must(err)
+	var wantMedia, gotMedia []string
+	for _, m := range media {
+		if !cold(m.SourceID, m.Chat) {
+			wantMedia = append(wantMedia, m.Filename)
+		}
+	}
+	for _, m := range inMedia {
+		gotMedia = append(gotMedia, m.Filename)
+	}
+	if !slices.Equal(gotMedia, wantMedia) || len(gotMedia) == 0 || len(media) == len(inMedia) {
+		t.Fatalf("in-scope media = %v, want %v", gotMedia, wantMedia)
+	}
+
+	contacts, err := ro.ContactList(ctx, ContactQuery{IncludeGroupMembers: true})
+	must(err)
+	inContacts, err := ro.ContactList(ctx, ContactQuery{IncludeGroupMembers: true, InScopeOnly: true})
+	must(err)
+	byName := map[string]Contact{}
+	for _, c := range inContacts {
+		if c.SourceID == s.src.ID {
+			byName[c.Username] = c
+		}
+		if cold(c.SourceID, c.Username) && !c.GroupOnly {
+			t.Errorf("cold chat %s listed", c.Username)
+		}
+	}
+	if len(inContacts) >= len(contacts) {
+		t.Fatalf("in-scope contacts %d of %d", len(inContacts), len(contacts))
+	}
+	a, ok := byName["wxid_alice"]
+	if !ok || a.GroupMessages != 0 {
+		t.Fatalf("alice = %+v: her room1 messages are cold", a)
+	}
+	if _, ok := byName["wxid_lurker"]; ok {
+		t.Fatal("lurker only spoke in a cold group")
+	}
 }

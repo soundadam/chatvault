@@ -267,6 +267,70 @@ func TestSyncScopeBackfill(t *testing.T) {
 	}
 }
 
+// TestSyncCuratedPreset: the curated preset syncs direct chats and the
+// groups marked include; a direct chat marked exclude stays out, and turning
+// the group track to all backfills the groups it skipped.
+func TestSyncCuratedPreset(t *testing.T) {
+	d := &scopeDriver{dbs: map[string]map[string][]vault.Message{
+		"a.db": {
+			"alice":         {msg(1, "a1")},
+			"bob":           {msg(2, "b1")},
+			"team@chatroom": {msg(3, "t1"), msg(4, "t2")},
+			"club@chatroom": {msg(5, "c1")},
+			"gh_news":       {msg(6, "n1")},
+		},
+	}}
+	source.Register(d)
+	ctx := context.Background()
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	src, err := v.EnsureSource(ctx, scopePlatform, "acct1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.ApplyScopePreset(ctx, src.ID, vault.ScopePresetCurated); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.MarkChats(ctx, src.ID, vault.MarkInclude, []string{"team@chatroom"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.MarkChats(ctx, src.ID, vault.MarkExclude, []string{"bob"}); err != nil {
+		t.Fatal(err)
+	}
+	opt := Options{Platform: scopePlatform, Account: "acct1", NoMedia: true, NoExport: true, NoBackup: true}
+	rep, err := Sync(ctx, v, opt, nil)
+	if err != nil || rep.Added != 3 {
+		t.Fatalf("curated sync: %+v, %v", rep, err)
+	}
+	for chat, want := range map[string]int{"alice": 1, "bob": 0, "team@chatroom": 2, "club@chatroom": 0, "gh_news": 0} {
+		if got := scopeCount(t, v, chat); got != want {
+			t.Errorf("%s: %d messages, want %d", chat, got, want)
+		}
+	}
+	keys, err := v.CuratedChatKeys(ctx)
+	if err != nil || len(keys) != 2 || !keys[vault.PrefID{SourceID: src.ID, Chat: "alice"}] ||
+		!keys[vault.PrefID{SourceID: src.ID, Chat: "team@chatroom"}] {
+		t.Fatalf("curated keys = %v, %v", keys, err)
+	}
+
+	if err := v.SetScopeKindMode(ctx, src.ID, "group", vault.ScopeAll); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 1 {
+		t.Fatalf("pending after group=all = %d", n)
+	}
+	rep, err = Sync(ctx, v, opt, nil)
+	if err != nil || rep.Added != 1 || scopeCount(t, v, "club@chatroom") != 1 || scopeCount(t, v, "bob") != 0 {
+		t.Fatalf("group backfill: %+v, %v", rep, err)
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 0 {
+		t.Fatalf("pending after backfill = %d", n)
+	}
+}
+
 // The state files of the real drivers keep every other field when
 // unmergeState marks their databases unmerged.
 func TestUnmergeDriverStates(t *testing.T) {

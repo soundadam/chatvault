@@ -43,8 +43,11 @@ type ChatFilter struct {
 	// OutOfScope keeps only chats later syncs leave out (v_chat_scope
 	// in_scope 0).
 	OutOfScope bool
-	Limit      int // 0 or less: no limit
-	Offset     int
+	// InScopeOnly keeps only chats in scope (the active curated set): a
+	// chat v_chat_scope does not know counts as in scope.
+	InScopeOnly bool
+	Limit       int // 0 or less: no limit
+	Offset      int
 }
 
 // ChatFilter.Sort orders.
@@ -126,6 +129,9 @@ func (v *Vault) ListChats(ctx context.Context, f ChatFilter) ([]ChatView, int, e
 	}
 	if f.OutOfScope {
 		add("EXISTS (SELECT 1 FROM v_chat_scope x WHERE x.source_id = c.source_id AND x.chat = c.chat AND x.in_scope = 0)")
+	}
+	if f.InScopeOnly {
+		add(notOutOfScopeSQL("c.source_id", "c.chat"))
 	}
 	cond := strings.Join(where, " AND ")
 	var total int

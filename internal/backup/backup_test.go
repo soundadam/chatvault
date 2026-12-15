@@ -155,6 +155,12 @@ func TestBackupSeesViewFilters(t *testing.T) {
 	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped {
 		t.Fatalf("after scope mark change: %+v %v", r, err)
 	}
+	if err := v.SetScopeKindMode(ctx, src.ID, "group", vault.ScopeAll); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || r.Skipped {
+		t.Fatalf("after scope kind change: %+v %v", r, err)
+	}
 	if r, err := Run(ctx, v, target(t, v, "drive"), false, nil); err != nil || !r.Skipped {
 		t.Fatalf("unchanged after scope change: %+v %v", r, err)
 	}

@@ -43,7 +43,7 @@ func TestUIScopeScreen(t *testing.T) {
 		t.Fatalf("space did not pick alice and move on: %v", s.picked)
 	}
 	press(m, "x")
-	if sc := scopeNow(t, m); !sc.Exclude["alice"] || sc.InScope("alice") || !sc.InScope("bob") {
+	if sc := scopeNow(t, m); !sc.Exclude["alice"] || sc.InScope("alice", "") || !sc.InScope("bob", "") {
 		t.Fatalf("scope after x: %+v", sc)
 	}
 	if !strings.Contains(m.status, "excluded 1 chat") || !strings.Contains(m.status, "keeps the 1 message") || len(s.picked) != 0 {
@@ -78,7 +78,7 @@ func TestUIScopeScreen(t *testing.T) {
 		t.Fatalf("filter bob: %v", s.shown)
 	}
 	press(m, "i")
-	if sc := scopeNow(t, m); !sc.Include["bob"] || !sc.InScope("bob") || sc.InScope("alice") {
+	if sc := scopeNow(t, m); !sc.Include["bob"] || !sc.InScope("bob", "") || sc.InScope("alice", "") {
 		t.Fatalf("scope after i: %+v", sc)
 	}
 	press(m, "esc")

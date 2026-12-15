@@ -48,6 +48,21 @@ func (l loc) native() string {
 	return "English"
 }
 
+// registerZH adds entries to zhCatalog. Screens that keep their Chinese in
+// a file of their own (tui_i18n_zh_<stream>.go) call it from init, so
+// parallel work never edits the one catalog file. An English key already
+// there with a different translation is a programming error and panics;
+// the same pair twice is harmless. TestZHCatalogComplete checks the merged
+// map like any other entry.
+func registerZH(entries map[string]string) {
+	for en, zh := range entries {
+		if old, ok := zhCatalog[en]; ok && old != zh {
+			panic(fmt.Sprintf("registerZH: %q already translated as %q, not %q", en, old, zh))
+		}
+		zhCatalog[en] = zh
+	}
+}
+
 // T is s in the screen's language; s must be a literal.
 func (l loc) T(s string) string {
 	if l.zh() {

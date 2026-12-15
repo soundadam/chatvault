@@ -75,7 +75,7 @@ func TestSyncScopeStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Mode != ScopeAll || s.Narrowed() || !s.InScope("anyone") {
+	if s.Mode != ScopeAll || s.Narrowed() || !s.InScope("anyone", "") {
 		t.Fatalf("default scope = %+v", s)
 	}
 	if err := v.SetScopeMode(ctx, src.ID, "some"); err == nil {
@@ -97,7 +97,7 @@ func TestSyncScopeStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Mode != ScopeSelected || !s.InScope("alice") || s.InScope("bob") || s.InScope("carol") {
+	if s.Mode != ScopeSelected || !s.InScope("alice", "") || s.InScope("bob", "") || s.InScope("carol", "") {
 		t.Fatalf("scope = %+v", s)
 	}
 	if err := v.MarkChats(ctx, src.ID, "", []string{"bob"}); err != nil {
@@ -107,7 +107,7 @@ func TestSyncScopeStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ = v.SyncScope(ctx, src.ID)
-	if s.Mode != ScopeAll || !s.InScope("bob") || !s.InScope("carol") || len(s.Include) != 1 {
+	if s.Mode != ScopeAll || !s.InScope("bob", "") || !s.InScope("carol", "") || len(s.Include) != 1 {
 		t.Fatalf("after clear = %+v", s)
 	}
 }

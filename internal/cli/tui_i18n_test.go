@@ -220,3 +220,19 @@ func TestResolveUILang(t *testing.T) {
 		}
 	}
 }
+
+func TestRegisterZH(t *testing.T) {
+	const key = "registerZH test entry"
+	t.Cleanup(func() { delete(zhCatalog, key) })
+	registerZH(map[string]string{key: "测试"})
+	registerZH(map[string]string{key: "测试"}) // the same pair again is fine
+	if got := newLoc(UILangZH).T(key); got != "测试" {
+		t.Fatalf("T = %q", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("conflicting translation did not panic")
+		}
+	}()
+	registerZH(map[string]string{key: "别的"})
+}

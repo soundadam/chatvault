@@ -255,7 +255,7 @@ func (v *Vault) PendingMedia(ctx context.Context, sourceID int64, rescan, includ
 		        (p.kind IN ('file', 'video', 'voice') AND (a.message_id IS NULL OR a.status != 'stored'))
 		     OR (p.kind = 'image' AND %s)
 		  )
-		ORDER BY m.time, m.id`, inScopeSQL("m.source_id", "m.chat"), imageCond)
+		ORDER BY m.time, m.id`, inScopeSQL("m.source_id", "m.chat", "(SELECT ck.kind FROM chats ck WHERE ck.source_id = m.source_id AND ck.chat = m.chat)"), imageCond)
 	rows, err := v.DB.QueryContext(ctx, q, sourceID)
 	if err != nil {
 		return nil, err
@@ -289,7 +289,7 @@ func (v *Vault) UpgradableImages(ctx context.Context, sourceID int64) ([]MediaCa
 		JOIN parsed p ON p.message_id = m.id
 		WHERE m.source_id = ? AND p.kind = 'image' AND a.role = 'image'
 		  AND a.status = 'stored' AND a.variant = 'thumb'
-		  AND `+inScopeSQL("m.source_id", "m.chat")+`
+		  AND `+inScopeSQL("m.source_id", "m.chat", "(SELECT ck.kind FROM chats ck WHERE ck.source_id = m.source_id AND ck.chat = m.chat)")+`
 		ORDER BY m.time, m.id`, sourceID)
 	if err != nil {
 		return nil, err

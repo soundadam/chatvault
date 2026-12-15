@@ -270,11 +270,14 @@ func TestCloudSyncProvider(t *testing.T) {
 func TestSalvageCopiesIntoFreshVault(t *testing.T) {
 	s, rel := seedDoctor(t)
 	src := s.v.Dir
+	ctx := context.Background()
+	if err := s.v.ApplyScopePreset(ctx, s.src.ID, ScopePresetCurated); err != nil {
+		t.Fatal(err)
+	}
 	before := layer1(t, s.v)
 	if err := s.v.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
 	dest := filepath.Join(t.TempDir(), "salvaged")
 	rep, err := Salvage(ctx, src, dest)
 	if err != nil {
@@ -305,6 +308,12 @@ func TestSalvageCopiesIntoFreshVault(t *testing.T) {
 	}
 	if got := layer1(t, d); got != before {
 		t.Errorf("salvaged vault differs:\n%s\nvs\n%s", before, got)
+	}
+	if byName["sync_scope_kinds"].Copied != 1 {
+		t.Errorf("sync_scope_kinds %+v", byName["sync_scope_kinds"])
+	}
+	if sc, err := d.SyncScope(ctx, s.src.ID); err != nil || sc.Mode != ScopeSelected || sc.KindModes["direct"] != ScopeAll {
+		t.Errorf("salvaged scope = %+v, %v", sc, err)
 	}
 	d.Close()
 	rep2 := runDoctor(t, dest, DoctorOptions{Deep: true, VerifyMedia: true})

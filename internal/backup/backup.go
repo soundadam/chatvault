@@ -267,7 +267,7 @@ func copyVault(ctx context.Context, v *vault.Vault, t Target, rs []age.Recipient
 // settings. Parsed rows are not in it; they are rebuilt from the runs.
 func vaultState(ctx context.Context, v *vault.Vault) (string, error) {
 	var runID, runEnd, prefsAt, prefs, mediaAt, mediaStored int64
-	var exports, backups, notes, ui, scopeModes, scopeChats string
+	var exports, backups, notes, ui, scopeModes, scopeChats, scopeKinds string
 	err := v.DB.QueryRowContext(ctx, `SELECT
 		(SELECT coalesce(max(id), 0) FROM runs),
 		(SELECT coalesce(max(finished_at), 0) FROM runs),
@@ -281,14 +281,15 @@ func vaultState(ctx context.Context, v *vault.Vault) (string, error) {
 			coalesce(reviewed_at, ''), ';'), '') FROM (SELECT * FROM chat_prefs ORDER BY source_id, chat)),
 		(SELECT coalesce(group_concat(key || '|' || value, ';'), '') FROM (SELECT * FROM ui_prefs ORDER BY key)),
 		(SELECT coalesce(group_concat(source_id || '|' || mode, ';'), '') FROM (SELECT * FROM sync_scope ORDER BY source_id)),
-		(SELECT coalesce(group_concat(source_id || '|' || chat || '|' || mark, ';'), '') FROM (SELECT * FROM sync_scope_chats ORDER BY source_id, chat))`,
-	).Scan(&runID, &runEnd, &prefsAt, &prefs, &mediaAt, &mediaStored, &exports, &backups, &notes, &ui, &scopeModes, &scopeChats)
+		(SELECT coalesce(group_concat(source_id || '|' || chat || '|' || mark, ';'), '') FROM (SELECT * FROM sync_scope_chats ORDER BY source_id, chat)),
+		(SELECT coalesce(group_concat(source_id || '|' || kind || '|' || mode, ';'), '') FROM (SELECT * FROM sync_scope_kinds ORDER BY source_id, kind))`,
+	).Scan(&runID, &runEnd, &prefsAt, &prefs, &mediaAt, &mediaStored, &exports, &backups, &notes, &ui, &scopeModes, &scopeChats, &scopeKinds)
 	if err != nil {
 		return "", err
 	}
 	// Tags, notes, reviews, view filters and sync scope leave
 	// chat_prefs.updated_at alone, so they are summed up here instead.
-	h := sha256.Sum256([]byte(exports + "\n" + backups + "\n" + notes + "\n" + ui + "\n" + scopeModes + "\n" + scopeChats))
+	h := sha256.Sum256([]byte(exports + "\n" + backups + "\n" + notes + "\n" + ui + "\n" + scopeModes + "\n" + scopeChats + "\n" + scopeKinds))
 	return fmt.Sprintf("v%d r%d/%d m%d/%d p%d/%d %x", vault.SchemaVersion(), runID, runEnd, mediaAt, mediaStored, prefsAt, prefs, h[:8]), nil
 }
 

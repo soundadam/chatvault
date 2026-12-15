@@ -52,6 +52,11 @@ type ContactQuery struct {
 	// that have no chat of their own (not the account itself), and contacts
 	// without a chat that have prefs, such as an alias set on a member.
 	IncludeGroupMembers bool
+	// InScopeOnly keeps the active curated set: chats out of scope
+	// (v_chat_scope in_scope 0) are left out, group activity counts only
+	// groups in scope, and a group-only speaker stays if they spoke in one of
+	// those or have prefs and are not out of scope themselves.
+	InScopeOnly bool
 }
 
 // SharedGroup is a group chat a contact spoke in.
@@ -123,11 +128,27 @@ func (v *Vault) ContactList(ctx context.Context, q ContactQuery) ([]Contact, err
 	if err != nil {
 		return nil, err
 	}
+	var cold map[PrefID]bool
+	if q.InScopeOnly {
+		if cold, err = v.outOfScopeChats(ctx); err != nil {
+			return nil, err
+		}
+		out = slices.DeleteFunc(out, func(c Contact) bool { return cold[PrefID{c.SourceID, c.Username}] })
+		for id, gs := range groups {
+			gs = slices.DeleteFunc(gs, func(g SharedGroup) bool { return cold[PrefID{id.SourceID, g.Chat}] })
+			if len(gs) == 0 {
+				delete(groups, id)
+			} else {
+				groups[id] = gs
+			}
+		}
+	}
 	if q.IncludeGroupMembers {
 		members, err := v.groupOnly(ctx, groups, isChat)
 		if err != nil {
 			return nil, err
 		}
+		members = slices.DeleteFunc(members, func(c Contact) bool { return cold[PrefID{c.SourceID, c.Username}] })
 		out = append(out, members...)
 	}
 
@@ -159,6 +180,24 @@ func (v *Vault) ContactList(ctx context.Context, q ContactQuery) ([]Contact, err
 		return strings.Compare(a.Username, b.Username)
 	})
 	return out, nil
+}
+
+// outOfScopeChats is every chat v_chat_scope has out of scope (in_scope 0).
+func (v *Vault) outOfScopeChats(ctx context.Context) (map[PrefID]bool, error) {
+	rows, err := v.DB.QueryContext(ctx, "SELECT source_id, chat FROM v_chat_scope WHERE in_scope = 0")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[PrefID]bool{}
+	for rows.Next() {
+		var id PrefID
+		if err := rows.Scan(&id.SourceID, &id.Chat); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // groupOnly lists the group-only speakers: senders in groups and contacts

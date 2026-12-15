@@ -41,7 +41,7 @@ func TestScopeCommand(t *testing.T) {
 	if !strings.Contains(out, "excluded 1 chat: WorkGroup (room1@chatroom)") || !strings.Contains(out, "keep the 2 messages") {
 		t.Fatalf("exclude:\n%s", out)
 	}
-	if s := scopeOf(t, dir, src.ID); !s.Exclude["room1@chatroom"] || s.InScope("room1@chatroom") {
+	if s := scopeOf(t, dir, src.ID); !s.Exclude["room1@chatroom"] || s.InScope("room1@chatroom", "") {
 		t.Fatalf("scope after exclude: %+v", s)
 	}
 	out = mustRun(t, dir, "", "scope")
@@ -57,7 +57,7 @@ func TestScopeCommand(t *testing.T) {
 	}
 	mustRun(t, dir, "", "scope", "include", "wxid_alice", "BobNick", "wxid_alice")
 	s := scopeOf(t, dir, src.ID)
-	if s.Mode != vault.ScopeSelected || len(s.Include) != 2 || !s.InScope("wxid_bob") || s.InScope("room1@chatroom") {
+	if s.Mode != vault.ScopeSelected || len(s.Include) != 2 || !s.InScope("wxid_bob", "") || s.InScope("room1@chatroom", "") {
 		t.Fatalf("scope after include: %+v", s)
 	}
 	mustRun(t, dir, "", "scope", "clear", "room1@chatroom", "wxid_bob")

@@ -140,6 +140,7 @@ type SearchQuery struct {
 	HasMedia      bool     // has a stored attachment
 	Since, Until  int64    // unix seconds: Since <= time < Until; 0: open
 	IncludeHidden bool     // also search hidden chats
+	InScopeOnly   bool     // only chats in scope (the active curated set)
 	Limit, Offset int      // Limit 0: 50
 }
 
@@ -245,6 +246,9 @@ func (v *Vault) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 	}
 	if !q.IncludeHidden {
 		add("coalesce(p.hidden, 0) = 0")
+	}
+	if q.InScopeOnly {
+		add(notOutOfScopeSQL("m.source_id", "m.chat"))
 	}
 	if q.Limit <= 0 {
 		q.Limit = 50

@@ -355,4 +355,64 @@ LEFT JOIN chat_catalog cc ON cc.source_id = ids.source_id AND cc.chat = ids.chat
 LEFT JOIN sync_scope sc ON sc.source_id = ids.source_id
 LEFT JOIN sync_scope_chats x ON x.source_id = ids.source_id AND x.chat = ids.chat;
 `,
+	// 9: per-kind scope. sync_scope_kinds overrides a source's mode for one
+	// chat kind (direct, group, openim, official, system, other): user
+	// settings (layer 3). A chat's own mark still wins, then its kind's mode,
+	// then the source's. v_chat_scope keeps its twelve columns in order and
+	// adds kind_mode, the kind's override or ''. With no sync_scope_kinds
+	// rows it decides exactly as v8 did.
+	`
+CREATE TABLE sync_scope_kinds (
+    source_id  INTEGER NOT NULL REFERENCES sources(id),
+    kind       TEXT NOT NULL,
+    mode       TEXT NOT NULL CHECK (mode IN ('all', 'selected')),
+    updated_at INTEGER NOT NULL,     -- unix seconds
+    PRIMARY KEY (source_id, kind)
+);
+
+DROP VIEW v_chat_scope;
+CREATE VIEW v_chat_scope AS
+WITH ids AS (
+    SELECT source_id, chat FROM chats
+    UNION SELECT source_id, chat FROM chat_catalog
+    UNION SELECT source_id, chat FROM sync_scope_chats
+),
+base AS (
+    SELECT ids.source_id,
+           s.platform,
+           s.account,
+           ids.chat,
+           coalesce(nullif(c.kind, ''), nullif(cc.kind, ''), '') AS kind,
+           coalesce(sc.mode, 'all') AS mode,
+           coalesce(x.mark, '') AS mark,
+           coalesce(c.message_count, 0) AS message_count,
+           coalesce(cc.seen, 0) AS seen,
+           coalesce(cc.skipped, 0) AS skipped,
+           max(coalesce(c.last_time, 0), coalesce(cc.last_time, 0)) AS last_time
+    FROM ids
+    JOIN sources s ON s.id = ids.source_id
+    LEFT JOIN chats c ON c.source_id = ids.source_id AND c.chat = ids.chat
+    LEFT JOIN chat_catalog cc ON cc.source_id = ids.source_id AND cc.chat = ids.chat
+    LEFT JOIN sync_scope sc ON sc.source_id = ids.source_id
+    LEFT JOIN sync_scope_chats x ON x.source_id = ids.source_id AND x.chat = ids.chat
+)
+SELECT b.source_id,
+       b.platform,
+       b.account,
+       b.chat,
+       b.kind,
+       b.mode,
+       b.mark,
+       CASE WHEN b.mark = 'exclude' THEN 0
+            WHEN b.mark = 'include' THEN 1
+            WHEN coalesce(sk.mode, b.mode, 'all') = 'all' THEN 1
+            ELSE 0 END AS in_scope,
+       b.message_count,
+       b.seen,
+       b.skipped,
+       b.last_time,
+       coalesce(sk.mode, '') AS kind_mode
+FROM base b
+LEFT JOIN sync_scope_kinds sk ON sk.source_id = b.source_id AND sk.kind = b.kind;
+`,
 }

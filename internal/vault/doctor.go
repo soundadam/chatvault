@@ -806,7 +806,7 @@ type SalvageReport struct {
 // chat_catalog (sync bookkeeping whose skipped flags cannot be recomputed).
 var salvageTables = []string{
 	"sources", "runs", "messages", "revisions", "contacts", "contact_history", "attachments",
-	"chat_prefs", "sync_scope", "sync_scope_chats", "chat_catalog", "ui_prefs",
+	"chat_prefs", "sync_scope", "sync_scope_kinds", "sync_scope_chats", "chat_catalog", "ui_prefs",
 	"exports", "export_files", "backups",
 }
 

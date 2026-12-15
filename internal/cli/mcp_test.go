@@ -495,7 +495,7 @@ func TestMCPTestCommand(t *testing.T) {
 
 	out := mustRun(t, dir, "", "mcp", "test")
 	abs, _ := filepath.Abs(dir)
-	for _, want := range []string{"chatvault MCP self-test", abs, "/opt/homebrew/bin/chatvault", "chatvault test", "v8",
+	for _, want := range []string{"chatvault MCP self-test", abs, "/opt/homebrew/bin/chatvault", "chatvault test", "v9",
 		"1 accounts", "search index", "ok  initialize", "ok  tools/list", "ok  resources/list", "resources/read chatvault://overview",
 		"resources/read chatvault://guide", "ok  prompts/list", "ok  tools/call list_sources", "checks passed"} {
 		if !strings.Contains(out, want) {
@@ -511,7 +511,7 @@ func TestMCPTestCommand(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !rep.OK || rep.Vault != abs || rep.Demo || rep.SchemaVersion != 8 || rep.Accounts != 1 || rep.Messages == 0 ||
+	if !rep.OK || rep.Vault != abs || rep.Demo || rep.SchemaVersion != 9 || rep.Accounts != 1 || rep.Messages == 0 ||
 		rep.Server != "chatvault" || rep.ServerVersion != "test" || rep.Binary != "/opt/homebrew/bin/chatvault" || len(rep.Checks) < 8 {
 		t.Fatalf("report %+v", rep)
 	}
