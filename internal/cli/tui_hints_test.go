@@ -411,3 +411,101 @@ func TestUIHintsDemo(t *testing.T) {
 		}
 	}
 }
+
+// TestUIHintsQuietForms checks the short quiet forms the other tests leave
+// out, and that quiet keeps what it must: the warning on an attachment not
+// stored, a not-set-up account's summary and steps.
+func TestUIHintsQuietForms(t *testing.T) {
+	// Sources: a set-up account drops the platform summary; one still to
+	// set up keeps it and its walkthrough.
+	stubPlatforms(t, fixturePlatforms())
+	m := testModel(t)
+	resize(m, 140, 40)
+	show(m, "6")
+	if got := folded(plain(m)); strings.Contains(got, "4 accounts · 2 ready") || !strings.Contains(got, "state ready (3/3 DBs)") {
+		t.Fatalf("quiet set-up account:\n%s", plain(m))
+	}
+	press(m, "j")
+	press(m, "j") // not set up
+	if got := folded(plain(m)); !strings.Contains(got, "4 accounts · 2 ready") || !strings.Contains(got, "How setup works") || !strings.Contains(got, "K set up") {
+		t.Fatalf("quiet account to set up:\n%s", plain(m))
+	}
+
+	// Storage: no backups is a bare "none" when quiet.
+	show(m, "7")
+	if got := folded(plain(m)); strings.Contains(got, "none: chatvault backup add") || strings.Contains(got, "chatvault mcp config") {
+		t.Fatalf("quiet storage backups:\n%s", plain(m))
+	}
+	m.detailed = true
+	if got := folded(plain(m)); !strings.Contains(got, "none: chatvault backup add") || !strings.Contains(got, "chatvault mcp config") {
+		t.Fatalf("detailed storage backups:\n%s", plain(m))
+	}
+	m.detailed = false
+
+	// Media: a stored attachment has no key line when quiet; one not
+	// stored keeps its warning; no match is one short line.
+	seedMedia(t, m.v)
+	show(m, "3")
+	s := m.screens[scrMedia].(*mediaScreen)
+	if len(s.items) == 0 {
+		t.Fatal("no media")
+	}
+	const keys = "enter open · O reveal in Finder"
+	if got := plain(m); strings.Contains(got, keys) {
+		t.Fatalf("quiet media detail shows the keys:\n%s", got)
+	}
+	m.detailed = true
+	if got := plain(m); !strings.Contains(got, keys) {
+		t.Fatalf("detailed media detail lacks the keys:\n%s", got)
+	}
+	m.detailed = false
+	press(m, "f")
+	press(m, "f") // missing
+	if got := folded(plain(m)); len(s.items) != 1 || !strings.Contains(got, "download it in WeChat") {
+		t.Fatalf("quiet media hides the missing warning:\n%s", plain(m))
+	}
+	press(m, "f")
+	press(m, "f") // all again
+	press(m, "/")
+	typeIn(m, "zzzqqq")
+	press(m, "enter")
+	if len(s.items) != 0 {
+		t.Fatalf("zzzqqq matched %d", len(s.items))
+	}
+	if got := folded(plain(m)); !strings.Contains(got, "No matching attachments.") || strings.Contains(got, "f and t change the filters") {
+		t.Fatalf("quiet media without matches:\n%s", plain(m))
+	}
+	m.detailed = true
+	if got := folded(plain(m)); !strings.Contains(got, "f and t change the filters") {
+		t.Fatalf("detailed media without matches:\n%s", plain(m))
+	}
+	m.detailed = false
+
+	// Search: an empty preview is a bare frame when quiet; no match is
+	// one short line.
+	const preview = "The selected message's day shows here"
+	show(m, "4")
+	if got := folded(plain(m)); strings.Contains(got, preview) || !strings.Contains(got, "Type to search messages and filenames.") {
+		t.Fatalf("quiet empty search:\n%s", plain(m))
+	}
+	m.detailed = true
+	if got := folded(plain(m)); !strings.Contains(got, preview) || !strings.Contains(got, "all words must match") {
+		t.Fatalf("detailed empty search:\n%s", plain(m))
+	}
+	m.detailed = false
+	fastSearch(t)
+	press(m, "/")
+	if !m.typing() {
+		press(m, "4")
+	}
+	typeIn(m, "zzzqqq")
+	press(m, "esc")
+	if got := folded(plain(m)); !strings.Contains(got, "No messages match.") || strings.Contains(got, "c, t and H") {
+		t.Fatalf("quiet search without matches:\n%s", plain(m))
+	}
+	m.detailed = true
+	if got := folded(plain(m)); !strings.Contains(got, "c, t and H change the filters") {
+		t.Fatalf("detailed search without matches:\n%s", plain(m))
+	}
+	checkFits(t, m)
+}

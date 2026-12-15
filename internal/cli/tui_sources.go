@@ -5,7 +5,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
 )
@@ -353,17 +352,14 @@ func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
 	if p == nil {
 		return []string{" " + muted.Render(l.T("no messaging app to show"))}
 	}
-	// The quiet view keeps what a set-up account needs: the readiness
-	// summary (one line), its checks (whole for any that warn or fail),
-	// state and issues, but not the notes and keys around them; an account
-	// still to set up keeps its steps.
+	// The quiet view keeps what a set-up account needs: its checks (whole
+	// for any that warn or fail), state, figures and issues, but not the
+	// platform's summary (the list names each account's state), notes and
+	// keys around them; an account still to set up keeps its summary and
+	// steps.
 	quiet := !m.detailed && !s.showGuide && a != nil && a.Configured
 	lines := platformHeader(l, th, acc, *p, w)
-	switch {
-	case p.Summary == "":
-	case quiet:
-		lines = append(lines, " "+th.Status(platformStatus(*p)).Render(ansi.Truncate(oneLine(p.Summary), max(1, w-1), "…")))
-	default:
+	if p.Summary != "" && !quiet {
 		lines = append(lines, wrapLines(p.Summary, w, " ", " ", th.Status(platformStatus(*p)))...)
 	}
 	lines = append(lines, "")

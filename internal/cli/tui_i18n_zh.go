@@ -48,12 +48,13 @@ var zhCatalog = map[string]string{
 	"open the attachment / reveal it in Finder":                          "打开附件 / 在访达中显示",
 
 	// tui.go
-	"DEMO":                                   "演示",
-	"q leave demo":                           "q 离开演示",
-	"q quit":                                 "q 退出",
-	"? keys":                                 "? 按键",
-	"1-%d screens":                           "1-%d 切换页面",
-	"Keyboard guide":                         "按键指南",
+	"DEMO":           "演示",
+	"q leave demo":   "q 离开演示",
+	"q quit":         "q 退出",
+	"? keys":         "? 按键",
+	"1-%d screens":   "1-%d 切换页面",
+	"Keyboard guide": "按键指南",
+	// The guide's footer is in "Hints / quiet mode" at the end.
 	"Everywhere":                             "全局",
 	"browse: Chats, Contacts, Media, Search": "浏览：会话、联系人、媒体、搜索",
 	"control: Scope (what sync stores), Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)": "管理：范围（同步保存哪些会话）、来源（应用、账号、设置）、存储（磁盘占用、清理、导出）",

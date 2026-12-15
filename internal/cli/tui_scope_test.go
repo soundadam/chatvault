@@ -121,6 +121,11 @@ func TestUIScopeScreen(t *testing.T) {
 	if got := plain(m); !strings.Contains(got, "next sync reads the account again to backfill 1 chat") {
 		t.Fatalf("view with a backfill:\n%s", got)
 	}
+	m.detailed = false
+	if got := plain(m); !strings.Contains(got, "backfill 1 · 1 msg kept") || strings.Contains(got, "append-only") || s.headerLines(m) != 3 {
+		t.Fatalf("quiet view with a backfill:\n%s", got)
+	}
+	m.detailed = true
 
 	// C syncs the chat list only, of this account.
 	var got []pipeline.Options
