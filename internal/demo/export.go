@@ -103,7 +103,11 @@ type ExportSource struct {
 	Messages  int    `json:"messages"`
 	LastTime  int64  `json:"last_time"`
 	ScopeMode string `json:"scope_mode"`
-	Backfill  int    `json:"backfill"`
+	// KindModes is the source's per-kind scope (sync_scope_kinds): kind to
+	// "all" or "selected", only the kinds that do not follow ScopeMode.
+	// encoding/json writes map keys sorted, so the bytes are stable.
+	KindModes map[string]string `json:"kind_modes,omitempty"`
+	Backfill  int               `json:"backfill"`
 }
 
 // ExportChat is one chat with its prefs and scope.
@@ -364,6 +368,12 @@ func exportLang(ctx context.Context, dir, lang string) (*ExportLocale, error) {
 		if len(scope) > 0 && scope[0].Mode != "" {
 			es.ScopeMode = scope[0].Mode
 		}
+		if es.KindModes, err = v.ScopeKindModes(ctx, s.ID); err != nil {
+			return nil, err
+		}
+		if len(es.KindModes) == 0 {
+			es.KindModes = nil
+		}
 		if es.Backfill, err = v.PendingBackfill(ctx, s.ID); err != nil {
 			return nil, err
 		}
@@ -565,8 +575,8 @@ func tourStops(l *ExportLocale, zh bool) []ExportTourStop {
 				"下面的搜索在微信和 QQ 上都找到了装备清单。/ 输入新的搜索；enter 跳到该消息。")},
 		{Screen: 5, Source: wx,
 			Title: t("Scope: what sync stores", "范围：同步保存什么"),
-			Body: t("The old office group is excluded: new messages are no longer stored, and its history stays (the vault never deletes). x excludes, i includes.",
-				"“旧公司闲聊”群已被排除：新消息不再保存，历史记录仍保留（存档库从不删除）。x 排除，i 包含。")},
+			Body: t("This account is curated: one-to-one chats are in, groups and the rest wait to be picked. Weekend hikers was picked; the old office group was not, so its new messages are not stored and its history stays (the vault never deletes). x excludes, i includes.",
+				"这个账号已精选：私聊默认纳入，群聊等其他类型等你挑选。“周末徒步群”已选入；“旧公司闲聊”没有，新消息不再保存，历史记录仍保留（存档库从不删除）。x 排除，i 包含。")},
 		{Screen: 6,
 			Title: t("Sources: apps and accounts", "来源：应用和账号"),
 			Body: t("In the demo these accounts are made up. In your own vault this screen checks WeChat and QQ, sets accounts up (K) and syncs them (s).",

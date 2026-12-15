@@ -77,14 +77,7 @@ func TestBuildShowcase(t *testing.T) {
 			if err != nil || len(names) == 0 {
 				t.Errorf("former names of Lin Xia = %v, %v", names, err)
 			}
-			sc, err := v.SyncScope(ctx, srcs[0].ID)
-			if err != nil || !sc.Exclude[ChatOldOffic] {
-				t.Fatalf("scope = %+v, %v", sc, err)
-			}
-			kept := 0
-			if err := v.Entries(ctx, srcs[0].ID, ChatOldOffic, 0, 1<<40, func(*vault.Entry) error { kept++; return nil }); err != nil || kept != 5 {
-				t.Fatalf("excluded group kept %d messages, want 5 (%v)", kept, err)
-			}
+			checkCurated(t, v, srcs[0].ID, srcs[1].ID)
 			missing, err := v.CountMissing(ctx, vault.MissingFilter{})
 			if err != nil {
 				t.Fatal(err)
@@ -97,6 +90,87 @@ func TestBuildShowcase(t *testing.T) {
 				t.Errorf("missing %+v, with pending %+v; want 1 and 2", missing, all)
 			}
 		})
+	}
+}
+
+// checkCurated checks the WeChat account's curated scope: one-to-one chats
+// in, groups picked one by one, WeChat Work and official accounts not
+// picked, cold archive kept, and two chats only listed in chat_catalog. The
+// QQ account syncs everything.
+func checkCurated(t *testing.T, v *vault.Vault, wx, qq int64) {
+	t.Helper()
+	ctx := context.Background()
+	sc, err := v.SyncScope(ctx, wx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.Mode != vault.ScopeSelected || len(sc.KindModes) != 1 || sc.KindModes["direct"] != vault.ScopeAll {
+		t.Errorf("wechat scope mode %q, kinds %v; want selected with direct: all", sc.Mode, sc.KindModes)
+	}
+	if len(sc.Exclude) != 0 || len(sc.Include) != 1 || !sc.Include[ChatHikers] {
+		t.Errorf("wechat marks include %v, exclude %v; want only %s included", sc.Include, sc.Exclude, ChatHikers)
+	}
+	for kind, want := range map[string]string{"direct": vault.ScopeAll, "group": vault.ScopeSelected,
+		"openim": vault.ScopeSelected, "official": vault.ScopeSelected} {
+		if got := sc.EffectiveKindMode(kind); got != want {
+			t.Errorf("%s follows %q, want %q", kind, got, want)
+		}
+	}
+	if qs, err := v.SyncScope(ctx, qq); err != nil || qs.Narrowed() {
+		t.Errorf("qq scope %+v, %v; want everything", qs, err)
+	}
+
+	chats, err := v.ScopeChats(ctx, wx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type state struct {
+		kind, reason string
+		in, kept     bool
+		count, seen  int
+	}
+	got := map[string]state{}
+	// The per-kind funnel: chats in scope out of chats known.
+	in, known := map[string]int{}, map[string]int{}
+	for _, c := range chats {
+		_, reason := sc.Reason(c.Chat.Chat, c.Kind)
+		got[c.Chat.Chat] = state{c.Kind, reason, c.InScope, c.Kept(), c.Count, c.Seen}
+		known[c.Kind]++
+		if c.InScope {
+			in[c.Kind]++
+		}
+		if want := sc.InScope(c.Chat.Chat, c.Kind); c.InScope != want {
+			t.Errorf("%s: view in_scope %v, SyncScope %v", c.Chat.Chat, c.InScope, want)
+		}
+	}
+	want := map[string]state{
+		ChatLinXia:   {"direct", vault.ScopeReasonKindAll, true, false, 12, 0},
+		ChatHikers:   {"group", vault.ScopeReasonChatInclude, true, false, 10, 0},
+		ChatOldOffic: {"group", vault.ScopeReasonSourceSelected, false, true, 5, 0},
+		ChatDigest:   {"official", vault.ScopeReasonSourceSelected, false, true, 4, 0},
+		ChatAds:      {"group", vault.ScopeReasonSourceSelected, false, false, 0, 4},
+		ChatSupport:  {"openim", vault.ScopeReasonSourceSelected, false, false, 0, 2},
+	}
+	if len(got) != len(want) {
+		t.Errorf("%d wechat scope chats, want %d: %v", len(got), len(want), got)
+	}
+	for chat, w := range want {
+		g, ok := got[chat]
+		if w.seen == 0 {
+			g.seen = 0 // stored chats: seen is whatever the syncs offered
+		}
+		if !ok || g != w {
+			t.Errorf("%s: %+v, want %+v", chat, g, w)
+		}
+	}
+	funnel := map[string][2]int{"direct": {1, 1}, "group": {1, 3}, "openim": {0, 1}, "official": {0, 1}}
+	for kind, f := range funnel {
+		if in[kind] != f[0] || known[kind] != f[1] {
+			t.Errorf("%s: %d of %d in scope, want %d of %d", kind, in[kind], known[kind], f[0], f[1])
+		}
+	}
+	if n, err := v.PendingBackfill(ctx, wx); err != nil || n != 0 {
+		t.Errorf("pending backfill %d, %v; want 0", n, err)
 	}
 }
 

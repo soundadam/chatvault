@@ -1,8 +1,17 @@
 // Package demo builds a small, made-up vault for trying chatvault without
 // any real messaging data: one WeChat and one QQ account, six chats, about
 // fifty messages, a few tiny attachments (some missing or pending), name
-// history, a scope exclusion, a hidden chat, and a little cache and snapshot
-// data for the storage screen to reclaim.
+// history, a curated sync scope, a hidden chat, and a little cache and
+// snapshot data for the storage screen to reclaim.
+//
+// The WeChat account is curated (vault.ScopePresetCurated): one-to-one chats
+// are in, every other kind waits to be picked. One group (ChatHikers) is
+// hand-picked; the old office group and the official account were not, so
+// they are kept as cold archive (out of scope, history stays). Two more
+// chats were only offered by the last sync and never stored: a WeChat Work
+// support account (ChatSupport) and a neighbourhood group (ChatAds). So the
+// per-kind funnel reads direct all in, group partly, openim and official
+// none. The QQ account syncs everything.
 //
 // Everything is generated in Go from fixed tables and fixed timestamps: the
 // same language gives the same messages, attachments and files every time.
@@ -38,18 +47,20 @@ const (
 	QQAccount     = "demo_qq"
 	QQSelf        = "u_demo_me"
 
-	ChatLinXia   = "wxid_linxia"    // a friend: recall, quote, files, a missing one
-	ChatHikers   = "30001@chatroom" // a group with a pending image
-	ChatOldOffic = "40002@chatroom" // a group excluded from sync, history kept
-	ChatDigest   = "gh_demo_digest" // an official account, hidden
-	ChatQQLinXia = "c2c:u_linxia"   // the same friend on QQ: mixed, reply, recall
-	ChatBookClub = "group:20003"    // a QQ group with a text file
-	qqLinXia     = "u_linxia"       // her QQ uid
-	wxChen       = "wxid_chenmo"    // in both groups
-	wxZhou       = "wxid_zhouzhou"  //
-	wxWang       = "wxid_wanglei"   // old office
-	qqChen       = "u_chenmo"       // Chen Mo on QQ
-	qqAnn        = "u_annie"        //
+	ChatLinXia   = "wxid_linxia"          // a friend: recall, quote, files, a missing one
+	ChatHikers   = "30001@chatroom"       // a group with a pending image, hand-picked into scope
+	ChatOldOffic = "40002@chatroom"       // a group not picked: out of scope, history kept
+	ChatAds      = "50003@chatroom"       // a group only seen by sync (chat_catalog), never stored
+	ChatSupport  = "brand_support@openim" // a WeChat Work account only seen by sync, never stored
+	ChatDigest   = "gh_demo_digest"       // an official account, hidden
+	ChatQQLinXia = "c2c:u_linxia"         // the same friend on QQ: mixed, reply, recall
+	ChatBookClub = "group:20003"          // a QQ group with a text file
+	qqLinXia     = "u_linxia"             // her QQ uid
+	wxChen       = "wxid_chenmo"          // in both groups
+	wxZhou       = "wxid_zhouzhou"        //
+	wxWang       = "wxid_wanglei"         // old office
+	qqChen       = "u_chenmo"             // Chen Mo on QQ
+	qqAnn        = "u_annie"              //
 )
 
 // Info says what Build made.
@@ -218,8 +229,8 @@ func (g *gen) wechat() error {
 	ctx := g.ctx
 
 	// Three syncs of the account: Lin Xia's name changes between them, a
-	// message is recalled in the second, the old office group is excluded
-	// before the third.
+	// message is recalled in the second, and before the third the account
+	// is curated (groups and the rest wait to be picked, one group is).
 	contacts := func(linxia vault.UpstreamContact, book string) []vault.UpstreamContact {
 		return []vault.UpstreamContact{
 			linxia,
@@ -229,6 +240,8 @@ func (g *gen) wechat() error {
 			{Username: ChatHikers, Nickname: book, Raw: map[string]any{"nick_name": book}},
 			{Username: ChatOldOffic, Nickname: g.t("Old office banter", "旧公司闲聊"), Raw: map[string]any{"nick_name": g.t("Old office banter", "旧公司闲聊")}},
 			{Username: ChatDigest, Nickname: g.t("Daily Digest", "每日资讯"), Raw: map[string]any{"nick_name": g.t("Daily Digest", "每日资讯")}},
+			{Username: ChatAds, Nickname: g.t("Maple Court deals", "枫林苑团购群"), Raw: map[string]any{"nick_name": g.t("Maple Court deals", "枫林苑团购群")}},
+			{Username: ChatSupport, Nickname: g.t("Trailhead Outfitters support", "山径户外客服"), Raw: map[string]any{"nick_name": g.t("Trailhead Outfitters support", "山径户外客服")}},
 		}
 	}
 	person := func(nick, remark string) vault.UpstreamContact {
@@ -316,13 +329,20 @@ func (g *gen) wechat() error {
 		return err
 	}
 
-	// Leave the old office group out of later syncs: its history stays.
-	if err := g.v.MarkChats(ctx, g.wx.ID, vault.MarkExclude, []string{ChatOldOffic}); err != nil {
+	// Curate the account: one-to-one chats stay in, groups, WeChat Work and
+	// official accounts wait to be picked, and the hikers group is picked.
+	// The old office group and the digest fall out of scope; what the vault
+	// has of them stays (append-only), only new messages are not stored.
+	if err := g.v.ApplyScopePreset(ctx, g.wx.ID, vault.ScopePresetCurated); err != nil {
+		return err
+	}
+	if err := g.v.MarkChats(ctx, g.wx.ID, vault.MarkInclude, []string{ChatHikers}); err != nil {
 		return err
 	}
 
-	// Third sync: you gave her a remark. The excluded group's new message
-	// is offered but not stored.
+	// Third sync: you gave her a remark. The old office group's new message,
+	// a support account and a neighbourhood group are offered but not
+	// stored: they are only listed (chat_catalog), to be picked later.
 	run, err = g.v.BeginRun(ctx, g.wx, "demo")
 	if err != nil {
 		return err
@@ -332,6 +352,20 @@ func (g *gen) wechat() error {
 	}
 	if err := run.Messages(ctx, ChatOldOffic, []vault.Message{
 		text(3006, at(9, 12, 0), wxWang, g.t("Anyone up for lunch?", "有人一起吃午饭吗？")),
+	}); err != nil {
+		return err
+	}
+	if err := run.Messages(ctx, ChatSupport, []vault.Message{
+		text(7001, at(6, 10, 0), ChatSupport, g.t("Your order has shipped: 1 × head torch.", "您的订单已发货：头灯 × 1。")),
+		text(7002, at(7, 15, 30), ChatSupport, g.t("Rate your purchase and get 10% off next time!", "评价本次购物，下次立享九折！")),
+	}); err != nil {
+		return err
+	}
+	if err := run.Messages(ctx, ChatAds, []vault.Message{
+		text(8001, at(7, 8, 0), "wxid_neighbour1", g.t("Fresh strawberries, group buy closes at noon 🍓", "新鲜草莓团购，中午截单 🍓")),
+		text(8002, at(7, 8, 3), "wxid_neighbour2", g.t("+1, two boxes", "+1，两盒")),
+		text(8003, at(9, 9, 0), "wxid_neighbour1", g.t("Water will be off 10–12 tomorrow.", "明天 10–12 点停水。")),
+		text(8004, at(10, 18, 0), "wxid_neighbour3", g.t("Anyone selling a used bike?", "有人出二手自行车吗？")),
 	}); err != nil {
 		return err
 	}
