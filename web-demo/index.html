@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chatvault demo</title>
+<meta name="description" content="Try the chatvault terminal UI in your browser: made-up WeChat and QQ messages, nothing is read from your computer.">
+<meta name="color-scheme" content="dark light">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="site">
+  <a class="logo" href="https://github.com/soundadam/chatvault">chatvault</a>
+  <span class="tag" data-i18n="One vault for your WeChat and QQ chats, on your own Mac.">One vault for your WeChat and QQ chats, on your own Mac.</span>
+</header>
+<main>
+  <div class="win" id="win">
+    <div class="chrome">
+      <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="wtitle">chatvault demo</span>
+      <button type="button" class="theme" id="theme" data-act="theme" aria-label="toggle theme">◐</button>
+    </div>
+    <div class="term" id="app" tabindex="0" aria-live="polite">
+      <p class="loading">loading…</p>
+      <noscript><p>The demo needs JavaScript.</p></noscript>
+    </div>
+  </div>
+</main>
+<footer class="site">
+  <button type="button" class="pill" data-act="copy" title="copy">
+    <span class="dollar">$</span> <code id="brew">brew install --cask soundadam/tap/chatvault</code> <span class="copied" id="copied">copy</span>
+  </button>
+  <a class="gh" href="https://github.com/soundadam/chatvault">GitHub</a>
+  <span class="fine" data-i18n="Made-up data. Nothing leaves this page.">Made-up data. Nothing leaves this page.</span>
+</footer>
+</body>
+</html>
