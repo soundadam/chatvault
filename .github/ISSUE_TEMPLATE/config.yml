@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/soundadam/chatvault/tree/main/docs
+    about: Data model, vault contract and domain reference.
+  - name: Project homepage
+    url: https://soundadam.com/projects/chatvault/
+    about: Overview, install instructions and the online demo sandbox.
+  - name: Security policy
+    url: https://github.com/soundadam/chatvault/blob/main/SECURITY.md
+    about: Report vulnerabilities privately. Please do not open a public issue.
