@@ -30,10 +30,30 @@ question needs.
    (YYYY-MM) or `since`/`until`; with none, it returns the latest messages.
    Follow `has_earlier`/`has_later`/`next_offset` only as far as needed.
 4. **Files** — a message's `attachments` list ids; `get_attachment` describes
-   one and, if it is archived in the vault, gives `local_path`.
+   one and, if it is archived in the vault, gives `local_path`. With
+   `include_content: true` it also returns the content of up to 3 files per
+   call: png/jpeg/gif/webp images up to 2 MiB as image content, and small
+   UTF-8 text files (`.txt`, `.md`, `.csv`, `.json`, `.log`, `.yml`, `.yaml`;
+   up to 64 KiB) as `text_preview`. Other or larger files are not read;
+   `content_note` says why, and `local_path` still points at the file.
 
 `list_chats` browses conversations (filter by kind, folder, name);
-`list_sources` lists the imported accounts.
+`list_sources` lists the imported accounts. To find the busiest chats of a
+period, call `list_chats` with `since`/`until` (only chats with messages in
+it are listed, each with `period_messages`) and `sort: "messages"` (most
+messages first; the default `sort` is `last_active`).
+
+## Sync scope
+
+The user can leave chats out of later syncs (`chatvault` Sources → scope):
+`list_sources` reports each account's `sync_scope_mode` (`all`: every chat
+but excluded ones; `selected`: only chats the user included),
+`excluded_chats` and `pending_backfill` (in-scope chats whose older messages
+the next full sync still has to store). Every chat from `list_chats` has
+`in_scope`; `out_of_scope_only: true` lists the excluded ones. The vault is
+append-only, so an excluded chat keeps what was archived before, but nothing
+newer. **If a chat has `in_scope: false` (or a tool's `note` says it is
+excluded from sync scope), tell the user its archive may be incomplete.**
 
 ## Keeping output small
 
@@ -61,7 +81,8 @@ sent it.
   inclusive, `until` exclusive; a date-only `until` includes that whole day.
 - Chat kinds: `direct`, `group`, `official` (official accounts), `openim`,
   `other`. Message kinds include `text`, `image`, `voice`, `video`, `file`,
-  `link`, `quote`, `system`.
+  `link`, `quote`, `sticker`, `forward`, `system` and `mixed` (one message
+  with several media, e.g. QQ text + images + a file; see `data.elements`).
 - `chat` arguments accept the chat's username or its exact display name or
   alias; an ambiguous name returns the candidates — pass `source_id` and the
   username.
@@ -80,8 +101,22 @@ For questions the tools cannot answer, the vault has stable read-only views
   sender_name, kind, text, data, recalled)`
 - `v_attachments(id, message_id, source_id, platform, account, chat, role,
   variant, status, filename, ext, size, rel_path, sha256)`
+- `v_chat_scope(source_id, platform, account, chat, kind, mode, mark,
+  in_scope, message_count, seen, skipped, last_time)` — each chat's sync
+  scope: `mode` is the account's (`all` or `selected`), `mark` the chat's
+  (`include`, `exclude` or empty), `in_scope` 0 means later syncs leave it
+  out, `skipped` 1 means an earlier sync left messages of it out.
 
 Former names have no view; `find_contacts` returns them as `former_names`.
+
+## Setup (for the user)
+
+If the user asks how to connect another agent or check the setup:
+`chatvault mcp config --client <agent>` prints the settings entry
+(`generic`, `claude-desktop`, `claude-code`, `cursor`, `codex`,
+`antigravity`; add `--demo` for the demo vault), `chatvault mcp test`
+checks the server end to end (`--json` for JSON), and
+`chatvault mcp --demo` serves a temporary demo vault with made-up data.
 
 Times are unix seconds. Never write to the vault, and never read the
 `sources/` directory (it holds account keys and raw platform data).

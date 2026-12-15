@@ -41,7 +41,7 @@ var prompts = []promptDef{{
 	build: func(a map[string]string) string {
 		return fmt.Sprintf(`Summarize the chat %q%s%s from my chatvault archive.
 
-1. Resolve the chat with list_chats (query: the name) unless it is a username; if several match, tell me and pick none.
+1. Resolve the chat with list_chats (query: the name) unless it is a username; if several match, tell me and pick none. If the chat has in_scope: false, tell me its archive may be incomplete.
 2. Read it with get_messages: month for a YYYY-MM period, since/until for a range, otherwise the latest messages. Page with next_offset only while it adds something; stop at about 300 messages and say how far you got.
 3. Summarize: main topics, decisions and who made them, open questions and action items, with dates.%s
 %s`, a["chat"], opt("in source", a["source_id"]), opt("for the period", a["period"]),
@@ -101,7 +101,7 @@ var prompts = []promptDef{{
 		return fmt.Sprintf(`Find %s attachments in my chatvault archive%s%s%s%s.
 
 1. search_messages with role %q%s, newest first, limit 20; add chat/since/until when given.
-2. For each candidate, get_attachment with its attachment id to see the status and, if archived, local_path. Only files with status stored have a local copy.
+2. For each candidate, get_attachment with its attachment id to see the status and, if archived, local_path. Only files with status stored have a local copy. Pass include_content: true only if I need to see an image or read a small text file.
 3. List what you found: filename, size, chat, time, sender, and local_path (or why there is none). Use get_messages around a message only if I need the context.
 %s`, role, opt("matching", a["query"]), opt("in chat", a["chat"]), opt("since", a["since"]), opt("until", a["until"]),
 			role, opt(" and query", a["query"]), citeRule)

@@ -140,6 +140,9 @@ func (s *Server) searchMessages(ctx context.Context, _ *sdk.CallToolRequest, in 
 		if len(cs) == 1 && cs[0].Hidden && !in.IncludeHidden {
 			out.Note = "that chat is hidden by the user: pass include_hidden: true only if the user asked about it"
 		}
+		if slices.ContainsFunc(cs, func(c chatOut) bool { return !c.InScope }) {
+			out.Note = joinNotes(out.Note, outOfScopeNote)
+		}
 	}
 	hits, err := s.v.Search(ctx, q)
 	if errors.Is(err, vault.ErrEmptySearch) {
@@ -168,10 +171,24 @@ func (s *Server) searchMessages(ctx context.Context, _ *sdk.CallToolRequest, in 
 	if err := s.enrich(ctx, out.Messages, true); err != nil {
 		return nil, out, err
 	}
-	if len(out.Messages) == 0 && out.Note == "" {
-		out.Note = "no matches: try fewer or shorter terms, another spelling, or drop filters"
+	if len(out.Messages) == 0 && !strings.Contains(out.Note, "hidden") {
+		out.Note = joinNotes(out.Note, "no matches: try fewer or shorter terms, another spelling, or drop filters")
 	}
 	return nil, out, nil
+}
+
+// outOfScopeNote warns that a chat's archive may be incomplete.
+const outOfScopeNote = "note: this chat is currently excluded from sync scope; results only cover previously archived messages, so tell the user the archive may be incomplete"
+
+// joinNotes joins non-empty notes with "; ".
+func joinNotes(notes ...string) string {
+	var out []string
+	for _, n := range notes {
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 // ---- get_messages ----
@@ -204,6 +221,8 @@ type getMessagesOut struct {
 	HasEarlier bool         `json:"has_earlier" jsonschema:"older messages exist before the first one returned"`
 	HasLater   bool         `json:"has_later" jsonschema:"newer messages exist after the last one returned"`
 	NextOffset int          `json:"next_offset,omitempty" jsonschema:"offset for the next page in the same mode"`
+	InScope    bool         `json:"in_scope" jsonschema:"false: later syncs leave this chat out, so its archive may be incomplete"`
+	Note       string       `json:"note,omitempty"`
 }
 
 func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in getMessagesIn) (*sdk.CallToolResult, getMessagesOut, error) {
@@ -248,8 +267,11 @@ func (s *Server) getMessages(ctx context.Context, _ *sdk.CallToolRequest, in get
 	if err != nil {
 		return nil, out, err
 	}
-	out.SourceID, out.Platform, out.Account, out.Chat, out.ChatName, out.ChatKind =
-		ch.SourceID, ch.Platform, ch.Account, ch.Chat, ch.Name, ch.Kind
+	out.SourceID, out.Platform, out.Account, out.Chat, out.ChatName, out.ChatKind, out.InScope =
+		ch.SourceID, ch.Platform, ch.Account, ch.Chat, ch.Name, ch.Kind, ch.InScope
+	if !ch.InScope {
+		out.Note = outOfScopeNote
+	}
 	src, err := s.v.Source(ctx, ch.SourceID)
 	if err != nil {
 		return nil, out, err
