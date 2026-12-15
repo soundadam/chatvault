@@ -16,9 +16,16 @@ import (
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
-// Every test in the package sees no local messaging accounts unless it
-// says otherwise, so the Overview never reads this machine's archives.
-func init() { tuiLocalSources = func(*vault.Vault) []tuiLocalSource { return nil } }
+// Every test in the package sees no local messaging accounts, apps, or host
+// tool directories unless it says otherwise, so TUI tests never read this
+// machine's real archives or apps.
+func init() {
+	tuiLocalSources = func(*vault.Vault) []tuiLocalSource { return nil }
+	inspectPlatforms = func(context.Context, *vault.Vault) []PlatformOverview { return nil }
+	startPlatformSetup = func(*App, string, string) tea.Cmd { return nil }
+	probeHelperTools = func() []StorageEntry { return nil }
+	cleanHelperTool = func(id string) CleanResult { return CleanResult{ID: id} }
+}
 
 // stubLocal makes the Overview find ls on this machine for the test.
 func stubLocal(t *testing.T, ls ...tuiLocalSource) {

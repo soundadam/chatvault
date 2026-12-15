@@ -142,6 +142,11 @@ func TestDriverImportAndPrepareNTQQ(t *testing.T) {
 	if err != nil || len(res.Changed) != 1 || len(res.Failed) != 0 {
 		t.Fatalf("Prepare = %+v, %v", res, err)
 	}
+	// Encrypted snapshots must be auto-removed once decrypted.
+	snapDir := filepath.Join(v.SourceDir("qq", accts[0].ID), "snapshot")
+	if _, err := os.Stat(filepath.Join(snapDir, "nt_msg.db")); !os.IsNotExist(err) {
+		t.Fatalf("expected snapshot nt_msg.db to be auto-cleaned, stat err = %v", err)
+	}
 
 	// Verify decrypted plain SQLite is readable.
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(res.PlainDir, "nt_msg.db")+"?mode=ro")

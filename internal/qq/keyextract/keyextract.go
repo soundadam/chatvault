@@ -286,6 +286,22 @@ func PrepareIsolatedApp(ctx context.Context, srcApp, workDir string, logf func(s
 	return dstApp, nil
 }
 
+// RemoveIsolatedApp deletes the temporary QQ.app copy and stamp inside workDir
+// (removing workDir itself if empty). Safe to call when already absent.
+func RemoveIsolatedApp(workDir string) error {
+	if workDir == "" {
+		return nil
+	}
+	var errs []error
+	for _, name := range []string{"QQ.app", "stamp.txt"} {
+		if err := os.RemoveAll(filepath.Join(workDir, name)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	_ = os.Remove(workDir) // succeeds only if empty
+	return errors.Join(errs...)
+}
+
 func appStamp(appPath string) (string, error) {
 	infoPlist := filepath.Join(appPath, "Contents", "Info.plist")
 	st, err := os.Stat(infoPlist)
@@ -304,19 +320,33 @@ func appStamp(appPath string) (string, error) {
 // container's global/nt_db/login.db and <acctID>/nt_db/nt_msg.db into
 // ~/Library/Application Support/QQ (where unsandboxed QQ looks) so QQ unwraps
 // the exact dbkey for the user's real nt_msg.db without modifying the real
-// container. Any preexisting directories are moved aside and restored by the
-// returned cleanup function.
+// container. Pre-existing entries (such as third-party tooling folders) are
+// preserved, while all newly created Electron cache/config/log artifacts and
+// staged directories are removed automatically by the returned cleanup func.
 func stageAccountData(dataRoot, acctID string) (func(), error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
 	stageRoot := filepath.Join(home, "Library", "Application Support", "QQ")
+	return stageAccountDataAt(dataRoot, stageRoot, acctID)
+}
+
+func stageAccountDataAt(dataRoot, stageRoot, acctID string) (func(), error) {
 	if filepath.Clean(stageRoot) == filepath.Clean(dataRoot) {
 		return func() {}, nil
 	}
+	_, statErr := os.Stat(stageRoot)
+	existedBefore := statErr == nil
 	if err := os.MkdirAll(stageRoot, 0o700); err != nil {
 		return nil, err
+	}
+
+	preExisting := map[string]bool{}
+	if entries, err := os.ReadDir(stageRoot); err == nil {
+		for _, e := range entries {
+			preExisting[e.Name()] = true
+		}
 	}
 
 	type backup struct {
@@ -334,6 +364,19 @@ func stageAccountData(dataRoot, acctID string) (func(), error) {
 		for i := len(backups) - 1; i >= 0; i-- {
 			_ = os.RemoveAll(backups[i].orig)
 			_ = os.Rename(backups[i].bak, backups[i].orig)
+		}
+		// Remove any extra Electron/Chromium files created during the brief
+		// capture run (Cache, Cookies, Preferences, Trust Tokens, logs, etc.)
+		// while leaving every pre-existing entry untouched.
+		if entries, err := os.ReadDir(stageRoot); err == nil {
+			for _, e := range entries {
+				if !preExisting[e.Name()] {
+					_ = os.RemoveAll(filepath.Join(stageRoot, e.Name()))
+				}
+			}
+		}
+		if !existedBefore {
+			_ = os.Remove(stageRoot)
 		}
 	}
 

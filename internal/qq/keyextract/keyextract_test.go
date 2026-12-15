@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -140,5 +141,129 @@ func TestRedactorScrubsHexKey(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "<key>") {
 		t.Fatalf("expected <key> marker, got %q", buf.String())
+	}
+}
+
+func TestStageAccountDataCleansResidualsAndPreservesPreexisting(t *testing.T) {
+	dataRoot := t.TempDir()
+	stageRoot := t.TempDir()
+	acctID := "nt_qq_testacct"
+
+	// Populate real container data.
+	if err := os.MkdirAll(filepath.Join(dataRoot, "global", "nt_db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataRoot, "global", "nt_db", "login.db"), []byte("login"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dataRoot, acctID, "nt_db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataRoot, acctID, "nt_db", "nt_msg.db"), []byte("msgdb"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-existing third-party folder & pre-existing global folder in stageRoot.
+	if err := os.MkdirAll(filepath.Join(stageRoot, "NapCat"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stageRoot, "NapCat", "keep.txt"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(stageRoot, "global"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stageRoot, "global", "old.txt"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	restore, err := stageAccountDataAt(dataRoot, stageRoot, acctID)
+	if err != nil {
+		t.Fatalf("stageAccountDataAt: %v", err)
+	}
+
+	// Verify staged files exist.
+	if got, err := os.ReadFile(filepath.Join(stageRoot, acctID, "nt_db", "nt_msg.db")); err != nil || string(got) != "msgdb" {
+		t.Fatalf("staged nt_msg.db = %q, %v", got, err)
+	}
+
+	// Simulate Electron creating cache/config/log artifacts while running.
+	for _, dir := range []string{"Cache", "Code Cache", "Local Storage", "dynamic_package", "log", "versions"} {
+		if err := os.MkdirAll(filepath.Join(stageRoot, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stageRoot, dir, "junk"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"Preferences", "Cookies", "Trust Tokens"} {
+		if err := os.WriteFile(filepath.Join(stageRoot, file), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restore()
+
+	// Pre-existing entries must remain untouched.
+	if got, err := os.ReadFile(filepath.Join(stageRoot, "NapCat", "keep.txt")); err != nil || string(got) != "keep" {
+		t.Fatalf("NapCat damaged: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(stageRoot, "global", "old.txt")); err != nil || string(got) != "old" {
+		t.Fatalf("pre-existing global not restored: %q, %v", got, err)
+	}
+
+	// Staged account and all Electron artifacts must be gone.
+	entries, err := os.ReadDir(stageRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Fatalf("leftover entries in stageRoot: %v, want only [NapCat global]", names)
+	}
+}
+
+func TestStageAccountDataRemovesNewStageRoot(t *testing.T) {
+	dataRoot := t.TempDir()
+	stageRoot := filepath.Join(t.TempDir(), "QQ-new")
+	acctID := "nt_qq_new"
+
+	if err := os.MkdirAll(filepath.Join(dataRoot, acctID, "nt_db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataRoot, acctID, "nt_db", "nt_msg.db"), []byte("msg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	restore, err := stageAccountDataAt(dataRoot, stageRoot, acctID)
+	if err != nil {
+		t.Fatalf("stageAccountDataAt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stageRoot, "Preferences"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	if _, err := os.Stat(stageRoot); !os.IsNotExist(err) {
+		t.Fatalf("expected newly-created stageRoot to be removed, stat err = %v", err)
+	}
+}
+
+func TestRemoveIsolatedApp(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "qq-tools")
+	if err := os.MkdirAll(filepath.Join(dir, "QQ.app", "Contents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stamp.txt"), []byte("v4"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveIsolatedApp(dir); err != nil {
+		t.Fatalf("RemoveIsolatedApp: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("expected empty tools dir removed, stat err = %v", err)
 	}
 }

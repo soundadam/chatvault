@@ -118,8 +118,11 @@ func Prepare(ctx context.Context, acct Account, paths Paths, st *State, keys [][
 		}
 
 		// Snapshot DB (+ optional WAL/SHM) via APFS clonefile so QQ can stay open.
+		// Once decrypted (or failed), remove the transient snapshot immediately so
+		// stale encrypted copies do not accumulate in the vault.
 		snapPath := filepath.Join(paths.Snapshot, rel)
 		if cerr := snapshotDB(src, snapPath); cerr != nil {
+			removeSnapshot(snapPath)
 			failed = append(failed, rel)
 			if progress != nil {
 				progress(Event{DB: rel, Done: i + 1, Total: total, Err: cerr})
@@ -136,6 +139,7 @@ func Prepare(ctx context.Context, acct Account, paths Paths, st *State, keys [][
 
 		profile, pageKey, ok, perr := probeDB(snapPath, candidates)
 		if perr != nil || !ok {
+			removeSnapshot(snapPath)
 			failed = append(failed, rel)
 			if progress != nil {
 				evErr := perr
@@ -150,21 +154,26 @@ func Prepare(ctx context.Context, acct Account, paths Paths, st *State, keys [][
 		if len(pageKey) == 0 {
 			// Unencrypted auxiliary SQLite file: copy straight to plain/.
 			if err := os.MkdirAll(filepath.Dir(plainPath), 0o755); err != nil {
+				removeSnapshot(snapPath)
 				return changed, failed, err
 			}
 			if err := vault.CloneFile(snapPath, plainPath, 0o600); err != nil {
+				removeSnapshot(snapPath)
 				failed = append(failed, rel)
 				continue
 			}
+			removeSnapshot(snapPath)
 			st.DBs[rel] = &DBState{Sig: sig, Profile: "plain", Plain: true, Merged: false}
 		} else {
 			if derr := sqlcipher.DecryptFileWithProfile(snapPath, plainPath, pageKey, profile); derr != nil {
+				removeSnapshot(snapPath)
 				failed = append(failed, rel)
 				if progress != nil {
 					progress(Event{DB: rel, Done: i + 1, Total: total, Err: derr})
 				}
 				continue
 			}
+			removeSnapshot(snapPath)
 			st.DBs[rel] = &DBState{
 				Sig:     sig,
 				PageKey: hex.EncodeToString(pageKey),
@@ -178,6 +187,7 @@ func Prepare(ctx context.Context, acct Account, paths Paths, st *State, keys [][
 			progress(Event{DB: rel, Done: i + 1, Total: total})
 		}
 	}
+	pruneEmptyDirs(paths.Snapshot)
 	return changed, failed, nil
 }
 
@@ -223,4 +233,26 @@ func snapshotDB(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+func removeSnapshot(dst string) {
+	for _, p := range []string{dst, dst + "-wal", dst + "-shm"} {
+		_ = os.Remove(p)
+	}
+}
+
+func pruneEmptyDirs(root string) {
+	if root == "" {
+		return
+	}
+	var dirs []string
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i])
+	}
 }

@@ -181,6 +181,7 @@ func Prepare(ctx context.Context, acct Account, p Paths, st *State, keys [][]byt
 	}
 	close(jobs)
 	wg.Wait()
+	pruneEmptyDirs(p.Snapshot)
 	slices.Sort(changed)
 	slices.Sort(failed)
 	return changed, failed, ctx.Err()
@@ -199,6 +200,7 @@ func prepareOne(acct Account, p Paths, rel string, prev *DBState, keys [][]byte)
 		}
 	}
 	snap := filepath.Join(p.Snapshot, rel)
+	defer removeSnapshot(snap)
 	sig, err = snapshotOne(src, snap)
 	if err != nil {
 		return nil, false, err
@@ -274,4 +276,26 @@ func snapshotOne(src, dst string) (Sig, error) {
 	// Still changing: keep the last copy. A torn copy fails its HMAC check
 	// in decrypt rather than passing silently.
 	return sig, nil
+}
+
+func removeSnapshot(dst string) {
+	for _, p := range []string{dst, dst + "-wal", dst + "-shm"} {
+		_ = os.Remove(p)
+	}
+}
+
+func pruneEmptyDirs(root string) {
+	if root == "" {
+		return
+	}
+	var dirs []string
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i])
+	}
 }

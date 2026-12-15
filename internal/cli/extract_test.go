@@ -148,3 +148,30 @@ func TestResolveQQExtractAccountInteractive(t *testing.T) {
 		t.Fatalf("got %s, want nt_qq_bbbb", acct.ID())
 	}
 }
+
+func TestResolveExtractPlatform(t *testing.T) {
+	wxRoot := makeFakeAccounts(t, "wxid_a_1111")
+	qqRoot := makeFakeQQAccounts(t, "nt_qq_aaaa")
+	empty := t.TempDir()
+
+	// Only QQ present -> auto-select qq.
+	app := &App{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
+	if got, err := app.resolveExtractPlatform(empty, qqRoot, ""); err != nil || got != "qq" {
+		t.Fatalf("only qq = (%q, %v), want (qq, nil)", got, err)
+	}
+
+	// Both present, --account uniquely matches QQ -> auto-select qq.
+	if got, err := app.resolveExtractPlatform(wxRoot, qqRoot, "nt_qq_aaaa"); err != nil || got != "qq" {
+		t.Fatalf("account matches qq = (%q, %v), want (qq, nil)", got, err)
+	}
+
+	// Both present on TTY, user chooses 2 -> qq.
+	var out bytes.Buffer
+	appTTY := &App{In: strings.NewReader("2\n"), Out: &out, Err: io.Discard, StdinTTY: true}
+	if got, err := appTTY.resolveExtractPlatform(wxRoot, qqRoot, ""); err != nil || got != "qq" {
+		t.Fatalf("interactive pick 2 = (%q, %v), want (qq, nil)", got, err)
+	}
+	if !strings.Contains(out.String(), "WeChat") || !strings.Contains(out.String(), "QQ (NTQQ)") {
+		t.Fatalf("prompt output missing platforms: %q", out.String())
+	}
+}

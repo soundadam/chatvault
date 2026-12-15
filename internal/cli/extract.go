@@ -59,8 +59,15 @@ soon as nt_msg.db is unlocked after you log in.`,
 				}
 				p, acct = rp, ra
 			}
+			if p == "" {
+				var err error
+				p, err = app.resolveExtractPlatform(wechat.Root(), qq.Root(), acct)
+				if err != nil {
+					return err
+				}
+			}
 			switch p {
-			case "", "wechat":
+			case "wechat":
 				return app.extractKeys(cmd.Context(), acct, wait, resign, pid, allDBs)
 			case "qq":
 				return app.extractQQKeys(cmd.Context(), acct, wait, pid)
@@ -359,10 +366,12 @@ func (app *App) extractQQKeys(ctx context.Context, account string, wait int, tar
 	}
 
 	launchApp := srcApp
+	toolsDir := ""
 	if targetPID == 0 {
-		toolsDir, err := qqkeyextract.ToolsDir()
-		if err != nil {
-			return err
+		var terr error
+		toolsDir, terr = qqkeyextract.ToolsDir()
+		if terr != nil {
+			return terr
 		}
 		isolated, err := qqkeyextract.PrepareIsolatedApp(ctx, srcApp, toolsDir, func(format string, a ...any) {
 			fmt.Fprintf(app.Out, format+"\n", a...)
@@ -473,6 +482,9 @@ func (app *App) extractQQKeys(ctx context.Context, account string, wait int, tar
 	if _, err := drv.ImportKeys(v, sAcct, importFile); err != nil {
 		return err
 	}
+	if toolsDir != "" {
+		_ = qqkeyextract.RemoveIsolatedApp(toolsDir)
+	}
 
 	var essOpen, essMissing, auxMissing []string
 	for _, db := range opened {
@@ -556,4 +568,45 @@ func (app *App) resolveQQExtractAccount(
 	}
 	chosen := accts[n-1]
 	return chosen, active[chosen.ID()], nil
+}
+
+// resolveExtractPlatform chooses "wechat" or "qq" when `keys extract` is run
+// without --platform. If only one platform has accounts on this machine, it is
+// chosen directly; if --account matches a single platform, that platform wins;
+// if both platforms are present on a terminal, the user is prompted to choose.
+func (app *App) resolveExtractPlatform(wxRoot, qqRoot, account string) (string, error) {
+	wxAccts, _ := wechat.Accounts(wxRoot)
+	qqAccts, _ := qq.Accounts(qqRoot)
+	if len(wxAccts) == 0 && len(qqAccts) > 0 {
+		return "qq", nil
+	}
+	if len(qqAccts) == 0 {
+		return "wechat", nil
+	}
+	if account != "" {
+		_, wxErr := wechat.FindAccount(wxRoot, account)
+		_, qqErr := qq.FindAccount(qqRoot, account)
+		switch {
+		case wxErr == nil && qqErr != nil:
+			return "wechat", nil
+		case qqErr == nil && wxErr != nil:
+			return "qq", nil
+		}
+	}
+	if !app.StdinTTY {
+		return "wechat", nil
+	}
+	fmt.Fprintln(app.Out, "Found accounts on multiple platforms on this Mac:")
+	fmt.Fprintf(app.Out, "  1) WeChat (%d account%s)\n", len(wxAccts), plural(len(wxAccts)))
+	fmt.Fprintf(app.Out, "  2) QQ (NTQQ) (%d account%s)\n", len(qqAccts), plural(len(qqAccts)))
+	fmt.Fprint(app.Out, "Select platform [1-2]: ")
+	line, _ := bufio.NewReader(app.In).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "1", "wechat", "wx":
+		return "wechat", nil
+	case "2", "qq", "ntqq":
+		return "qq", nil
+	default:
+		return "", fmt.Errorf("invalid selection %q; re-run with --platform wechat or --platform qq", strings.TrimSpace(line))
+	}
 }

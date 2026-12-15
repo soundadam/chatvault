@@ -376,4 +376,9 @@ func TestRealWeChatSelectiveSyncAndBackfillWithFailedAuxiliaryDB(t *testing.T) {
 	if total != 4 || distinct != 4 {
 		t.Fatalf("wechat total=%d distinct=%d, want 4", total, distinct)
 	}
+	// Encrypted snapshots must be auto-removed once decrypted.
+	snapDir := filepath.Join(v.SourceDir("wechat", acctID), "snapshot")
+	if _, err := os.Stat(snapDir); !os.IsNotExist(err) {
+		t.Fatalf("expected wechat snapshot dir to be auto-cleaned, stat err = %v", err)
+	}
 }
