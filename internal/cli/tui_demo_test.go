@@ -57,7 +57,7 @@ func demoModel(t *testing.T, lang string, w, h int) *uiModel {
 	}
 	v := openVault(t, dir)
 	m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
-	m.demo = &demoState{dir: v.Dir}
+	m.demo = &demoState{dir: v.Dir, dataLang: demo.Lang(v.Dir)}
 	m.setLoc(newLoc(lang))
 	resize(m, w, h)
 	settle(m, m.load())
@@ -233,6 +233,26 @@ func TestTourKeysAndBodyHeight(t *testing.T) {
 	// A real vault does not open it by itself.
 	if testModel(t).tour != nil {
 		t.Fatal("tour open on a real vault")
+	}
+}
+
+func TestDemoTourSearchAfterLangToggle(t *testing.T) {
+	trapHost(t)
+	for _, startLang := range []string{"en", "zh"} {
+		m := demoModel(t, startLang, 116, 32)
+		settle(m, m.startTour())
+		press(m, "L") // flip UI language away from demo data language
+		// Step from Chats (0) -> Contacts (1) -> Media (2) -> Search (3).
+		press(m, ".")
+		press(m, ".")
+		press(m, ".")
+		if m.active != scrSearch {
+			t.Fatalf("%s: expected Search screen, got %d", startLang, m.active)
+		}
+		s := m.screens[scrSearch].(*searchScreen)
+		if len(s.hits) < 2 {
+			t.Fatalf("%s -> toggled L: Search tour stop found %d hits (query=%q), want >= 2", startLang, len(s.hits), s.input.Value())
+		}
 	}
 }
 

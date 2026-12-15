@@ -515,7 +515,11 @@ func (s *scopeScreen) view(m *uiModel, w, h int) string {
 			name += " (" + c.Chat.Chat + ")"
 		}
 		state := scopeState(c)
-		right := tui.Fit(scopeStateName(l, state), 8) + " " + tui.Fit(scopeMarkName(l, c.Mark), 7) + " " + l.Tf("%7d msgs ", c.Count)
+		stateW := 8
+		if l.zh() {
+			stateW = 11 // "范围外·保留" is 11 cells
+		}
+		right := tui.Fit(scopeStateName(l, state), stateW) + " " + tui.Fit(scopeMarkName(l, c.Mark), 7) + " " + l.Tf("%7d msgs ", c.Count)
 		if in < 50 {
 			right = scopeStateName(l, state) + " "
 		}

@@ -76,7 +76,10 @@ var tourStops = []tourStop{
 		func(m *uiModel) tea.Cmd {
 			s := m.screens[scrSearch].(*searchScreen)
 			if m.demo != nil && strings.TrimSpace(s.input.Value()) == "" {
-				s.input.SetValue(m.loc.T("checklist"))
+				// Search in the language the demo vault's messages were built in,
+				// even if the user toggled the UI language with L.
+				dl := newLoc(or(m.demo.dataLang, m.loc.code()))
+				s.input.SetValue(dl.T("checklist"))
 			}
 			return nil
 		}},

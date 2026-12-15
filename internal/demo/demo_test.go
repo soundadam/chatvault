@@ -32,6 +32,9 @@ func TestBuildShowcase(t *testing.T) {
 			if !IsDemo(info.Dir) {
 				t.Fatal("no marker")
 			}
+			if got := Lang(info.Dir); got != lang {
+				t.Fatalf("Lang() = %q, want %q", got, lang)
+			}
 			if info.Messages < 40 || info.Messages > 60 {
 				t.Fatalf("%d messages, want 40-60", info.Messages)
 			}

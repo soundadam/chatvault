@@ -24,8 +24,9 @@ import (
 
 // demoState marks a model as browsing the demo.
 type demoState struct {
-	dir  string // the demo vault's folder
-	back bool   // opened from onboarding: q goes back there
+	dir      string // the demo vault's folder
+	dataLang string // language the demo vault's messages were generated in ("en" or "zh")
+	back     bool   // opened from onboarding: q goes back there
 }
 
 // What runUI does once a program ends.
@@ -68,7 +69,7 @@ func (m *uiModel) storageCtx() context.Context {
 func demoPlatforms(ctx context.Context, l loc, v *vault.Vault) []PlatformOverview {
 	stats, _ := v.SourceStats(ctx)
 	ps := []PlatformOverview{
-		{Platform: "wechat", DisplayName: "WeChat"},
+		{Platform: "wechat", DisplayName: l.T("WeChat")},
 		{Platform: "qq", DisplayName: "QQ (NTQQ)"},
 	}
 	for i := range ps {

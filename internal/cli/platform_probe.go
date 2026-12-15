@@ -97,7 +97,7 @@ func probeWeChatPlatform(ctx context.Context, v *vault.Vault, statsByRef map[str
 			),
 			probeText(zh,
 				"Keys are saved inside the vault (0600). All daily syncs are read-only and never need sudo again.",
-				"密钥会保存在归档库内（权限 0600）。之后每次日常同步均为只读操作，不再需要 sudo。",
+				"密钥会保存在存档库内（权限 0600）。之后每次日常同步均为只读操作，不再需要 sudo。",
 			),
 		},
 		ReconfigureNote: probeText(zh,

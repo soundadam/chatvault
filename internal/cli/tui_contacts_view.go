@@ -158,7 +158,11 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		} else if b != "" {
 			left += " " + ansi.Strip(b)
 		}
-		right := fmt.Sprintf("%s %6d ", tui.Fit(kindName(l, c.Kind), 6), c.Messages())
+		kindW := 6
+		if l.zh() {
+			kindW = 8 // "仅在群里", "企业微信" are 8 cells
+		}
+		right := fmt.Sprintf("%s %6d ", tui.Fit(kindName(l, c.Kind), kindW), c.Messages())
 		if in < 44 {
 			right = fmt.Sprintf("%6d ", c.Messages())
 		}

@@ -108,7 +108,7 @@ func (app *App) runDemo(ctx context.Context, opt demoOptions) (lang string, back
 	}
 	defer v.Close()
 	m := newUIModel(ctx, app, v)
-	m.demo = &demoState{dir: v.Dir, back: opt.back}
+	m.demo = &demoState{dir: v.Dir, dataLang: demo.Lang(v.Dir), back: opt.back}
 	m.setLoc(newLoc(opt.lang))
 	m.tourOnStart = !opt.noTour
 	err = app.runProgram(ctx, m)

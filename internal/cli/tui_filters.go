@@ -71,8 +71,13 @@ func kindShortName(l loc, k string) string {
 	if !l.zh() {
 		return or(kindShort[k], k)
 	}
-	if k == "member" {
+	switch k {
+	case "member":
 		return l.T("g-o")
+	case "official":
+		return l.T("off")
+	case "openim":
+		return l.T("oim")
 	}
 	return kindName(l, k)
 }

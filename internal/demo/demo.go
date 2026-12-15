@@ -20,6 +20,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "github.com/soundadam/chatvault/internal/parse/qq" // the QQ parser, for Reparse
@@ -64,6 +65,21 @@ func IsDemo(dir string) bool {
 	return err == nil
 }
 
+// Lang reports the content language the demo vault at dir was built in ("zh"
+// or "en"), defaulting to "en" if not recorded.
+func Lang(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, Marker))
+	if err != nil {
+		return "en"
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "lang="); ok && v == "zh" {
+			return "zh"
+		}
+	}
+	return "en"
+}
+
 // Build makes the demo vault in dir, which must be empty or not exist yet.
 // lang is "zh" for Chinese names and messages, else English.
 func Build(ctx context.Context, dir, lang string) (Info, error) {
@@ -75,7 +91,11 @@ func Build(ctx context.Context, dir, lang string) (Info, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Info{}, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, Marker), []byte("chatvault demo vault: made-up data, safe to delete\n"), 0o600); err != nil {
+	markerLang := "en"
+	if lang == "zh" {
+		markerLang = "zh"
+	}
+	if err := os.WriteFile(filepath.Join(dir, Marker), []byte("chatvault demo vault: made-up data, safe to delete\nlang="+markerLang+"\n"), 0o600); err != nil {
 		return Info{}, err
 	}
 	v, err := vault.Open(dir)
