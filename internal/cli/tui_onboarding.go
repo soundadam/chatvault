@@ -31,20 +31,22 @@ type onboardPlatformsMsg struct {
 	platforms []PlatformOverview
 }
 
-// onboardWanted reports whether a new vault should open on onboarding: an
-// app was found and no account on it is set up.
+// onboardWanted reports whether a new vault should open on onboarding: at
+// least one supported app or local account was found, and no account is
+// set up yet.
 func onboardWanted(ps []PlatformOverview) bool {
-	if len(ps) == 0 {
-		return false
-	}
+	anyFound := false
 	for _, p := range ps {
+		if p.Installed || len(p.Accounts) > 0 {
+			anyFound = true
+		}
 		for _, a := range p.Accounts {
 			if a.Configured {
 				return false
 			}
 		}
 	}
-	return true
+	return anyFound
 }
 
 // onboardSplit is the onboarding body's panes.
@@ -87,14 +89,41 @@ func (o *onboarding) setPlatforms(ps []PlatformOverview) {
 		keepA = a.ID
 	}
 	o.platforms, o.sel, o.acct = ps, 0, 0
-	for i, p := range ps {
-		if p.Platform != keepP {
-			continue
+	if keepP == "" {
+		// On initial load, prefer the first platform with a local account,
+		// else the first installed platform, so single-app Macs land on
+		// the app they actually have.
+		firstInstalled := -1
+		for i, p := range ps {
+			if p.Installed && firstInstalled < 0 {
+				firstInstalled = i
+			}
+			hasLocal := false
+			for _, a := range p.Accounts {
+				if a.OnDisk {
+					hasLocal = true
+					break
+				}
+			}
+			if hasLocal {
+				o.sel = i
+				firstInstalled = -2
+				break
+			}
 		}
-		o.sel = i
-		for j, a := range p.Accounts {
-			if a.ID == keepA {
-				o.acct = j
+		if firstInstalled >= 0 {
+			o.sel = firstInstalled
+		}
+	} else {
+		for i, p := range ps {
+			if p.Platform != keepP {
+				continue
+			}
+			o.sel = i
+			for j, a := range p.Accounts {
+				if a.ID == keepA {
+					o.acct = j
+				}
 			}
 		}
 	}
@@ -165,6 +194,7 @@ func (m *uiModel) setupFinished(msg setupFinishedMsg) tea.Cmd {
 	if o := m.onboard; o != nil {
 		if msg.Err == nil {
 			o.ready = &AccountStatus{Platform: msg.Platform, ID: msg.AccountID, Configured: true}
+			o.scroll = 0
 			m.onboardDismissed = true
 		}
 		return tea.Batch(append(cmds, o.reload(m))...)
@@ -288,9 +318,6 @@ func (m *uiModel) onboardKey(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// onboardLeftHead is how many lines the platform list has above its rows.
-const onboardLeftHead = 4
-
 func (m *uiModel) onboardMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 	o := m.onboard
 	w, _ := m.size()
@@ -307,8 +334,9 @@ func (m *uiModel) onboardMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 			o.scroll = max(0, o.scroll+wheel*3)
 			return nil
 		}
+		_, head := m.onboardLeft(tui.Inner(w))
 		// The platform rows lead the single pane.
-		if i := (y - 1 + o.scroll - onboardLeftHead) / 2; y-1+o.scroll >= onboardLeftHead && i < len(o.platforms) && i != o.sel {
+		if i := (y - 1 + o.scroll - head) / 2; y-1+o.scroll >= head && i < len(o.platforms) && i != o.sel {
 			o.sel, o.acct = i, 0
 		}
 		return nil
@@ -319,7 +347,8 @@ func (m *uiModel) onboardMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 			o.acct, o.scroll = 0, 0
 			return nil
 		}
-		if row := y - 1 - onboardLeftHead; row >= 0 && row/2 < len(o.platforms) && row/2 != o.sel {
+		_, head := m.onboardLeft(tui.Inner(sp.leftW))
+		if row := y - 1 - head; row >= 0 && row/2 < len(o.platforms) && row/2 != o.sel {
 			o.sel, o.acct, o.scroll = row/2, 0, 0
 		}
 		return nil
@@ -338,21 +367,19 @@ func (m *uiModel) onboardMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 }
 
 // onboardLeft is the platform list: a welcome, then two lines a platform.
-func (m *uiModel) onboardLeft(w int) []string {
+// start is the line of the first platform row.
+func (m *uiModel) onboardLeft(w int) (lines []string, start int) {
 	th, o := m.theme, m.onboard
-	lines := []string{" " + tui.Fg(th.Brand).Bold(true).Render("Welcome to chatvault")}
-	intro := wrapLines("Connect a messaging app on this Mac to start your vault.", w, " ", " ", th.MutedStyle())
-	for len(intro) < onboardLeftHead-2 {
-		intro = append(intro, "")
-	}
-	lines = append(lines, intro[:onboardLeftHead-2]...)
+	lines = []string{" " + tui.Fg(th.Brand).Bold(true).Render("Welcome to chatvault")}
+	lines = append(lines, wrapLines("Connect a messaging app on this Mac to start your vault.", w, " ", " ", th.MutedStyle())...)
 	lines = append(lines, "")
+	start = len(lines)
 	for i, p := range o.platforms {
 		lines = append(lines, tui.Row(th, p.DisplayName, p.VersionLabel()+" ", w, i == o.sel, th.MutedStyle()))
 		badge := or(p.Summary, map[string]string{"ok": "set up", "warn": "ready to set up"}[platformStatus(p)])
 		lines = append(lines, "   "+th.Status(platformStatus(p)).Render(tui.Fit(oneLine(or(badge, "not found")), max(1, w-4))))
 	}
-	return lines
+	return lines, start
 }
 
 // onboardRight is the selected platform's setup: header, the next steps
@@ -435,7 +462,7 @@ func (m *uiModel) onboardView(w int) string {
 	}
 	var body string
 	if sp.wide {
-		left := m.onboardLeft(tui.Inner(sp.leftW))
+		left, _ := m.onboardLeft(tui.Inner(sp.leftW))
 		right, _ := m.onboardRight(tui.Inner(sp.right))
 		o.scroll = min(o.scroll, max(0, len(right)-rows))
 		body = joinPanes(
@@ -443,7 +470,7 @@ func (m *uiModel) onboardView(w int) string {
 			tui.Panel{Title: title, Lines: right[o.scroll:], Accent: acc}.Render(th, sp.right, h))
 	} else {
 		in := tui.Inner(w)
-		lines := m.onboardLeft(in)
+		lines, _ := m.onboardLeft(in)
 		right, _ := m.onboardRight(in)
 		lines = append(append(lines, ""), right...)
 		o.scroll = min(o.scroll, max(0, len(lines)-rows))

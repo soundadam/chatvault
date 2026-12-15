@@ -67,6 +67,15 @@ func TestUIOnboardingSkipped(t *testing.T) {
 		t.Fatal("onboarding with no app found")
 	}
 
+	// Neither platform installed and no local accounts: skip onboarding.
+	stubPlatforms(t, []PlatformOverview{
+		{Platform: "wechat", DisplayName: "WeChat", Installed: false},
+		{Platform: "qq", DisplayName: "QQ (NTQQ)", Installed: false},
+	})
+	if m := emptyModel(t, 100, 30); m.onboard != nil || m.active != scrChats {
+		t.Fatal("onboarding when neither app is installed")
+	}
+
 	// An account set up already.
 	stubPlatforms(t, configure(freshPlatforms(), "10001"))
 	if m := emptyModel(t, 100, 30); m.onboard != nil || m.active != scrChats {
@@ -150,11 +159,12 @@ func TestUIOnboardingPlatformsAndAccounts(t *testing.T) {
 
 	// Clicks pick a platform and an account.
 	sp := onboardSplit(120)
-	click(m, 3, tui.NavHeight+1+onboardLeftHead+2) // QQ's first line
+	_, head := m.onboardLeft(tui.Inner(sp.leftW))
+	click(m, 3, tui.NavHeight+1+head+2) // QQ's first line
 	if o.sel != 1 {
 		t.Fatalf("click on QQ: platform %d", o.sel)
 	}
-	click(m, 3, tui.NavHeight+1+onboardLeftHead)
+	click(m, 3, tui.NavHeight+1+head)
 	if o.sel != 0 {
 		t.Fatalf("click on WeChat: platform %d", o.sel)
 	}
@@ -278,6 +288,16 @@ func TestUIOnboardingEnterWhenReadyAndDigits(t *testing.T) {
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatal("q did not quit")
+	}
+
+	// QQ-only machine: initial selection lands on QQ, not uninstalled WeChat.
+	qqOnly := freshPlatforms()
+	qqOnly[0].Installed = false
+	qqOnly[0].Accounts = nil
+	stubPlatforms(t, qqOnly)
+	m4 := emptyModel(t, 120, 40)
+	if m4.onboard == nil || m4.onboard.sel != 1 || m4.onboard.platform().Platform != "qq" {
+		t.Fatalf("qq-only initial selection: %+v", m4.onboard)
 	}
 }
 

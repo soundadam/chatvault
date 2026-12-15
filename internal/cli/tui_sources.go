@@ -12,7 +12,7 @@ import (
 // sourcesScreen is where the vault's sources come from: each supported
 // messaging app with its version and environment checks, and under it every
 // account on this machine or in the vault with its readiness and figures.
-// It sets up an account for the first time or again (k), syncs one (s, C)
+// It sets up an account for the first time or again (K), syncs one (s, C)
 // and shows the setup walkthrough (i). It is always there, so a platform
 // can join a vault that already holds another.
 type sourcesScreen struct {
@@ -174,7 +174,7 @@ func (s *sourcesScreen) catalog(m *uiModel) tea.Cmd {
 		m.setStatus("chat list: "+accountName(*sel)+" is not on this Mac", true)
 		return nil
 	case a == nil:
-		m.setStatus("chat list: set up "+accountName(*sel)+" first (k)", true)
+		m.setStatus("chat list: set up "+accountName(*sel)+" first (K)", true)
 		return nil
 	}
 	m.setStatus("", false)
@@ -190,9 +190,9 @@ func (s *sourcesScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		case "esc", "left", "h":
 			s.detail = false
 			return nil
-		case "up", "j", "down", "pgup", "pgdown", "ctrl+b", "ctrl+f", "home", "g":
+		case "up", "k", "j", "down", "pgup", "pgdown", "ctrl+b", "ctrl+f", "home", "g":
 			switch k.String() {
-			case "up":
+			case "up", "k":
 				s.scroll = max(0, s.scroll-1)
 			case "down", "j":
 				s.scroll++
@@ -209,7 +209,7 @@ func (s *sourcesScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	switch k.String() {
 	case "q", "esc":
 		return tea.Quit
-	case "up":
+	case "up", "k":
 		s.move(s.cursor - 1)
 	case "down", "j":
 		s.move(s.cursor + 1)
@@ -232,7 +232,7 @@ func (s *sourcesScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		if _, a := s.selected(); a != nil && !a.Configured && a.OnDisk {
 			return s.setup(m)
 		}
-	case "k":
+	case "K":
 		return s.setup(m)
 	case "C":
 		return s.catalog(m)
@@ -398,9 +398,9 @@ func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
 	var keys []string
 	if a.OnDisk && p.CanSetup {
 		if a.Configured {
-			keys = append(keys, "k re-run setup")
+			keys = append(keys, "K re-run setup")
 		} else {
-			keys = append(keys, "k set up")
+			keys = append(keys, "K set up")
 		}
 	}
 	if a.Configured && a.OnDisk {
@@ -468,9 +468,9 @@ func (s *sourcesScreen) help(m *uiModel) []tui.Hint {
 	_, a := s.selected()
 	if a != nil && a.OnDisk {
 		if a.Configured {
-			h = append(h, tui.Hint{Text: "k re-run setup", Rank: 2})
+			h = append(h, tui.Hint{Text: "K re-run setup", Rank: 2})
 		} else {
-			h = append(h, tui.Hint{Text: "k set up", Rank: 0})
+			h = append(h, tui.Hint{Text: "K set up", Rank: 0})
 		}
 	}
 	if s.syncable() != nil {
@@ -487,9 +487,9 @@ func (s *sourcesScreen) help(m *uiModel) []tui.Hint {
 
 func (s *sourcesScreen) guide() tui.Section {
 	return tui.Section{Title: "Sources", Keys: []tui.Key{
-		{Keys: "↑↓ j g G", What: "move through the apps' accounts (or click one; the wheel moves too)"},
+		{Keys: "↑↓ j k g G", What: "move through the apps' accounts (or click one; the wheel moves too)"},
 		{Keys: "enter", What: "narrow: show the details (esc back); on an account not set up: set it up"},
-		{Keys: "k", What: "set up the account, or run its setup again (runs in this terminal)"},
+		{Keys: "K", What: "set up the account, or run its setup again (runs in this terminal)"},
 		{Keys: "s", What: "sync the selected account (one set up and on this machine)"},
 		{Keys: "C", What: "sync its contacts and chat list only, to choose chats in 5 Scope"},
 		{Keys: "i", What: "show or hide the setup walkthrough"},

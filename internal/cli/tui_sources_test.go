@@ -46,7 +46,7 @@ func TestUISourcesRendersPlatformsAndAccounts(t *testing.T) {
 		"Environment & version checks", "✓ App version", "× Compatibility",
 		"Account wxid_ready_1111", "self wxid_ready", "state ready (3/3 DBs)",
 		"databases 3/3 essential databases readable", "vault 12 chats · 3400 messages · last sync 2026-12-01 10:30",
-		"Run setup again after a WeChat update", "i setup guide", "k re-run setup", "s sync this account", "C chat list only",
+		"Run setup again after a WeChat update", "i setup guide", "K re-run setup", "s sync this account", "C chat list only",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("sources lack %q", want)
@@ -71,10 +71,10 @@ func TestUISourcesRendersPlatformsAndAccounts(t *testing.T) {
 			t.Fatalf("incomplete account lacks %q:\n%s", want, plain(m))
 		}
 	}
-	// Not set up: the walkthrough, k set up.
+	// Not set up: the walkthrough, K set up.
 	press(m, "j")
 	got = folded(plain(m))
-	for _, want := range []string{"How setup works", "1. Quit WeChat when asked.", "k set up"} {
+	for _, want := range []string{"How setup works", "1. Quit WeChat when asked.", "K set up"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("unconfigured account lacks %q:\n%s", want, plain(m))
 		}
@@ -103,6 +103,13 @@ func TestUISourcesRendersPlatformsAndAccounts(t *testing.T) {
 	if s.cursor != 0 {
 		t.Fatalf("g: cursor %d", s.cursor)
 	}
+	// j/k move cleanly through the list without triggering setup.
+	press(m, "j")
+	press(m, "j")
+	press(m, "k")
+	if s.cursor != 1 {
+		t.Fatalf("j j k: cursor %d, want 1", s.cursor)
+	}
 }
 
 func TestUISourcesSetupAndReconfigure(t *testing.T) {
@@ -113,11 +120,11 @@ func TestUISourcesSetupAndReconfigure(t *testing.T) {
 	press(m, "6")
 	s := sourcesOf(m)
 
-	// k re-runs setup on a configured account.
+	// K re-runs setup on a configured account.
 	before := st.count()
-	pressDrive(m, "k")
+	pressDrive(m, "K")
 	if len(*calls) != 1 || (*calls)[0] != (setupCall{"wechat", "wxid_ready_1111"}) {
-		t.Fatalf("k set up %v", *calls)
+		t.Fatalf("K set up %v", *calls)
 	}
 	if m.statusErr || !strings.Contains(m.status, "WeChat wxid_ready_1111 is set up") {
 		t.Fatalf("status after setup %q", m.status)
@@ -144,29 +151,29 @@ func TestUISourcesSetupAndReconfigure(t *testing.T) {
 
 	// Refusals: during a sync, off this Mac, setup not possible in here.
 	m.syncing = true
-	pressDrive(m, "k")
+	pressDrive(m, "K")
 	if len(*calls) != 2 || !strings.Contains(m.status, "wait for the sync") {
-		t.Fatalf("k during a sync: %v %q", *calls, m.status)
+		t.Fatalf("K during a sync: %v %q", *calls, m.status)
 	}
 	m.syncing = false
 	selectSource(t, m, "wxid_gone_4444")
-	pressDrive(m, "k")
+	pressDrive(m, "K")
 	if len(*calls) != 2 || !m.statusErr || !strings.Contains(m.status, "not on this Mac") {
-		t.Fatalf("k off this Mac: %v %q", *calls, m.status)
+		t.Fatalf("K off this Mac: %v %q", *calls, m.status)
 	}
 	selectSource(t, m, "qq")
-	pressDrive(m, "k")
+	pressDrive(m, "K")
 	if len(*calls) != 2 || !m.statusErr || !strings.Contains(m.status, "no account on this Mac") {
-		t.Fatalf("k on a platform without accounts: %v %q", *calls, m.status)
+		t.Fatalf("K on a platform without accounts: %v %q", *calls, m.status)
 	}
 	ps := fixturePlatforms()
 	ps[0].CanSetup = false
 	st.set(ps)
 	pressDrive(m, "r")
 	selectSource(t, m, "wxid_new_3333")
-	pressDrive(m, "k")
+	pressDrive(m, "K")
 	if len(*calls) != 2 || !m.statusErr || !strings.Contains(m.status, "cannot run in this screen") || !strings.Contains(m.status, "keys extract --account wxid_new_3333") {
-		t.Fatalf("k without in-screen setup: %v %q", *calls, m.status)
+		t.Fatalf("K without in-screen setup: %v %q", *calls, m.status)
 	}
 	if got := folded(plain(m)); !strings.Contains(got, "From the command line") {
 		t.Fatalf("no command-line fallback:\n%s", plain(m))
@@ -179,7 +186,7 @@ func TestUISourcesSetupError(t *testing.T) {
 	m := testModel(t)
 	resize(m, 120, 40)
 	press(m, "6")
-	pressDrive(m, "k")
+	pressDrive(m, "K")
 	if !m.statusErr || m.status != "setup WeChat wxid_ready_1111: denied" {
 		t.Fatalf("status %q", m.status)
 	}
@@ -218,7 +225,7 @@ func TestUISourcesSyncAndCatalog(t *testing.T) {
 	// Not set up: C says so; s syncs what it syncs elsewhere.
 	selectSource(t, m, "wxid_new_3333")
 	pressDrive(m, "C")
-	if len(*syncs) != 2 || !m.statusErr || !strings.Contains(m.status, "set up wxid_new_3333 (wxid_new) first (k)") {
+	if len(*syncs) != 2 || !m.statusErr || !strings.Contains(m.status, "set up wxid_new_3333 (wxid_new) first (K)") {
 		t.Fatalf("C on an account not set up: %v %q", *syncs, m.status)
 	}
 	selectSource(t, m, "wxid_gone_4444")
@@ -254,8 +261,9 @@ func TestUISourcesNarrowDetailAndMouse(t *testing.T) {
 	}
 	press(m, "j")
 	press(m, "j")
-	if s.scroll != 2 || s.cursor != 0 {
-		t.Fatalf("j in the details: scroll %d cursor %d", s.scroll, s.cursor)
+	press(m, "k")
+	if s.scroll != 1 || s.cursor != 0 {
+		t.Fatalf("j j k in the details: scroll %d cursor %d", s.scroll, s.cursor)
 	}
 	checkFits(t, m)
 	press(m, "esc")
