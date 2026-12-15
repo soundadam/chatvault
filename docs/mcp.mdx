@@ -1,0 +1,142 @@
+---
+title: "MCP for AI clients"
+description: "Connect Claude Desktop, Claude Code, Cursor, Codex or Antigravity to your vault through a strictly read-only MCP server."
+---
+
+`chatvault mcp` is a **read-only** Model Context Protocol server over stdio. It lets an AI client search and read your archive with six tools, three resources and four prompts, without being able to change anything.
+
+## Try it with zero data
+
+```bash
+chatvault mcp --demo                  # serve the synthetic demo vault (English)
+chatvault mcp --demo --demo-lang zh   # the Chinese demo
+```
+
+`--demo` builds the demo vault in a temporary folder, serves it read-only and deletes it when the client disconnects. It never touches `~/Documents/ChatVault` or WeChat or QQ, so you can wire up a client before setting up any account.
+
+## Connect a client
+
+`chatvault mcp config --client <name>` prints the exact configuration for your client. Add `--demo` to configure the demo server instead of your vault.
+
+<Tabs>
+  <Tab title="Claude Desktop">
+    ```bash
+    chatvault mcp config --client claude-desktop
+    ```
+    Paste the printed `mcpServers` entry into `~/Library/Application Support/Claude/claude_desktop_config.json`, then restart Claude Desktop.
+  </Tab>
+  <Tab title="Claude Code">
+    ```bash
+    chatvault mcp config --client claude-code
+    ```
+    Prints a ready-to-run command of the form:
+    ```bash
+    claude mcp add chatvault -- /opt/homebrew/bin/chatvault mcp --vault ~/Documents/ChatVault
+    ```
+  </Tab>
+  <Tab title="Cursor">
+    ```bash
+    chatvault mcp config --client cursor
+    ```
+    Paste the JSON into `~/.cursor/mcp.json` (every project) or `.cursor/mcp.json` (one project).
+  </Tab>
+  <Tab title="Codex">
+    ```bash
+    chatvault mcp config --client codex
+    ```
+    Prints a TOML `[mcp_servers.chatvault]` block for `~/.codex/config.toml`.
+  </Tab>
+  <Tab title="Antigravity">
+    ```bash
+    chatvault mcp config --client antigravity
+    ```
+    Prints a standard `mcpServers` JSON entry to paste into Antigravity's MCP server configuration.
+  </Tab>
+  <Tab title="Other clients">
+    ```bash
+    chatvault mcp config            # same as --client generic
+    ```
+    Prints a standard `{"mcpServers": {...}}` entry that runs `chatvault mcp --vault <dir>`.
+  </Tab>
+</Tabs>
+
+<Tip>
+`mcp config` writes a **stable binary path**. When chatvault was installed with Homebrew (or into `/usr/local/bin` or `~/.local/bin`), it uses that symlink, such as `/opt/homebrew/bin/chatvault`, instead of a versioned path inside the Homebrew Cellar, so the configuration keeps working after `brew upgrade`.
+</Tip>
+
+## Check the setup
+
+```bash
+chatvault mcp test            # your vault
+chatvault mcp test --demo     # the demo vault
+chatvault mcp test --json     # machine-readable report
+```
+
+`mcp test` runs a real MCP client against the server in-process: `initialize`, `tools/list`, `resources/list` (reading `chatvault://overview` and `chatvault://guide`), `prompts/list`, and a `list_sources` call. It prints a pass/fail checklist with the vault path, schema version, account, chat and message counts, search index status and the binary path, and exits non-zero if any check fails.
+
+If there is no vault yet, `chatvault mcp` says so and suggests running `chatvault` to set one up, or trying `chatvault mcp --demo`.
+
+## Tools
+
+All tools are annotated read-only, idempotent and non-destructive.
+
+| Tool | What it does |
+|---|---|
+| `list_sources` | Accounts in the vault, with schema version and search index state. Per account: `sync_scope_mode` (`all` or `selected`), `excluded_chats` (known chats out of scope) and `pending_backfill` (chats waiting for history to be restored). |
+| `find_contacts` | Find people and groups by name, alias, remark, former name or ID. Returns `former_names`, `matched_fields`, `shared_groups` and `also_as` (the same person on another account or platform). |
+| `list_chats` | List chats with filters (`source_id`, `platform`, `account`, `kind`, `folder`, `query`, `include_hidden`). Each chat carries `in_scope`. `since` / `until` limit to chats active in a window (with `period_messages`), and `sort` is `last_active` (default) or `messages`. |
+| `search_messages` | Full-text search over message text and attachment file names, with chat, kind and time filters. Adds a note when the searched chat is out of sync scope. |
+| `get_messages` | Read a chat around a message, for a month, or for a time window (up to 100 messages; `max_chars` trims long ones). |
+| `get_attachment` | Details of an attachment, with its local path inside the vault's `media/` folder. With `include_content: true` it also returns small images inline (PNG, JPEG, GIF, WebP up to 2 MiB) and small UTF-8 text files (up to 64 KiB). |
+
+### Multimodal attachments
+
+Clients such as Claude Desktop cannot read files on your disk. Pass `include_content: true` to `get_attachment` to receive the content itself:
+
+- **Images** up to 2 MiB, detected by their bytes rather than their extension, come back as MCP image content next to the JSON result.
+- **Text files** (`.txt`, `.md`, `.csv`, `.json`, `.log`, `.yml`, `.yaml`) up to 64 KiB, valid UTF-8 with no NUL bytes, come back as text.
+- **Anything else** (PDF, video, voice, large images) is not read. A `content_note` explains why, and `local_path` is still returned for agents that can open local files.
+
+A single call embeds at most 4 MiB in total. Only files inside the vault's `media/` folder that pass path checks are ever read.
+
+## Resources
+
+| URI | Content |
+|---|---|
+| `chatvault://overview` | Markdown summary of the vault: accounts, chats, messages, date range, search index, and each account's sync scope with a warning when chats are out of scope |
+| `chatvault://sources` | The accounts as JSON |
+| `chatvault://guide` | How to use the tools well: the data model, kinds, time formats, and the read-only SQL views |
+
+## Prompts
+
+| Prompt | Arguments |
+|---|---|
+| `summarize_chat` | `chat` (required), `source_id`, `period`, `focus` |
+| `find_decision` | `topic` (required), `chat`, `since`, `until` |
+| `person_brief` | `person` (required), `source_id` |
+| `find_files` | `query`, `type`, `chat`, `since`, `until` |
+
+## Scope awareness
+
+If you use [selective sync](/selective-sync), some chats may be out of scope: their older messages are kept, but new ones are not archived. The server makes this visible so an AI does not conclude that "nobody discussed it":
+
+- `list_sources` and `chatvault://overview` report each account's mode, excluded chats and pending backfills;
+- `list_chats` marks each chat `in_scope: true` or `false`;
+- `search_messages` adds a note when a searched chat is out of scope;
+- the server instructions and `chatvault://guide` tell the AI to mention that the archive may be incomplete for such chats.
+
+## Security boundaries
+
+<Note>
+The MCP server cannot change your vault, and it cannot read your keys.
+</Note>
+
+- The vault is opened through `vault.OpenReadOnly` (`file:<path>?mode=ro&_pragma=query_only(1)`), so SQLite itself rejects writes.
+- It never reads the private `sources/` folder, where account keys and working copies live.
+- File access is limited to the vault's `media/` folder. Symlinks and paths that leave it are refused.
+- It runs only over stdio for the client that launched it. There is no network listener.
+- Everything stays on your Mac, but whatever a tool returns is sent to the AI provider you use. Decide what you ask about accordingly.
+
+## Without MCP
+
+Any tool that can read SQLite can query the vault directly through the stable `v_*` views. Open it read-only; see the [vault contract](/vault-contract). The repository also ships a minimal Agent Skill at `skills/chatvault/SKILL.md`.

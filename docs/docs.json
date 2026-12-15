@@ -1,0 +1,82 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "chatvault",
+  "description": "Merge WeChat 4.x and QQ (NTQQ) for Mac history into one local, append-only, plaintext SQLite vault, with a calm bilingual TUI, selective sync, optional exports and encrypted backups, and read-only MCP for AI clients.",
+  "colors": {
+    "primary": "#0D9488",
+    "light": "#2DD4BF",
+    "dark": "#0F766E"
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "GitHub",
+        "href": "https://github.com/soundadam/chatvault"
+      },
+      {
+        "label": "Homepage",
+        "href": "https://soundadam.com/projects/chatvault/"
+      }
+    ],
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/soundadam/chatvault"
+    }
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Guides",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": ["index", "quickstart", "platforms"]
+          },
+          {
+            "group": "Using ChatVault",
+            "pages": ["tui", "selective-sync", "exports-and-cache"]
+          },
+          {
+            "group": "Reliability",
+            "pages": ["backups-and-recovery", "troubleshooting"]
+          }
+        ]
+      },
+      {
+        "tab": "AI & Data Contract",
+        "groups": [
+          {
+            "group": "AI integration",
+            "pages": ["mcp"]
+          },
+          {
+            "group": "Data contract",
+            "pages": ["vault-contract", "data-model", "domain-reference"]
+          }
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/soundadam/chatvault",
+      "website": "https://soundadam.com/projects/chatvault/"
+    },
+    "links": [
+      {
+        "header": "chatvault",
+        "items": [
+          {
+            "label": "GitHub",
+            "href": "https://github.com/soundadam/chatvault"
+          },
+          {
+            "label": "soundadam.com",
+            "href": "https://soundadam.com/projects/chatvault/"
+          }
+        ]
+      }
+    ]
+  }
+}

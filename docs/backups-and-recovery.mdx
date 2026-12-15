@@ -1,0 +1,170 @@
+---
+title: "Backups and recovery"
+description: "Encrypted, incremental backups, automatic pre-migration snapshots, chatvault doctor for diagnosis and repair, and chatvault merge for joining vaults."
+---
+
+The vault only grows. If you lose it, the history WeChat or QQ has since cleaned up is gone too. chatvault gives you several layers of protection:
+
+| Layer | What it protects against | Automatic? |
+|---|---|---|
+| `chatvault backup` | Losing the Mac or the disk | After every sync, once a target is added |
+| `.migrations/` snapshots | A schema upgrade going wrong | Yes, before every upgrade |
+| `chatvault doctor` | Damaged indexes, derived data or a partly corrupted database | On demand |
+| `chatvault merge` | History split across two vaults or two Macs | On demand |
+
+## Keep the vault out of cloud-sync folders
+
+<Warning>
+Do not put the vault folder in iCloud Drive (`Library/Mobile Documents`), `Library/CloudStorage`, Dropbox, OneDrive, Google Drive, Nutstore or Syncthing.
+</Warning>
+
+`vault.sqlite` is a live SQLite database in WAL mode. Sync clients copy its files at arbitrary moments while chatvault writes them, and can upload a half-written database, restore an old WAL beside a new database, or create conflict copies. Any of these can corrupt the vault. `chatvault doctor` warns when the vault is inside one of these folders.
+
+Keep the vault on a local disk and send **backups** to the cloud instead. A backup is a finished, checksummed, compressed (and optionally encrypted) file, which sync clients handle safely.
+
+## Backups
+
+<Steps>
+  <Step title="Create an encryption key (recommended)">
+    ```bash
+    chatvault backup keygen ~/.config/chatvault/backup.key
+    ```
+    Keep this file on your Mac or in a password manager, never in the backup folder.
+  </Step>
+  <Step title="Add a target">
+    ```bash
+    chatvault backup add gdrive \
+      --dir "~/Library/CloudStorage/GoogleDrive-<account>/My Drive/ChatVault" \
+      --recipients-file ~/.config/chatvault/backup.key --keep 10
+    ```
+    A backup **target** may live in a cloud folder; it is the live vault that must not.
+  </Step>
+  <Step title="Back up">
+    ```bash
+    chatvault backup          # every target now
+    ```
+    After that, every `chatvault sync` backs up too (`--no-backup` skips it).
+  </Step>
+</Steps>
+
+More targets:
+
+```bash
+chatvault backup add nas --dir /Volumes/backup/ChatVault --plain                  # unencrypted must be explicit
+chatvault backup add usb --dir /Volumes/USB/ChatVault --plain --include-media     # also back up media/
+chatvault backup add offsite --dir /Volumes/Offsite/ChatVault --recipient age1...  # an age public key
+chatvault backup list
+chatvault backup rm usb
+```
+
+### What a backup contains
+
+- A full snapshot of `vault.sqlite` taken with `VACUUM INTO`, compressed with **zstd** and, unless the target is `--plain`, encrypted with **age**: `vault-<UTC time>.sqlite.zst.age`, with a `.sha256` file beside it.
+- No new copy when nothing changed (schema, runs, media, preferences, scope and targets), as long as the last copy is still there.
+- The oldest copies past `--keep` (default 10; `0` keeps all) are removed. Only names chatvault could have written are touched.
+- With `--include-media`, the `media/` files the target does not have yet, written once each. Encrypted targets store each file as an opaque age object whose name reveals neither its hash nor its type.
+- A target folder that does not exist is an error, so a backup never lands on the local disk under the path of an unmounted drive.
+
+<Note>
+Account keys are not in backups. After a restore on a new Mac, set up each account again (see [Platforms](/platforms)) before the next sync. The archived history needs no keys to read.
+</Note>
+
+### Verify and restore
+
+```bash
+chatvault backup verify gdrive --identity ~/.config/chatvault/backup.key
+chatvault backup restore vault-20261214T101130Z.sqlite.zst.age \
+  --to ~/restore --identity ~/.config/chatvault/backup.key
+chatvault status --vault ~/restore
+```
+
+`verify` reads everything: each copy against its `.sha256`, each media file against its name, and, for plain targets, the media manifest. Encrypted media is checked only with `--identity`.
+
+`restore` checks the sha256, decrypts, decompresses and runs SQLite's `quick_check`. Media go to `<to>/media`, each checked; damaged ones are reported and left out (`--no-media` restores only the database). **Restore never overwrites**: restore into a new folder, look at it with `--vault`, then move it into place yourself.
+
+## Pre-migration snapshots
+
+A newer chatvault may upgrade the vault's schema. Before it changes an existing vault, it writes a consistent snapshot of the database into the vault:
+
+```text
+<vault>/.migrations/pre-v7-to-v8-20261214T101130Z.sqlite
+```
+
+- Only the **3 newest** snapshots are kept.
+- If the snapshot cannot be written (for example, the disk is full), the upgrade is aborted and the vault is left untouched.
+- A brand-new vault does not get a snapshot.
+- `doctor --rebuild-derived` and `merge` also write a snapshot first (`pre-rebuild-<time>.sqlite`, `pre-merge-<time>.sqlite`).
+
+Snapshots appear on **7 Storage** as **Migration snapshots**. They are never cleaned automatically; select the entry and press `d` when you no longer need them.
+
+To roll back, quit chatvault and copy a snapshot over `vault.sqlite` (move the old `vault.sqlite-wal` and `vault.sqlite-shm` aside first), then use the chatvault version that matches the snapshot's schema.
+
+## chatvault doctor
+
+`doctor` checks the vault and tells you what to do about anything it finds. Without a repair flag it is **strictly read-only**.
+
+```bash
+chatvault doctor
+```
+
+Each check reports `ok`, `warn` or `FAIL` with a remediation hint:
+
+1. **Location**: is the vault inside a cloud-sync folder?
+2. **SQLite integrity**: `PRAGMA quick_check` (`--deep` runs the full `integrity_check`).
+3. **Foreign keys**: `PRAGMA foreign_key_check`.
+4. **Schema and views**: the schema version matches this chatvault, and `v_sources`, `v_chats`, `v_messages`, `v_attachments` and `v_chat_scope` can be queried.
+5. **Derived data**: chat message counts, parse coverage and parser versions, and the search index.
+6. **Media**: every stored attachment has its file under `media/` (`--verify-media` also checks each SHA-256). Files nothing references are reported, never deleted.
+7. **Hygiene**: WAL size, the number of `.migrations/` snapshots, and whether any backup target is configured.
+
+| Flag | Effect |
+|---|---|
+| `--deep` | Run the full SQLite `integrity_check` |
+| `--verify-media` | Hash every stored media file |
+| `--json` | Structured JSON report |
+| `--redact` | Privacy-safe report to paste into a GitHub issue (see [Troubleshooting](/troubleshooting#report-a-problem-safely)) |
+| `--rebuild-derived` | Snapshot, then rebuild derived data |
+| `--salvage <dest>` | Copy everything readable into a new, healthy vault |
+
+### Rebuild derived data
+
+```bash
+chatvault doctor --rebuild-derived
+```
+
+After a snapshot into `.migrations/`, this rebuilds everything that is derived from the archive: chat summaries, parsed messages for every platform, and the search index, then checkpoints the WAL. It **never** changes imported data (messages, revisions, contacts, attachments) or your settings (aliases, folders, tags, notes, scope, exports, backups, view preferences).
+
+Use it when counts look wrong, search misses messages it should find, or `doctor` reports inconsistent derived data.
+
+### Salvage a damaged vault
+
+```bash
+chatvault doctor --salvage ~/ChatVault-salvaged
+chatvault doctor --vault ~/ChatVault-salvaged
+```
+
+For a vault with partial corruption. The damaged vault is opened read-only, and every readable row of imported data and settings is copied into a new vault at the destination, which must be empty or not exist yet. `media/` is copied too, and derived data is rebuilt. The report lists how many rows were salvaged per table and which tables could not be read. Check the new vault, then move it into place yourself.
+
+<Tip>
+Before salvaging, check whether a recent backup or a `.migrations/` snapshot is enough. A salvage can only copy what is still readable.
+</Tip>
+
+## chatvault merge
+
+Used chatvault on two Macs, or created a second vault by accident? `merge` adds one vault's history into the current one.
+
+```bash
+chatvault merge ~/OtherVault --dry-run    # counts of what would be added, writes nothing
+chatvault merge ~/OtherVault              # snapshot, then merge
+chatvault merge ~/OtherVault --no-media   # skip copying media files
+```
+
+- The other vault is opened strictly read-only.
+- Accounts are matched by platform and account, and new ones are added.
+- Messages, revisions, contacts, name history and attachments are added only when missing; nothing already in the current vault is overwritten. A `missing` or `pending` attachment becomes `stored` when the other vault has its file.
+- Media files the current vault lacks are copied, unless `--no-media`.
+- Your settings for a chat (alias, folder, tags, note) are copied only when the current vault has none for that chat.
+- Derived data is refreshed afterwards.
+- Running the same merge again adds nothing.
+
+`merge` refuses a source that is the current vault itself or does not exist, and always writes a `pre-merge-<time>.sqlite` snapshot into `.migrations/` before writing.

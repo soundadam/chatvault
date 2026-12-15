@@ -1,0 +1,119 @@
+---
+title: "Quickstart"
+description: "Install chatvault, try the zero-data demo, finish first-run onboarding and run your first sync."
+---
+
+## 1. Install
+
+<Tabs>
+  <Tab title="Homebrew (recommended)">
+    ```bash
+    brew trust --tap soundadam/tap
+    brew install --cask soundadam/tap/chatvault
+    ```
+    Update later with `chatvault update` or `brew upgrade --cask chatvault`.
+  </Tab>
+  <Tab title="From source">
+    ```bash
+    make build      # writes bin/chatvault
+    make install    # installs to ~/.local/bin (PREFIX= changes it)
+    ```
+    `make install` warns when another `chatvault` (for example the Homebrew one) comes first in `PATH`.
+  </Tab>
+</Tabs>
+
+Check what you installed:
+
+```bash
+chatvault version
+```
+
+## 2. Try the demo first
+
+```bash
+chatvault demo
+```
+
+The demo builds a vault of made-up chats, under 200 KB, in a temporary folder: one WeChat and one QQ account, six chats and about fifty messages. It includes a recalled message the vault kept, quotes, files (some missing), a renamed contact, a chat left out of sync and a little cache to clean. A seven-stop tour walks through every screen.
+
+<Note>
+The demo never reads WeChat or QQ on your Mac and never opens your own vault. Sync, setup and exports are switched off inside it, and the temporary folder is removed when you quit.
+</Note>
+
+| Option | What it does |
+|---|---|
+| `--lang zh` or `--lang en` | Pick the interface language |
+| `--no-tour` | Do not open the tour (press `T` to start it) |
+| `--keep` | Keep the temporary folder after quitting and print where it is |
+| `--dir <folder>` | Build the demo vault in that folder and keep it, or reopen one built before |
+| `demo create <folder>` | Only build the demo vault, do not open it |
+
+You can also point an AI client at the demo with `chatvault mcp --demo`; see [MCP](/mcp).
+
+## 3. First-run onboarding
+
+Run `chatvault` on its own (the same as `chatvault ui`). When the vault is new and chatvault finds WeChat or QQ on this Mac but no configured account, it opens **onboarding**:
+
+- the left side lists the detected platforms and their versions;
+- the right side shows environment checks, setup steps and the accounts found on this Mac.
+
+| Key | Action |
+|---|---|
+| `enter` | Run setup for the selected account in the terminal |
+| `C` | Sync only the chat list, then jump to **5 Scope** to choose chats |
+| `s` | Sync now |
+| `d` | Open the demo (`q` in the demo returns to onboarding) |
+| `I` | Show or hide the detailed explanations |
+| `esc` | Skip to the workspace |
+
+Prefer the command line? `chatvault check` lists what is still missing (accounts, keys, vault), with a next step under every `FAIL`. See [Platforms](/platforms) for setup details.
+
+## 4. First sync
+
+<Tabs>
+  <Tab title="Archive everything">
+    ```bash
+    chatvault sync
+    ```
+    Copies, merges, parses and archives local media for every configured account, then runs any exports and backups you added.
+  </Tab>
+  <Tab title="Pick chats first">
+    ```bash
+    chatvault sync --catalog          # contacts and chat list only, no messages
+    chatvault scope --all             # every known chat, with numbers
+    chatvault scope mode selected     # archive only the chats you include
+    chatvault scope include "Family" 3
+    chatvault sync                    # stores only the chats in scope
+    ```
+    See [Selective sync](/selective-sync).
+  </Tab>
+</Tabs>
+
+The first sync of a large history (about 480,000 messages) takes around 25 seconds. After that, a sync with nothing new usually takes about a second.
+
+```bash
+chatvault status      # what the vault holds and when it last synced
+chatvault             # browse it in the TUI
+```
+
+<Tip>
+When you are not sure what to do next, `chatvault check`, `chatvault status` and the empty states of the TUI each suggest the next command.
+</Tip>
+
+## Where the vault lives
+
+The vault is `~/Documents/ChatVault` unless you pass `--vault <dir>` or set `$CHATVAULT_HOME`.
+
+```text
+~/Documents/ChatVault/
+  vault.sqlite          # the single source of truth (plaintext SQLite + v_* views)
+  media/                # archived attachments, content-addressed, never rewritten
+  cache/                # derived files such as playable voice copies, safe to delete
+  sources/              # per-account working copies and setup state (private, 0600)
+  .migrations/          # safety snapshots taken before schema upgrades
+  export/               # optional export targets
+```
+
+<Warning>
+Keep the vault folder out of iCloud Drive, Dropbox, OneDrive, Google Drive and similar sync folders. SQLite files that are synced while being written can be corrupted. Use `chatvault backup` to put copies in the cloud; see [Backups and recovery](/backups-and-recovery).
+</Warning>

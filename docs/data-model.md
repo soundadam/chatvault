@@ -1,16 +1,24 @@
+---
+title: "Data model"
+description: "How vault.sqlite (schema v8) is laid out in three layers, how messages, search, media, selective sync, exports and backups work, and the invariants doctor and merge keep."
+---
+
 # Data model
 
-The vault is one SQLite file, `vault.sqlite`, in three layers. Each layer has one
-writer, so any layer above the first can be thrown away and rebuilt.
+The vault is one SQLite file, `vault.sqlite`, at **schema version 8**
+(`PRAGMA user_version`), in three layers. Each layer has one writer, so any
+layer above the first can be thrown away and rebuilt.
 
 | layer | tables | written by | may be rebuilt |
 |---|---|---|---|
-| 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media) | never: only added to |
-| 2 derived | `chats`, `parsed`, `messages_fts`, `search_state`, `chat_catalog` | `sync` (merge, parse, media) | yes, from layer 1 (`chat_catalog`: see [Selective sync](#selective-sync)) |
+| 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media), `merge` | never: only added to |
+| 2 derived | `chats`, `parsed`, `messages_fts`, `search_state`, `chat_catalog` | `sync` (merge, parse, media), `doctor --rebuild-derived`, `merge` | yes, from layer 1 (`chat_catalog`: see [Selective sync](#selective-sync)) |
 | 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_chats` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, `scope`, the TUI's saved views and Scope screen, export and backup runs | no |
 
 The tables and their columns are commented in
-[internal/vault/schema.go](../internal/vault/schema.go).
+[internal/vault/schema.go](https://github.com/soundadam/chatvault/blob/main/internal/vault/schema.go).
+Readers outside chatvault should use the read-only `v_*` views in
+[vault-contract.md](vault-contract.md) rather than these tables.
 
 ## Messages and revisions
 
@@ -154,7 +162,7 @@ column or view for them. The MCP `find_contacts` tool matches and returns them
 ## Selective sync
 
 Schema version 8 adds a per-source sync scope: which chats `sync` stores
-messages of. It is set with `chatvault scope` or the TUI's Scope screen (6),
+messages of. It is set with `chatvault scope` or the TUI's Scope screen (5),
 and works the same for every platform, because the vault enforces it in
 `Run.Messages` rather than in the drivers.
 
@@ -201,14 +209,20 @@ backfill it until its database changes.
 
 ## View preferences
 
-`ui_prefs` holds what the TUI should show, keyed by view, with the value as
-JSON and `updated_at` in unix seconds. Two keys are written today, both by
-`d` (save as default) in the filter pills that `F` opens:
+`ui_prefs` holds what the TUI should show, one row per key, with
+`updated_at` in unix seconds. Saved views (`view.*`) are JSON; the `ui.*`
+settings are plain text.
 
-| key | screen |
-|---|---|
-| `view.chats` | Chats list |
-| `view.contacts` | Contacts list |
+| key | written by | value |
+|---|---|---|
+| `view.chats` | `d` (save as default) in the Chats filter pills that `F` opens | a saved view (below) |
+| `view.contacts` | `d` in the Contacts filter pills | a saved view (below) |
+| `ui.lang` | `L` (English / Chinese) | `en` or `zh` (plain text) |
+| `ui.hints` | `I` (quiet view / detailed hints) | `quiet` (the default when absent) or `detailed` (plain text) |
+
+`--lang` and `$CHATVAULT_LANG` take precedence over `ui.lang`;
+`$CHATVAULT_UI_HINTS` (`quiet` or `detailed`, case-insensitive, other values
+ignored) takes precedence over `ui.hints`. A saved view looks like:
 
 ```json
 {"off": ["official", "openim"], "hidden": true, "min_messages": 2}
@@ -378,10 +392,55 @@ checking each and leaving out damaged ones; like the copy, it never
 overwrites. A damaged or missing media file on a target is fixed by deleting
 it: the next run writes it again.
 
+## Safety snapshots (`.migrations/`)
+
+Before `Open` upgrades an **existing** vault (`0 < user_version < 8`), it
+writes a consistent copy of the database with `VACUUM INTO` into
+`<vault>/.migrations/` (mode `0700`): first to a temporary name, then renamed
+to `pre-v<from>-to-v<to>-<YYYYMMDDTHHMMSSZ>.sqlite` (with a suffix if that
+name exists). Only the 3 newest `.sqlite` snapshots are kept. If the snapshot
+cannot be written, the upgrade is aborted with an error and the database is
+not changed. A new vault (`user_version` 0) gets no snapshot.
+
+`doctor --rebuild-derived` and `merge` write `pre-rebuild-<time>.sqlite` and
+`pre-merge-<time>.sqlite` the same way before they write. The TUI's Storage
+screen (7) lists the folder as *Migration snapshots*: never cleaned
+automatically, and `d` deletes only the `.sqlite` files inside it, without
+following symlinks.
+
+## Doctor and merge invariants
+
+`chatvault doctor` without a repair flag is read-only: it opens the vault,
+runs `quick_check` (`integrity_check` with `--deep`), `foreign_key_check`,
+checks `user_version` and that the five `v_*` views can be queried, compares
+layer 2 with layer 1 (`chats.message_count` against `messages`, `parsed`
+coverage and per-platform parser versions, `search_state` and
+`messages_fts`), checks that every `stored` attachment has its file under
+`media/` (and its SHA-256 with `--verify-media`), and reports orphan media
+files, WAL size, snapshot count and backup targets. It never deletes a file.
+
+| operation | may write | never writes |
+|---|---|---|
+| `doctor --rebuild-derived` | layer 2: `chats` recomputed from `messages`, `parsed` re-run for every platform, `messages_fts` and `search_state` rebuilt; then `wal_checkpoint(TRUNCATE)` | layer 1, layer 3 |
+| `doctor --salvage <dest>` | a **new** vault in an empty or missing `<dest>`: readable layer 1 and layer 3 rows, `media/`, then layer 2 rebuilt | the damaged vault (opened `mode=ro`) |
+| `merge <from>` | layer 1 rows the target lacks; `chat_prefs` rows for chats with none; missing `media/` files; then layer 2 for the merged chats | existing layer 1 rows, existing `chat_prefs`, existing media files, the source vault (opened with `OpenReadOnly`) |
+
+`merge` maps sources by `(platform, account)` to the target's `source_id`,
+inserts messages with `INSERT OR IGNORE` on `(source_id, chat, msg_key)`,
+revisions on `(message_id, hash)`, adds contacts and `contact_history` the
+target lacks, and merges attachments per `(message_id, role)`, upgrading
+`missing` / `pending` to `stored` when the source vault has the file, the
+same monotonic rule sync follows. Running the same merge twice adds nothing.
+
 ## Changing the schema
 
 - `migrations[i]` takes the vault from `user_version` i to i+1. A released
-  migration is never edited; a change is a new entry at the end.
+  migration is never edited; a change is a new entry at the end. Schema 8 is
+  `migrations[0..7]`.
 - Prefer adding columns and tables over changing them. Layer 2 can instead be
-  dropped and rebuilt by bumping `parse.Version`.
-- A vault newer than the binary is refused, rather than written to.
+  rebuilt: bump a platform's parser version (`parse.PlatformVersion`) and the
+  next sync reparses that platform, or run `chatvault doctor --rebuild-derived`.
+- Every upgrade of an existing vault is preceded by a snapshot in
+  `.migrations/` (above).
+- A vault newer than the binary is refused (`SchemaTooNewError`), rather than
+  written to.

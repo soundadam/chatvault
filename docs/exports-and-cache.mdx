@@ -1,0 +1,140 @@
+---
+title: "Exports and cache"
+description: "Optional Markdown, text, JSON Lines and JSON exports that follow the vault, an Obsidian workflow, media and voice options, and safe cache cleanup."
+---
+
+The vault is the archive. Exports are **optional** readable copies that you add when you want files: for Obsidian, for grep, or for other tools. No export target exists until you add one.
+
+An export target rewrites only what changed. After the first run, a sync rewrites just the months that gained messages, revisions or newly archived media, plus chats whose alias, folder or hidden state changed.
+
+## Add a target
+
+```bash
+chatvault export add obsidian --format md --dir ~/Obsidian/Chats --media-mode clone --voice m4a
+chatvault export add qq-groups --format md --platform qq --kind group --dir ~/Documents/QQGroups
+chatvault export add plain --format txt
+
+chatvault export list
+chatvault export                       # run every target, rewriting only what changed
+chatvault export run obsidian --rebuild
+chatvault export rm plain
+```
+
+Targets run after every `chatvault sync` unless you pass `--no-export`. In the TUI, press `e` on **7 Storage**.
+
+| Option | Values | Default |
+|---|---|---|
+| `--format` | `md`, `txt`, `jsonl`, `json` | |
+| `--dir` | target folder | `<vault>/export/<name>` |
+| `--layout` | `tiered`, `flat` | `tiered` |
+| `--media-mode` | `relative`, `clone`, `none` | `relative` |
+| `--voice` | `orig`, `m4a`, `mp3`, `wav` | `orig` |
+| `--platform` | `wechat`, `qq` | every platform |
+| `--account` | an account (repeatable) | every account |
+| `--kind` | `direct`, `group`, `official`, `openim`, `system`, `other` | every kind |
+| `--hidden` | include hidden chats | left out |
+
+## Tiered or flat layout
+
+<Tabs>
+  <Tab title="tiered (default)">
+    ```text
+    <dir>/<platform>/<account>/<kind>/<folder>/<chat ID>/<YYYY-MM>.<format>
+    ```
+    For example `wechat/wxid_abc_1a2b/group/family/123456@chatroom/2026-10.md`. The `<folder>` level appears only when you set a folder for the chat.
+  </Tab>
+  <Tab title="flat">
+    ```text
+    <dir>/<folder>/<chat ID>/<YYYY-MM>.<format>
+    ```
+    The layout chatvault used before multi-platform support. If the same chat ID exists in two accounts, ` (<source id>)` is added. Choose it with `--layout flat`.
+  </Tab>
+</Tabs>
+
+Paths use the chat's ID, which never changes, so a renamed group or contact keeps its folder. `chats.json` in the target folder maps every chat to its path, platform, account and display name. Choosing another layout rebuilds the target and moves its files.
+
+## Organise once, the exports follow
+
+```bash
+chatvault chat set "Family group" --folder family --alias Family
+chatvault chat hide --kind official,openim --dry-run
+```
+
+An alias names the person or group in every export, direct and group. Moving a chat to a folder moves its files on the next run and removes the old ones. Hidden chats are left out of exports unless a target was added with `--hidden`. Tags and notes do not trigger rewrites.
+
+## Media modes
+
+| Mode | Behaviour |
+|---|---|
+| `relative` | Links point into the vault's `media/` folder (and `cache/audio/` for playable voice copies). Nothing is copied, but links leave the export folder, which some apps refuse. |
+| `clone` | Every linked attachment is placed under `<dir>/_assets/` as an APFS clone (no extra space, copy-on-write; a plain copy elsewhere), so the folder is self-contained. Files are split into `images/`, `files/`, `videos/`, `voice/` and `other/`. |
+| `none` | No links; messages keep placeholder text such as `[图片]`. |
+
+Clones that nothing links any more are removed on later runs. Only names that clone mode writes are touched.
+
+## Obsidian workflow
+
+<Steps>
+  <Step title="Add a self-contained Markdown target inside your vault">
+    ```bash
+    chatvault export add obsidian --format md --dir ~/Obsidian/Chats --media-mode clone --voice m4a
+    ```
+  </Step>
+  <Step title="Sync as usual">
+    ```bash
+    chatvault sync
+    ```
+    Each chat's month becomes a Markdown file with images inline and files, videos and voice notes linked from `_assets/`.
+  </Step>
+  <Step title="Browse in Obsidian">
+    Open the folder in Obsidian. Folders you set with `chat set --folder` appear as folders; aliases appear as names.
+  </Step>
+</Steps>
+
+<Tip>
+Obsidian refuses links that leave its vault folder. Use `--media-mode clone` for any target inside an Obsidian vault.
+</Tip>
+
+## Voice notes
+
+Voice notes are archived exactly as the app stored them (SILK, raw Opus or AMR), which few players open. With `--voice m4a`, `mp3` or `wav`, the export links a playable copy kept in the vault's `cache/audio/`, made once and reused.
+
+| Format | Needs |
+|---|---|
+| `wav` from SILK | nothing: SILK decoding is built in |
+| `m4a` | `ffmpeg`, or macOS's built-in `afconvert` |
+| `mp3`, and transcoding Opus or AMR | `ffmpeg` |
+
+Without a required tool, the export links the original recording and says so. Install the tool and run `chatvault export run <name> --rebuild` to pick the copies up. JSON Lines keeps `path` for the original and adds `playable_path`. `$CHATVAULT_SILK_DECODER` can point to another SILK decoder.
+
+## Media in the vault
+
+```bash
+chatvault media status                       # what is stored, pending and missing
+chatvault media missing --role file --top 50
+chatvault media sync --rescan --export       # look for files that appeared later
+chatvault media sync --upgrade-thumbs --export
+```
+
+Archived files are content-addressed under `media/` and never rewritten. A stored attachment only ever upgrades to a better variant (from `thumb` to `std`, `hd` and then `orig`). In the TUI, `M` rescans and **3 Media** shows each attachment's status.
+
+## Cache and storage cleanup
+
+`<vault>/cache/` holds only derived files, such as playable voice copies. It is always safe to delete; files are made again when needed.
+
+```bash
+chatvault cache                    # what the cache holds
+chatvault cache prune --dry-run    # preview what a prune would remove
+chatvault cache prune              # unfinished transcodes, copies of recordings no longer in the vault, empty folders
+chatvault cache prune --all        # empty it completely
+```
+
+`cache prune` leaves files it does not recognise, refuses a `cache` that is a symlink, and never touches `vault.sqlite` or `media/`. After `--all`, run `chatvault export run --rebuild` for relative-mode targets that link voice copies.
+
+The **7 Storage** screen shows everything chatvault keeps on disk: the database, media (protected), the cache, sync working copies, helper tools, temporary files, migration snapshots, and export and backup folders. Each entry says what it is for and what cleaning it would mean.
+
+| Key | Action |
+|---|---|
+| `d` or `x` | Clean the selected entry |
+| `X` | Clean everything safe at once (keeps voice copies that exports link, and sync working copies) |
+| `e` | Run exports |

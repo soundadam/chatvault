@@ -1,0 +1,175 @@
+---
+title: "The TUI"
+description: "Seven calm tabs for reading, searching and running your vault, with mouse support, a quiet/detailed hints toggle, English and Chinese, and a guided tour."
+---
+
+Run `chatvault` (or `chatvault ui`) to open the interactive screen. Try it without any data first with `chatvault demo`.
+
+The top bar has seven tabs: four for browsing and three for control. Click a tab or press its number (`alt+1` to `alt+7` while typing in a field). On narrow terminals the bar drops the version, the tab numbers and then the brand name, so all seven tabs always stay visible and clickable.
+
+| Tab | Purpose |
+|---|---|
+| `1 Chats` | Chat list and reader |
+| `2 Contacts` | Aliases, name drift, duplicates, folders, tags and notes |
+| `3 Media` | Every attachment, newest first |
+| `4 Search` | Full-text search over messages and file names |
+| `5 Scope` | Which chats each account archives |
+| `6 Sources` | Platforms, environment checks and account setup |
+| `7 Storage` | Disk usage, safe cleanup and a vault overview |
+
+Wide terminals (96 columns or more) use a split layout with a list on the left and a preview or inspector on the right. Narrow terminals drill down: `enter` opens the detail and `esc` returns.
+
+## Global keys
+
+| Key | Action |
+|---|---|
+| `1` to `7` | Switch tab (`alt+1` to `alt+7` while typing) |
+| `ctrl+k` | Jump to Search from anywhere |
+| `s` | Sync in the background |
+| `M` | Rescan missing and pending media |
+| `A` | Cycle accounts (only with more than one account) |
+| `I` | Toggle the quiet view and detailed hints (saved) |
+| `L` | Switch English and Chinese (saved) |
+| `T` | Start or end the guided tour |
+| `?` or `F1` | Keyboard guide |
+| `q` or `ctrl+c` | Quit |
+
+Mouse: click tabs, click rows to select, use the wheel to scroll. Set `NO_COLOR` to turn colours off.
+
+## Quiet and detailed hints (`I`)
+
+The TUI starts in a **quiet** view: panels show data, statuses, errors, sync progress and real warnings, and leave out explanatory prose, legends and key hints that the footer and the `?` guide already cover. The footer keeps only the essential keys plus `? keys` and `I details`.
+
+Press `I` (Shift+I) on any screen, in the `?` guide or in onboarding to show the **detailed** hints in place: full explanations, legends and the complete shortcut footer. Press it again to go back. The cursor, scroll position, filters, open chat and current tab never change.
+
+| Setting | Values | Where |
+|---|---|---|
+| Saved choice | `quiet` (default) or `detailed` | `ui_prefs` key `ui.hints` in the vault |
+| Override | `CHATVAULT_UI_HINTS=quiet` or `CHATVAULT_UI_HINTS=detailed` | environment, case-insensitive; unknown values are ignored |
+
+Precedence: `$CHATVAULT_UI_HINTS`, then the saved `ui.hints`, then `quiet`.
+
+<Note>
+Quiet mode never hides data or safety information. Missing media, pending backfills, failing checks and storage that cannot be cleaned are always shown.
+</Note>
+
+## Language (`L`)
+
+The TUI speaks English and Simplified Chinese. Press `L`, or click `L 中文` / `L English` at the right of the top bar, to switch in place; the screen, cursor, filters and open chat stay as they were. The choice is saved in the vault as `ui_prefs` key `ui.lang`.
+
+Precedence: `--lang en|zh`, then `$CHATVAULT_LANG`, then the saved choice, then the system locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), then English.
+
+Command-line `--help`, `--json` output, MCP and the SQL views are always in English.
+
+## Guided tour (`T`)
+
+The tour is a hint bar across the top that visits each of the seven screens in turn.
+
+| Key | Action |
+|---|---|
+| `.` or `>` | Next stop |
+| `,` or `<` | Previous stop |
+| `T` | End the tour |
+
+The demo opens the tour automatically (`--no-tour` skips it). In your own vault, press `T` anywhere (or in the `?` guide) to start it again.
+
+## The screens
+
+<AccordionGroup>
+  <Accordion title="1 Chats">
+    Every chat, most recently active first. In the wide layout the right pane previews the latest month of the selected chat.
+
+    | Key | Action |
+    |---|---|
+    | `↑` `↓` `j` `k` | Move in the list, scroll in the reader |
+    | `/` | Filter: every word must match a name, former name, username or folder |
+    | `F` | Filter pills: platform, chat kind, hidden, minimum messages; `d` saves them as the default view |
+    | `H` | Show or hide hidden chats |
+    | `enter` or `tab` | Open the chat; `esc` goes back to the list |
+    | `[` `]` | Previous or next month |
+    | `tab` / `shift+tab` | In the reader, step through attachments; `enter` opens one, `O` reveals it in Finder |
+    | `a` / `f` | Set an alias (starting from the upstream name) / a folder |
+    | `h` | Hide the chat |
+    | `o` | Show the exported file in Finder |
+  </Accordion>
+  <Accordion title="2 Contacts">
+    Tidy up who is who. Each row shows alias status, upstream renames (drift), name collisions, folder and tags. The identity card on the right shows remark, nickname, former names, shared groups and recent messages.
+
+    | Key | Action |
+    |---|---|
+    | `[` `]` | Switch view: all, unaliased, drifted, collisions, group-only |
+    | `/` and `F` | Filter |
+    | `n` / `p` | Next / previous item to review |
+    | `a` / `f` | Alias / folder |
+    | `t` / `N` | Tags / note |
+    | `h` | Hide |
+    | `v` | Mark a drifted name as reviewed |
+  </Accordion>
+  <Accordion title="3 Media">
+    Every attachment, newest first, with its status (`stored`, `pending`, `missing`).
+
+    | Key | Action |
+    |---|---|
+    | `f` | Filter by status |
+    | `t` | Filter by type |
+    | `/` | Search |
+    | `enter` | Open with the default app |
+    | `O` | Reveal in Finder |
+    | `r` | Refresh |
+  </Accordion>
+  <Accordion title="4 Search">
+    Results update as you type. Terms are ANDed and matched in message text and file names, ignoring case. The wide layout previews the surrounding messages.
+
+    | Key | Action |
+    |---|---|
+    | `c` / `t` | Filter by chat kind / attachment type |
+    | `H` | Include hidden chats |
+    | `r` | Search again |
+    | `enter` | Open the message in Chats, at its month, highlighted |
+    | `/` or `tab` | Back to the input |
+  </Accordion>
+  <Accordion title="5 Scope">
+    Choose which chats each account archives. See [Selective sync](/selective-sync).
+
+    | Key | Action |
+    |---|---|
+    | `space` / `enter` | Pick a chat; `a` picks all shown |
+    | `i` / `x` / `c` | Include / exclude / clear the mark |
+    | `m` | Switch the account between `all` and `selected` |
+    | `C` | Sync only the chat list (`sync --catalog`) |
+    | `/` | Filter by name or ID (`esc` clears) |
+    | `esc` | Drop the picks |
+    | `r` | Reload |
+
+    Chats that are out of scope but still have archived messages show `out·kept` with the number kept. Chats waiting for history to be restored show as pending backfill.
+  </Accordion>
+  <Accordion title="6 Sources">
+    Each platform with its app version and environment checks, and each account's readiness: database coverage, chats and messages in the vault, last sync.
+
+    | Key | Action |
+    |---|---|
+    | `K` | Set up or re-run setup for the selected account (`enter` also works on unconfigured accounts in the wide layout) |
+    | `s` | Sync this account |
+    | `C` | Sync only its chat list, then pick chats on Scope |
+    | `i` | Show the setup steps |
+    | `r` | Re-check |
+  </Accordion>
+  <Accordion title="7 Storage">
+    Disk usage of the vault database, media (protected, never deleted), the preview cache, sync working copies, helper tools and temporary files, migration snapshots, and export and backup folders, with what each is for and what cleaning it means. A vault overview (messages, media, exports, backups, last sync) sits below.
+
+    | Key | Action |
+    |---|---|
+    | `d` or `x` | Clean the selected entry |
+    | `X` | Clean everything that is safe to clean (keeps voice copies that exports link and sync working copies) |
+    | `e` | Run exports |
+    | `r` | Refresh |
+  </Accordion>
+</AccordionGroup>
+
+## Onboarding
+
+A new vault opens onboarding when chatvault finds WeChat or QQ but no configured account. `enter` runs setup, `C` syncs the chat list and opens Scope, `s` syncs, `d` opens the demo, `I` toggles details and `esc` skips to the workspace. Onboarding always shows its checks and setup steps, even in the quiet view. See [Quickstart](/quickstart#3-first-run-onboarding).
+
+## Demo
+
+`chatvault demo` opens the same TUI on a made-up vault with the tour running. Everything here works in it except sync, setup and exports. Opened from onboarding with `d`, the demo returns to onboarding on `q` and never marks your real vault as configured.

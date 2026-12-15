@@ -1,0 +1,106 @@
+---
+title: "Platforms and accounts"
+description: "Set up WeChat 4.x and QQ (NTQQ) for Mac, add more accounts, and check what is still missing."
+---
+
+chatvault reads the local data of two Mac apps and keeps each account as a separate **source** in the same vault.
+
+| Platform | Supported version | Local data folder |
+|---|---|---|
+| WeChat | WeChat 4.x for Mac | `~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files` |
+| QQ | QQ for Mac (NTQQ) | `~/Library/Containers/com.tencent.qq/Data/Library/Application Support/QQ` |
+
+macOS 12 or later is required, on Apple silicon or Intel. WeChat 3.x data is not read; `chatvault check` tells you when that is what it found.
+
+<Note>
+The local databases of both apps are encrypted, so each account needs a one-time setup that gives chatvault its database key. The key is stored only inside the vault's private `sources/` folder with `0600` permissions; it is never printed, never written to `vault.sqlite`, and never read by `chatvault mcp`.
+</Note>
+
+## Check what is missing
+
+```bash
+chatvault check                  # every platform
+chatvault check --platform qq    # one platform
+```
+
+`check` lists the apps and accounts it found, whether each has a working key, and the state of the vault. Every `FAIL` line comes with what to do next. The same checks appear in the TUI on **6 Sources** and in first-run onboarding.
+
+## Set up an account
+
+<Tabs>
+  <Tab title="In the TUI">
+    <Steps>
+      <Step title="Open Sources">
+        Run `chatvault` and press `6`, or follow first-run onboarding.
+      </Step>
+      <Step title="Pick the account">
+        Each platform lists its app version, the environment checks and every account found on this Mac, with its database coverage and what the vault already holds.
+      </Step>
+      <Step title="Run setup">
+        Press `K` (or `enter` on an unconfigured account in the wide layout) and follow the steps in the terminal. Press `i` to show the setup steps for the selected account.
+      </Step>
+      <Step title="Sync">
+        Press `s` to sync that account, or `C` to sync only its chat list and choose chats on **5 Scope**.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="WeChat (CLI)">
+    ```bash
+    chatvault keys extract           # set up the WeChat account that is logged in
+    chatvault check                  # confirm every database opens
+    chatvault sync
+    ```
+    Keep WeChat running and logged in while setup runs, and follow the prompts. The first run prepares a small local helper and explains each step.
+  </Tab>
+  <Tab title="QQ (CLI)">
+    ```bash
+    chatvault keys extract --platform qq
+    chatvault check --platform qq
+    chatvault sync --platform qq
+    ```
+    Setup guides you through logging in to QQ once. It does not modify your installed QQ app and needs neither `sudo` nor changes to System Integrity Protection.
+  </Tab>
+</Tabs>
+
+### Already have a key file?
+
+If you prepared a key file before, import it instead of running setup:
+
+```bash
+chatvault keys import keys.json                    # WeChat
+chatvault keys import --platform qq qq_key.txt     # QQ
+chatvault check
+```
+
+Without a path, `keys import` looks for `keys.json` in the current folder, then `~/Downloads`, `~/Desktop`, `~/Documents` and `~`. The file is checked first: chatvault tries the account's databases read-only and refuses a key that opens none of them.
+
+<Warning>
+Treat key files like passwords. Never paste them into issues, chats or AI tools, and never commit them to a repository.
+</Warning>
+
+## More than one account
+
+Every account is a source identified by `(platform, account)`. Accounts on both platforms, and several accounts on one platform, live side by side in the same vault.
+
+- WeChat account folders look like `wxid_abc_1a2b`; QQ account folders look like `nt_qq_1a2b3c4d`.
+- Pick one account with `--account <id>` or `--account <platform>:<account>`, for example `chatvault sync --account wechat:wxid_abc_1a2b`.
+- Pick one platform with `--platform wechat` or `--platform qq`.
+- In the TUI, `A` cycles accounts. It appears only when the vault has more than one.
+
+A single-account vault shows no extra account chrome anywhere.
+
+```bash
+chatvault sync                          # every configured account
+chatvault sync --platform qq            # only QQ
+chatvault sync --account wechat:wxid_abc_1a2b
+```
+
+## Adding QQ to an existing WeChat vault
+
+Open **6 Sources**, select the QQ account and press `K`. Its chats join the same vault, the same search index and the same exports; nothing about your WeChat history changes.
+
+## What chatvault reads and writes
+
+- It reads the apps' local data folders and makes working copies inside the vault's `sources/` folder.
+- It writes only to the vault folder (and to export and backup folders you add).
+- It never changes the WeChat or QQ apps or their data.
