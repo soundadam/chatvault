@@ -1,0 +1,109 @@
+---
+title: "Selective sync"
+description: "Choose which chats each account archives, before or after the first sync, without ever losing what the vault already holds."
+---
+
+By default chatvault archives every chat. Selective sync lets you choose per account, for example to keep busy advertising groups out, or to archive only family and work chats. It works the same for WeChat and QQ.
+
+## Modes and marks
+
+Each account (source) has a **mode** and optional per-chat **marks**:
+
+| Mode | Which chats sync stores |
+|---|---|
+| `all` (default) | Every chat except the ones marked `exclude` |
+| `selected` | Only the chats marked `include`, and never an excluded one |
+
+An `exclude` mark always wins. Contacts and the chat list are always synced, whatever the scope, so you can choose chats you have never archived.
+
+## Catalog first, then choose
+
+You can pick chats before a single message is stored:
+
+<Steps>
+  <Step title="Sync the catalog only">
+    ```bash
+    chatvault sync --catalog
+    ```
+    Stores the account, its contacts and the list of chats (with kind, message counts and first and last times), and **no messages**. Media, exports and backups are skipped.
+  </Step>
+  <Step title="Look at what is there">
+    ```bash
+    chatvault scope --all
+    ```
+    Every known chat with a number, its message count and its scope state.
+  </Step>
+  <Step title="Choose">
+    ```bash
+    chatvault scope mode selected
+    chatvault scope include "Family" 3 "Project X"
+    ```
+    Chats can be named by number, username or name.
+  </Step>
+  <Step title="Sync">
+    ```bash
+    chatvault sync
+    ```
+    Only the chats in scope are stored.
+  </Step>
+</Steps>
+
+In the TUI, the same flow is `C` on **6 Sources** (or in onboarding), which syncs the chat list and opens **5 Scope**.
+
+## The `scope` command
+
+```bash
+chatvault scope                      # this account's mode and marked chats
+chatvault scope --all                # every known chat, numbered, with message counts and state
+chatvault scope mode selected        # or: mode all
+chatvault scope include "Family" 5   # add to the scope
+chatvault scope exclude "Ads group"  # stop archiving new messages of this chat
+chatvault scope clear "Family"       # remove the chat's mark; the account's mode decides again
+```
+
+With several accounts, choose one with `--account <id>` or `--account <platform>:<account>`.
+
+## The Scope screen
+
+Press `5` in the TUI.
+
+| Key | Action |
+|---|---|
+| `space` / `enter` (or click) | Pick a chat; `a` picks every listed chat |
+| `i` / `x` / `c` | Include, exclude or clear the picked chats (or the one under the cursor) |
+| `m` | Switch the mode between `all` and `selected` |
+| `C` | Sync contacts and the chat list only (`sync --catalog`) |
+| `/` | Filter by name or ID (`esc` clears) |
+| `esc` | Drop the picks |
+| `r` | Reload |
+
+The header always shows the mode and any real warning, such as `selected` mode with no chat included, chats waiting for a backfill, or messages kept from excluded chats. Press `I` for the full explanations.
+
+## Excluding is append-only
+
+<Note>
+Excluding a chat never deletes anything. Messages already in the vault stay; only new ones stop being stored.
+</Note>
+
+`scope` and the Scope screen show such chats as **`out·kept`**, with the number of messages kept. They stay readable and searchable in the TUI, exports and MCP. AI clients see `in_scope: false` for them so they can tell you the archive may be incomplete; see [MCP](/mcp#scope-awareness).
+
+## Automatic backfill
+
+Sync reads each source database incrementally. So if a chat was out of scope for a while, its skipped messages would not come back by themselves. chatvault handles this for you:
+
+1. While a chat is out of scope, sync remembers that some of its messages were left out.
+2. When the chat comes back into scope (an `include`, a cleared `exclude`, or switching `selected` back to `all`), the next `chatvault sync` reads that account's databases in full once.
+3. Messages are keyed by `(source_id, chat, msg_key)`, so nothing already in the vault is added twice.
+4. Once the merge succeeds the pending flag is cleared. If an essential database could not be opened, the backfill stays pending for the next sync.
+
+A catalog-only sync never backfills.
+
+## Reading the scope from SQL
+
+The `v_chat_scope` view has one row per chat an account knows, with `mode`, `mark`, `in_scope`, `message_count`, `seen`, `skipped` and `last_time`. See the [vault contract](/vault-contract).
+
+```sql
+SELECT platform, account, chat, mark, message_count
+FROM v_chat_scope
+WHERE in_scope = 0 AND message_count > 0;   -- out·kept chats
+```

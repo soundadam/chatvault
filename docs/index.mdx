@@ -1,0 +1,75 @@
+---
+title: "chatvault"
+description: "One local, append-only, plaintext SQLite vault for your WeChat and QQ for Mac history, with a calm bilingual TUI, selective sync and read-only MCP."
+---
+
+chatvault copies the local databases of **WeChat 4.x for Mac** and **QQ (NTQQ) for Mac**, and merges every account into one SQLite file on your Mac: `vault.sqlite`. Messages, contacts, name history and media are kept **append-only**, so a phone switch, a cache cleanup or a recalled message never takes history away.
+
+Everything runs locally. Nothing is uploaded and there is no telemetry.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install with Homebrew, try the zero-data demo, then run your first sync.
+  </Card>
+  <Card title="Platforms" icon="laptop" href="/platforms">
+    Set up WeChat 4.x and QQ NTQQ, one or many accounts, with `chatvault check`.
+  </Card>
+  <Card title="The TUI" icon="terminal" href="/tui">
+    Seven calm tabs, mouse support, `L` for English or Chinese, `I` for details, `T` for a tour.
+  </Card>
+  <Card title="Selective sync" icon="filter" href="/selective-sync">
+    Pick which chats are archived before a single message is stored.
+  </Card>
+  <Card title="MCP for AI clients" icon="robot" href="/mcp">
+    Read-only access for Claude, Cursor, Codex and Antigravity.
+  </Card>
+  <Card title="Backups and recovery" icon="shield-check" href="/backups-and-recovery">
+    Encrypted backups, migration snapshots, `doctor` and `merge`.
+  </Card>
+</CardGroup>
+
+## 30-second quickstart
+
+<Steps>
+  <Step title="Install">
+    ```bash
+    brew trust --tap soundadam/tap
+    brew install --cask soundadam/tap/chatvault
+    ```
+  </Step>
+  <Step title="Try it with zero data">
+    ```bash
+    chatvault demo
+    ```
+    A made-up vault with one WeChat and one QQ account opens in the TUI with a guided tour. Nothing on your Mac is read.
+  </Step>
+  <Step title="Open your own vault">
+    ```bash
+    chatvault
+    ```
+    On a new vault, first-run onboarding detects WeChat and QQ, walks you through setup, and offers to sync or to pick chats first.
+  </Step>
+</Steps>
+
+## What you get
+
+| | |
+|---|---|
+| **One vault** | Every WeChat and QQ account in one plaintext SQLite file, under `~/Documents/ChatVault` by default. |
+| **Append-only history** | Recalls, edits, renamed contacts and databases WeChat cleans up all stay in the vault. |
+| **Fast incremental sync** | A sync with nothing new usually takes about a second. |
+| **Selective sync** | Catalog first, then choose `all` or `selected` chats per account. |
+| **Calm bilingual TUI** | Seven tabs, quiet by default. `I` reveals details, `L` switches English and Chinese. |
+| **Read-only MCP** | Six tools, three resources and four prompts over a vault opened strictly read-only. |
+| **Optional outputs** | Tiered Markdown, text, JSON Lines and JSON exports (Obsidian-friendly), and age-encrypted, zstd-compressed backups. |
+| **Self-healing** | Pre-migration snapshots, `chatvault doctor` and `chatvault merge`. |
+
+<Note>
+chatvault supports macOS 12 or later on Apple silicon and Intel. It reads WeChat 4.x and QQ NTQQ for Mac; WeChat 3.x data is not read, and `chatvault check` says so.
+</Note>
+
+## Where to go next
+
+- New here? Start with the [Quickstart](/quickstart).
+- Building on the data? Read the [vault contract](/vault-contract) and the [data model](/data-model).
+- Something wrong? See [Troubleshooting](/troubleshooting).

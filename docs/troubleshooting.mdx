@@ -1,0 +1,124 @@
+---
+title: "Troubleshooting"
+description: "Diagnose common problems: safe bug reports, an older chatvault earlier in PATH, missing or pending media, and MCP connection issues."
+---
+
+Start with the built-in checks. They are read-only and name the next step:
+
+```bash
+chatvault check      # apps, accounts, keys and the vault
+chatvault status     # what the vault holds and when it last synced
+chatvault doctor     # integrity, derived data, media and storage hygiene
+```
+
+## Report a problem safely
+
+```bash
+chatvault doctor --redact
+```
+
+`--redact` prints a diagnostic block ready to paste into a GitHub issue: macOS version, architecture, chatvault version, schema version, the status of every check, aggregate counts of accounts, chats, messages and attachments, and whether the vault is in a cloud-sync folder.
+
+It never includes paths containing your user name, account IDs, chat or contact names, message content or key material.
+
+<Warning>
+Never attach `vault.sqlite`, files from the vault's `sources/` folder, key files, exports or screenshots of real chats to an issue. If a maintainer needs to reproduce something, try it in `chatvault demo` first.
+</Warning>
+
+## "vault schema N is newer than this chatvault knows"
+
+```text
+vault schema 8 is newer than this chatvault knows (7), so it was not opened.
+```
+
+The vault was last written by a newer chatvault than the one now running. The vault was **not** changed. Usually an older binary comes first in your `PATH`, for example a `make install` copy in `~/.local/bin` ahead of the Homebrew one, or the other way round.
+
+<Steps>
+  <Step title="See which binaries exist and which one runs">
+    ```bash
+    which -a chatvault
+    chatvault version
+    ```
+  </Step>
+  <Step title="Upgrade the old one, or remove it">
+    ```bash
+    chatvault update                    # or:
+    brew upgrade --cask chatvault       # Homebrew
+    make install                        # from source
+    ```
+  </Step>
+  <Step title="Or call the newer binary directly">
+    ```bash
+    /opt/homebrew/bin/chatvault status
+    ```
+  </Step>
+</Steps>
+
+Older versions are refused on purpose: a vault is never partly written by a binary that does not understand it. MCP client configurations that point to an old path show the same error; regenerate them with `chatvault mcp config --client <name>`.
+
+## Missing or pending media
+
+Attachments have one of three statuses:
+
+| Status | Meaning |
+|---|---|
+| `stored` | The file is archived in the vault's `media/` folder. It stays even if the app later deletes its copy. |
+| `pending` | chatvault knows the attachment but the app has not downloaded it (or not decoded it) yet. |
+| `missing` | The app no longer has the file locally. |
+
+```bash
+chatvault media status
+chatvault media missing --role file --top 50
+chatvault media missing --kind group --since 2026-10-01 --until 2026-10-31 --sort chat
+```
+
+To recover attachments:
+
+1. Open the chat in WeChat or QQ on the Mac and let the images, files or videos download (open them if needed).
+2. Rescan: press `M` in the TUI, or run `chatvault media sync --rescan --export`.
+3. Images archived only as thumbnails can be upgraded once the full image is on disk: `chatvault media sync --upgrade-thumbs --export`.
+
+Files the app deleted before chatvault first saw them cannot be recovered. `chatvault doctor` (with `--verify-media` to hash every file) reports stored attachments whose files have gone from `media/`.
+
+## Search misses messages
+
+Short terms (one or two Chinese characters such as `发票`) are matched without the index and still work. If search seems incomplete right after an upgrade, the index may still be filling in the background; `chatvault search` finishes it first. If results stay wrong, run `chatvault doctor` and, if it reports a search or derived-data problem, `chatvault doctor --rebuild-derived`.
+
+## A chat stopped getting new messages
+
+Check whether it is out of [sync scope](/selective-sync): `chatvault scope --all`, or **5 Scope** in the TUI. Out-of-scope chats with history show `out·kept`. Include the chat again and the next sync backfills what was skipped.
+
+## MCP connection issues
+
+<AccordionGroup>
+  <Accordion title="Test the server without a client">
+    ```bash
+    chatvault mcp test           # your vault
+    chatvault mcp test --demo    # the demo vault
+    ```
+    If `mcp test` passes but the client still fails, the problem is the client configuration.
+  </Accordion>
+  <Accordion title="The client cannot start chatvault">
+    Clients launch the binary by absolute path, without your shell's `PATH`. Regenerate the configuration so it uses the stable path (for example `/opt/homebrew/bin/chatvault`):
+    ```bash
+    chatvault mcp config --client claude-desktop
+    ```
+    Then restart the client.
+  </Accordion>
+  <Accordion title='"No vault here yet"'>
+    The configured `--vault` folder has no `vault.sqlite`. Run `chatvault` once to set up and sync, check the path in the configuration, or use `chatvault mcp --demo` to try the integration first.
+  </Accordion>
+  <Accordion title="The client shows an old schema error">
+    The configuration points at an older chatvault binary. Regenerate it with `chatvault mcp config --client <name>`.
+  </Accordion>
+  <Accordion title="Images are not shown to the AI">
+    Desktop clients cannot read local files. Ask the AI to call `get_attachment` with `include_content: true`; small images and text files are returned inline. Larger files return a `content_note` instead.
+  </Accordion>
+  <Accordion title="The AI says nobody discussed something">
+    Check `in_scope` in `list_chats`. If the chat is out of sync scope, the archive may be incomplete for it.
+  </Accordion>
+</AccordionGroup>
+
+## Still stuck?
+
+Open an issue at [github.com/soundadam/chatvault](https://github.com/soundadam/chatvault/issues) with the output of `chatvault doctor --redact` and the steps to reproduce.
