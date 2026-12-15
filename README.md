@@ -23,7 +23,7 @@
     <img src="docs/assets/tui-chats-light.png" width="860" alt="chatvault 终端界面的「聊天」页：左侧是微信和 QQ 的会话列表，右侧实时预览选中会话的消息（合成演示数据）">
   </picture>
   <br>
-  <sub>截图来自 <code>chatvault demo</code> 的合成数据，不含任何真实聊天。不想安装？<a href="https://soundadam.com/zh/projects/chatvault/">在线试玩</a>。</sub>
+  <sub>截图来自 <code>chatvault demo</code> 的合成数据，不含任何真实聊天。不想安装？<a href="https://soundadam.github.io/chatvault/">在线试玩网页版 TUI</a> · <a href="https://chatvault.mintlify.site/">完整文档站</a>。</sub>
 </p>
 
 <details>
@@ -176,8 +176,9 @@ chatvault merge ~/Old/ChatVault --dry-run                          # 合并另�
 
 ## 链接
 
-- 项目主页：[soundadam.com/zh/projects/chatvault](https://soundadam.com/zh/projects/chatvault/)（[English](https://soundadam.com/projects/chatvault/)），含在线试玩
-- 文档：[docs/](docs/)（[数据模型](docs/data-model.md) · [只读契约](docs/vault-contract.md) · [领域速查](docs/domain-reference.md)）；独立文档站（Mintlify）上线后会链接到这里
+- 在线试玩：[soundadam.github.io/chatvault](https://soundadam.github.io/chatvault/)（纯前端静态沙盒，零上传）
+- 完整文档：[chatvault.mintlify.site](https://chatvault.mintlify.site/) · 源码文档：[docs/](docs/)（[数据模型](docs/data-model.md) · [只读契约](docs/vault-contract.md) · [领域速查](docs/domain-reference.md)）
+- 项目主页：[soundadam.com/zh/projects/chatvault](https://soundadam.com/zh/projects/chatvault/)（[English](https://soundadam.com/projects/chatvault/)）
 - [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [提交 issue](https://github.com/soundadam/chatvault/issues/new/choose)
 - 截图由 [scripts/capture-screenshots.py](scripts/capture-screenshots.py) 从 `chatvault demo` 生成
 

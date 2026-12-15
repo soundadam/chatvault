@@ -24,6 +24,9 @@ input { font: inherit; color: var(--text); background: transparent; border: 0; o
 header.site, footer.site { max-width: 1180px; margin: 0 auto; padding: 18px 20px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
 header.site .logo { font-weight: 700; font-size: 18px; color: var(--a1); text-decoration: none; }
 header.site .tag, footer.site .fine { color: var(--muted); }
+header.site .nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+header.site .nav a, footer.site .gh { text-decoration: none; }
+header.site .nav a:hover, footer.site .gh:hover { text-decoration: underline; }
 footer.site .pill { border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; background: var(--bg); }
 footer.site .pill:hover { border-color: var(--a1); }
 .dollar, .copied { color: var(--muted); }

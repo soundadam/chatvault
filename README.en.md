@@ -23,7 +23,7 @@ Terminal UI with full-text search · selective sync · read-only MCP for AI assi
     <img src="docs/assets/en/tui-chats-light.png" width="860" alt="The chatvault terminal UI on the Chats tab: WeChat and QQ conversations on the left, a live preview of the selected chat on the right (synthetic demo data)">
   </picture>
   <br>
-  <sub>Screenshots show the synthetic data of <code>chatvault demo</code>, never real chats. No install needed to look around: <a href="https://soundadam.com/projects/chatvault/">try it online</a>.</sub>
+  <sub>Screenshots show the synthetic data of <code>chatvault demo</code>, never real chats. No install needed to look around: <a href="https://soundadam.github.io/chatvault/">try the live web TUI</a> · <a href="https://chatvault.mintlify.site/">full docs</a>.</sub>
 </p>
 
 <details>
@@ -176,8 +176,9 @@ The full threat model is in [SECURITY.md](SECURITY.md).
 
 ## Links
 
-- Homepage: [soundadam.com/projects/chatvault](https://soundadam.com/projects/chatvault/) ([中文](https://soundadam.com/zh/projects/chatvault/)), with the online demo
-- Docs: [docs/](docs/) ([data model](docs/data-model.md) · [vault contract](docs/vault-contract.md) · [domain reference](docs/domain-reference.md)); a hosted docs site (Mintlify) will be linked here once it is published
+- Live demo: [soundadam.github.io/chatvault](https://soundadam.github.io/chatvault/) (pure client-side sandbox, nothing leaves your browser)
+- Docs: [chatvault.mintlify.site](https://chatvault.mintlify.site/) · repo docs: [docs/](docs/) ([data model](docs/data-model.md) · [vault contract](docs/vault-contract.md) · [domain reference](docs/domain-reference.md))
+- Homepage: [soundadam.com/projects/chatvault](https://soundadam.com/projects/chatvault/) ([中文](https://soundadam.com/zh/projects/chatvault/))
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Open an issue](https://github.com/soundadam/chatvault/issues/new/choose)
 - Screenshots are generated from `chatvault demo` by [scripts/capture-screenshots.py](scripts/capture-screenshots.py)
 

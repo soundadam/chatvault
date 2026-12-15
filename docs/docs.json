@@ -11,12 +11,16 @@
   "navbar": {
     "links": [
       {
-        "label": "GitHub",
-        "href": "https://github.com/soundadam/chatvault"
+        "label": "Live Demo",
+        "href": "https://soundadam.github.io/chatvault/"
       },
       {
         "label": "Homepage",
         "href": "https://soundadam.com/projects/chatvault/"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/soundadam/chatvault"
       }
     ],
     "primary": {
@@ -67,6 +71,10 @@
       {
         "header": "chatvault",
         "items": [
+          {
+            "label": "Live Demo",
+            "href": "https://soundadam.github.io/chatvault/"
+          },
           {
             "label": "GitHub",
             "href": "https://github.com/soundadam/chatvault"

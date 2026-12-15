@@ -12,8 +12,7 @@ presentation:
 registry:
   github: soundadam/chatvault
   homebrew: soundadam/tap/chatvault
-  # Swap in the Mintlify URL (for example https://<subdomain>.mintlify.app) once the docs site is live.
-  docs: "https://github.com/soundadam/chatvault#readme"
+  docs: "https://chatvault.mintlify.site/"
 release:
   version: "0.4.0"
   license: Apache-2.0
@@ -22,6 +21,8 @@ modules:
     description: "Your chat history lives on one device, and a new phone, a cleanup or a recalled message each take a piece of it. {title} copies and decrypts the WeChat 4.x and QQ NTQQ for Mac databases and merges them into one plaintext SQLite vault in `~/Documents/ChatVault`, every platform and account side by side. Sync only the chats you choose, run `chatvault` for a calm bilingual terminal UI, try it all first on synthetic data with `chatvault demo`, and let AI assistants read it over read-only MCP."
     line: "{title} {version} is a free {license} command-line tool for Apple silicon and Intel Macs. No account needed. Start with `chatvault demo`."
     actions:
+      - label: Live Demo
+        url: "https://soundadam.github.io/chatvault/"
       - label: Docs
         url: "{docs}"
       - label: GitHub

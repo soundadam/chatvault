@@ -12,8 +12,7 @@ presentation:
 registry:
   github: soundadam/chatvault
   homebrew: soundadam/tap/chatvault
-  # 文档站上线后把这里换成 Mintlify 地址（例如 https://<子域名>.mintlify.app）。
-  docs: "https://github.com/soundadam/chatvault#readme"
+  docs: "https://chatvault.mintlify.site/"
 release:
   version: "0.4.0"
   license: Apache-2.0
@@ -22,6 +21,8 @@ modules:
     description: "聊天记录只存在一台设备上，换机、清理、对方撤回都会让它少一块。{title} 把 Mac 版微信 4.x 和 QQ NTQQ 的数据库复制、解密，合并进 `~/Documents/ChatVault` 里的一个明文 SQLite 库，多个平台、多个账号放在一起。可以只同步你挑的聊天；直接运行 `chatvault` 打开安静的中英双语终端界面；`chatvault demo` 用一份合成数据先试一遍，不碰你的任何记录；AI 助手可以通过只读 MCP 查询。"
     line: "{title} {version} 是 {license} 开源的免费命令行工具，支持 Apple 芯片和 Intel 的 Mac，不需要注册。先跑一下 `chatvault demo` 看看。"
     actions:
+      - label: 在线试玩
+        url: "https://soundadam.github.io/chatvault/"
       - label: 文档
         url: "{docs}"
       - label: GitHub

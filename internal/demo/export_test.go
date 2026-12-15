@@ -202,8 +202,16 @@ func TestWebDemoSelfContained(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The only absolute URL allowed is the plain GitHub link.
-		s := strings.ReplaceAll(string(raw), `href="https://github.com/soundadam/chatvault"`, "")
+		// Only plain navigation links to the project's own pages are allowed.
+		s := string(raw)
+		for _, okHref := range []string{
+			`href="https://github.com/soundadam/chatvault"`,
+			`href="https://chatvault.mintlify.site/"`,
+			`href="https://soundadam.com/projects/chatvault/"`,
+			`href="https://soundadam.com/"`,
+		} {
+			s = strings.ReplaceAll(s, okHref, "")
+		}
 		for _, bad := range []string{"://", "@import", "@font-face", `src="//`, `src='//`, "url(//"} {
 			if strings.Contains(s, bad) {
 				t.Errorf("%s loads something external: %q", f, bad)

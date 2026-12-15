@@ -1,0 +1,42 @@
+# Publishes web-demo/ to GitHub Pages (https://soundadam.github.io/chatvault/).
+# Zero build step: web-demo/ holds 4 self-contained static files (~31 KB gzipped)
+# that run 100% client-side with zero backend or VPS load.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web-demo/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload web-demo artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-demo
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -88,6 +88,7 @@ const ZH = {
   '%s saved in this page only (a reload resets it)': '%s 仅保存在此页面（刷新后恢复）', '%s: enter keeps, esc cancels': '%s：enter 保存，esc 取消',
   'One vault for your WeChat and QQ chats, on your own Mac.': '把微信和 QQ 聊天记录存进你自己 Mac 上的一个存档库。',
   'Made-up data. Nothing leaves this page.': '数据是虚构的，不会离开此页面。', copy: '复制', 'copied ✓': '已复制 ✓',
+  Project: '项目主页', Docs: '文档', Homepage: '作者主页',
   'Could not load data.json: serve this folder over http (see README.md).': '无法加载 data.json：请用 http 方式提供此文件夹（见 README.md）。',
   // intros, shown with detailed hints (the terminal UI's own tour texts)
   'Chats from every account, newest first. / filters by name, the pills pick kinds, enter reads a chat, A switches account.': '所有账号的会话，最新的在前。/ 按名称筛选，标签按类型筛选，enter 阅读会话，A 切换账号。',
