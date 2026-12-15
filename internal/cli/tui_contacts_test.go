@@ -49,9 +49,15 @@ func TestUIContactsListAndInspector(t *testing.T) {
 		}
 	}
 	selectContact(t, m, s, "wxid_alice")
+	// Quiet (the default): no legend, and an empty alias is a dash.
+	got = plain(m)
+	if strings.Contains(got, "alias set") || strings.Contains(got, "none: press a") || !strings.Contains(got, "alias     -") {
+		t.Fatalf("quiet contacts show the legend or the alias prompt:\n%s", got)
+	}
+	m.detailed = true
 	got = plain(m)
 	for _, want := range []string{"remark    AliceR", "nickname  AliceNewNick", "Earlier names", "AliceOldNick",
-		"Shared groups", "WorkGroup (1)", "Recent messages", "a3", "none: press a"} {
+		"Shared groups", "WorkGroup (1)", "Recent messages", "a3", "none: press a", "alias set"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("inspector has no %q", want)
 		}
@@ -202,9 +208,14 @@ func TestUIContactsTriage(t *testing.T) {
 	press(m, "r")
 	press(m, "]")
 	press(m, "]") // drifted
-	if len(s.shown) != 1 || s.selected().Username != "wxid_alice" || !strings.Contains(plain(m), "v marks it reviewed") {
+	if len(s.shown) != 1 || s.selected().Username != "wxid_alice" || !strings.Contains(plain(m), "(v)") {
+		t.Fatalf("drift not shown (quiet):\n%s", plain(m))
+	}
+	m.detailed = true
+	if !strings.Contains(plain(m), "v marks it reviewed") {
 		t.Fatalf("drift not shown:\n%s", plain(m))
 	}
+	m.detailed = false
 	press(m, "v")
 	if len(s.shown) != 0 || pref("wxid_alice").ReviewedName != "Alice Wang" {
 		t.Fatalf("v did not clear the drift: %d shown", len(s.shown))

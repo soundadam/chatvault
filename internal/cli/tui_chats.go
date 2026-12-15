@@ -420,9 +420,13 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 	return tui.Panel{Title: title, Info: info, Lines: lines, Focused: focused, Accent: th.Accent(scrChats)}.Render(th, w, h)
 }
 
-// emptyLines say what to do when the vault has no chats yet, wrapped to w.
+// emptyLines say what to do when the vault has no chats yet, wrapped to w;
+// the quiet view says it in one line.
 func (m *uiModel) emptyLines(w int) []string {
 	text := m.loc.T("The vault is empty.") + " " + m.setup.uiHint(m.loc)
+	if !m.detailed {
+		text = m.loc.T("No chats yet — open 6 Sources or press s.")
+	}
 	if m.stats.Runs > 0 {
 		text = m.loc.T("No chats yet: the last sync found no messages. Press s to sync again, or run `chatvault check`.")
 	}

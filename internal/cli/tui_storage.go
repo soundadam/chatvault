@@ -512,14 +512,15 @@ func (s *storageScreen) detailLines(m *uiModel, w int) []string {
 			size = l.Tn(e.Files, "%s in %d file", "%s in %d files", humanSize(e.Bytes), e.Files)
 		}
 		lines = append(lines, " "+size+muted.Render(" · "+tagName(l, entryTag(*e))))
-		if e.Summary != "" {
+		// The quiet view keeps the size, tag and status, not the prose.
+		if e.Summary != "" && m.detailed {
 			lines = append(lines, "")
 			lines = append(lines, wrapLines(e.Summary, w, " ", " ", lineStyle(th))...)
 		}
 		if e.AutoCleaned && entryEmpty(*e) {
 			lines = append(lines, "", " "+th.OKStyle().Bold(true).Render(tui.Fit(l.T("✓ auto-cleanup left zero residual files"), max(1, w-1))))
 		}
-		if e.Impact != "" {
+		if e.Impact != "" && m.detailed {
 			lines = append(lines, "")
 			lines = append(lines, wrapLines(e.Impact, w, " ", " ", muted)...)
 		}
@@ -586,9 +587,13 @@ func (s *storageScreen) overviewLines(m *uiModel, w int) []string {
 	}
 
 	lines = append(lines, "", " "+head.Render(l.T("Exports")))
-	if len(s.d.exports) == 0 {
+	switch {
+	case len(s.d.exports) > 0:
+	case m.detailed:
 		lines = append(lines, wrapped(l.T("None, and none needed: exports are optional. This screen and MCP clients read the vault directly."))...)
 		lines = append(lines, wrapped(l.T("For Markdown or JSONL files as well: chatvault export add <name>"))...)
+	default:
+		lines = append(lines, " "+muted.Render(l.T("none")))
 	}
 	for _, t := range s.d.exports {
 		mode := or(t.Config.MediaMode, "relative")
@@ -598,9 +603,16 @@ func (s *storageScreen) overviewLines(m *uiModel, w int) []string {
 	if len(s.d.exports) > 0 {
 		lines = append(lines, " "+th.OKStyle().Render(l.T("e export now")))
 	}
+	if m.detailed {
+		lines = append(lines, wrapped(l.T("For an MCP client's settings: chatvault mcp config"))...)
+	}
 	lines = append(lines, "", " "+head.Render(l.T("Backups")))
 	if len(s.d.backups) == 0 {
-		lines = append(lines, " "+muted.Render(l.T("none: chatvault backup add")))
+		if m.detailed {
+			lines = append(lines, " "+muted.Render(l.T("none: chatvault backup add")))
+		} else {
+			lines = append(lines, " "+muted.Render(l.T("none")))
+		}
 	}
 	for _, b := range s.d.backups {
 		what := l.T("plain")
@@ -624,6 +636,9 @@ func (s *storageScreen) overviewLines(m *uiModel, w int) []string {
 		}
 		lines = append(lines, " "+time.Unix(r.Started, 0).Format("01-02 15:04")+"  "+
 			l.Tf("+%d new · %d revised", r.Added, r.Revised)+" · "+muted.Render(took))
+	}
+	if !m.detailed { // the footer and the guide name these keys
+		return lines
 	}
 	return append(append(lines, ""), wrapped(l.T("s sync now · M rescan media · r refresh"))...)
 }

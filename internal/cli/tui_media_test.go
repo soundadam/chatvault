@@ -188,10 +188,17 @@ func TestUIAttachmentBadgesFit(t *testing.T) {
 	checkFits(t, m)
 	openAlice(t, m)
 	got := plain(m)
-	for _, want := range []string{"[file · missing]", "[HD · pending]", "[std · 17 B]", "4 with media", "tab media", "? keys"} {
+	for _, want := range []string{"[file · missing]", "[HD · pending]", "[std · 17 B]", "4 with media", "? keys", "I details"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("chat view has no %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "tab media") {
+		t.Errorf("quiet chat view footer has the rank-1 %q:\n%s", "tab media", got)
+	}
+	m.detailed = true
+	if got := plain(m); !strings.Contains(got, "tab media") || !strings.Contains(got, "I quiet") {
+		t.Errorf("detailed chat view has no %q:\n%s", "tab media", got)
 	}
 	checkFits(t, m)
 	m.Update(key("g"))

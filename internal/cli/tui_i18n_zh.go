@@ -48,13 +48,12 @@ var zhCatalog = map[string]string{
 	"open the attachment / reveal it in Finder":                          "打开附件 / 在访达中显示",
 
 	// tui.go
-	"DEMO":           "演示",
-	"q leave demo":   "q 离开演示",
-	"q quit":         "q 退出",
-	"? keys":         "? 按键",
-	"1-%d screens":   "1-%d 切换页面",
-	"Keyboard guide": "按键指南",
-	"esc, enter or ? closes · L 中文/English": "esc、enter 或 ? 关闭 · L 中文/English",
+	"DEMO":                                   "演示",
+	"q leave demo":                           "q 离开演示",
+	"q quit":                                 "q 退出",
+	"? keys":                                 "? 按键",
+	"1-%d screens":                           "1-%d 切换页面",
+	"Keyboard guide":                         "按键指南",
 	"Everywhere":                             "全局",
 	"browse: Chats, Contacts, Media, Search": "浏览：会话、联系人、媒体、搜索",
 	"control: Scope (what sync stores), Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)": "管理：范围（同步保存哪些会话）、来源（应用、账号、设置）、存储（磁盘占用、清理、导出）",
@@ -637,4 +636,23 @@ var zhCatalog = map[string]string{
 
 	// tui_sources.go (demo)
 	"made up: nothing on this computer is read": "虚构账号：不读取这台电脑上的任何内容",
+
+	// Hints / quiet mode
+	"details shown · I hides":      "已显示详细说明 · 按 I 切回简洁",
+	"quiet view · I shows details": "已切至简洁视图 · 按 I 显示说明",
+	"%s (not saved: %s)":           "%s（未保存：%s）",
+	"I details":                    "I 说明",
+	"I quiet":                      "I 简洁",
+	"toggle quiet view / detailed hints (saved)":      "切换简洁视图与详细说明（自动保存）",
+	"esc, enter or ? closes · I hints · L 中文/English": "esc、enter 或 ? 关闭 · I 说明 · L 中文/English",
+	"No chats yet — open 6 Sources or press s.":       "暂无聊天 — 请前往 6 来源或按 s 同步。",
+	"as %q → %q (v)":                         "复核时为 %q → 现为 %q（v）",
+	"No matching attachments.":               "没有匹配的附件。",
+	"Type to search messages and filenames.": "输入关键词搜索消息与文件名。",
+	"No messages match.":                     "没有匹配的消息。",
+	"nothing included: no messages sync":     "未包含任何聊天：不会同步消息",
+	"backfill %d":                            "待补回 %d",
+	"%d msgs kept":                           "保留 %d 条消息",
+	"none":                                   "暂无",
+	"For an MCP client's settings: chatvault mcp config": "MCP 客户端配置：chatvault mcp config",
 }

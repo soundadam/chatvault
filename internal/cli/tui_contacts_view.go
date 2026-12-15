@@ -128,8 +128,10 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		lines = append(lines, " "+s.input.View())
 	case s.searching || s.search.Value() != "":
 		lines = append(lines, " "+s.search.View())
-	default:
+	case m.detailed:
 		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown(l)+l.T(" · ● alias set  ○ none · [ ] view · n/p next to triage")))
+	default:
+		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown(l)))
 	}
 	switch {
 	case s.err != nil:
@@ -224,7 +226,11 @@ func (s *contactsScreen) inspector(m *uiModel, w, h int, focused bool) string {
 	field(l.T("remark"), c.Remark)
 	field(l.T("nickname"), c.Nickname)
 	field(l.T("wechat id"), c.PlatformID)
-	field(l.T("alias"), or(c.Alias, muted.Render(l.T("none: press a"))))
+	noAlias := muted.Render("-")
+	if m.detailed {
+		noAlias = muted.Render(l.T("none: press a"))
+	}
+	field(l.T("alias"), or(c.Alias, noAlias))
 	field(l.T("folder"), c.Folder)
 	field(l.T("tags"), strings.Join(c.Tags, ", "))
 	field(l.T("note"), c.Note)
@@ -233,8 +239,11 @@ func (s *contactsScreen) inspector(m *uiModel, w, h int, focused bool) string {
 	}
 	switch {
 	case c.Drifted:
-		add(" " + muted.Render(tui.Fit(l.T("reviewed"), 9)) + " " + tui.Fg(th.Warn).Render(
-			l.Tf("as %q, now %q: v marks it reviewed", c.ReviewedName, c.UpstreamName)))
+		drift := l.Tf("as %q → %q (v)", c.ReviewedName, c.UpstreamName)
+		if m.detailed {
+			drift = l.Tf("as %q, now %q: v marks it reviewed", c.ReviewedName, c.UpstreamName)
+		}
+		add(" " + muted.Render(tui.Fit(l.T("reviewed"), 9)) + " " + tui.Fg(th.Warn).Render(drift))
 	case c.ReviewedAt > 0:
 		field(l.T("reviewed"), l.Tf("%s as %q", day(c.ReviewedAt), c.ReviewedName))
 	}

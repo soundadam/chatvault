@@ -245,7 +245,11 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	case !s.loaded:
 		lines = append(lines, " "+th.MutedStyle().Render(l.T("loading…")))
 	case len(s.items) == 0:
-		for _, t := range tui.Wrap(l.T("No attachments match. f and t change the filters, / searches; M rescans."), max(10, in-2)) {
+		empty := l.T("No matching attachments.")
+		if m.detailed {
+			empty = l.T("No attachments match. f and t change the filters, / searches; M rescans.")
+		}
+		for _, t := range tui.Wrap(empty, max(10, in-2)) {
 			lines = append(lines, " "+th.MutedStyle().Render(t))
 		}
 	}
@@ -305,10 +309,13 @@ func (s *mediaScreen) detailPanel(m *uiModel, w, h int, focused bool) string {
 	if it.Text != "" {
 		field(l.T("message"), oneLine(it.Text))
 	}
-	p.Lines = append(p.Lines, "")
-	if a.Status == vault.MediaStored && a.RelPath != "" {
-		p.Lines = append(p.Lines, " "+th.MutedStyle().Render(l.T("enter open · O reveal in Finder")))
-	} else {
+	switch {
+	case a.Status == vault.MediaStored && a.RelPath != "":
+		if m.detailed { // the footer names enter; O is in the guide
+			p.Lines = append(p.Lines, "", " "+th.MutedStyle().Render(l.T("enter open · O reveal in Finder")))
+		}
+	default:
+		p.Lines = append(p.Lines, "")
 		for _, t := range tui.Wrap(notStoredHint(l, a), max(10, in-2)) {
 			p.Lines = append(p.Lines, " "+th.WarnStyle().Render(t))
 		}

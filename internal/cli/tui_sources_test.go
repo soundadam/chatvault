@@ -46,19 +46,38 @@ func TestUISourcesRendersPlatformsAndAccounts(t *testing.T) {
 		"Environment & version checks", "✓ App version", "× Compatibility",
 		"Account wxid_ready_1111", "self wxid_ready", "state ready (3/3 DBs)",
 		"databases 3/3 essential databases readable", "vault 12 chats · 3400 messages · last sync 2026-12-01 10:30",
-		"Run setup again after a WeChat update", "i setup guide", "K re-run setup", "s sync this account", "C chat list only",
+		"i setup guide",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("sources lack %q", want)
+		}
+	}
+	// Quiet (the default): a set-up account leaves out the reconfigure note
+	// and the key block; the failing check keeps its detail.
+	for _, no := range []string{"How setup works", "Run setup again after a WeChat update", "K re-run setup", "s sync this account", "C chat list only"} {
+		if strings.Contains(got, no) {
+			t.Errorf("quiet sources show %q", no)
+		}
+	}
+	if t.Failed() {
+		t.Fatalf("sources:\n%s", plain(m))
+	}
+	checkFits(t, m)
+	m.detailed = true
+	got = folded(plain(m))
+	for _, want := range []string{"4 accounts · 2 ready", "Run setup again after a WeChat update", "i setup guide", "K re-run setup", "s sync this account", "C chat list only"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("detailed sources lack %q", want)
 		}
 	}
 	if strings.Contains(got, "How setup works") {
 		t.Errorf("a set-up account shows the walkthrough unasked")
 	}
 	if t.Failed() {
-		t.Fatalf("sources:\n%s", plain(m))
+		t.Fatalf("detailed sources:\n%s", plain(m))
 	}
 	checkFits(t, m)
+	m.detailed = false
 
 	// Incomplete: auxiliary databases skipped and the issue.
 	press(m, "j")
