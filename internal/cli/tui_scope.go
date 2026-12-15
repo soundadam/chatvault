@@ -238,16 +238,16 @@ func (s *scopeScreen) syncCatalog(m *uiModel) tea.Cmd {
 	if m.syncing {
 		return nil
 	}
-	opt := m.syncOptions()
-	if s.has() {
-		opt.Platform, opt.Account = or(s.src.Platform, "wechat"), s.src.Account
+	if !s.has() {
+		opt := m.syncOptions()
+		opt.Catalog = true
+		cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
+			return tuiSync(ctx, v, opt, progress)
+		})
+		m.syncLine = "starting · chat list only"
+		return cmd
 	}
-	opt.Catalog = true
-	cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
-		return tuiSync(ctx, v, opt, progress)
-	})
-	m.syncLine = "starting · chat list only"
-	return cmd
+	return m.startSyncFor(s.src.Platform, s.src.Account, true)
 }
 
 func (s *scopeScreen) mode() string {

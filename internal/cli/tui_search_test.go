@@ -163,9 +163,9 @@ func TestUISearchJumpsIntoHiddenChatNarrow(t *testing.T) {
 	m := testModel(t)
 	seedSearchUI(t, m)
 	resize(m, 80, 20)
-	press(m, "5")
+	press(m, "4")
 	if m.active != scrSearch || !m.typing() {
-		t.Fatalf("5: screen %d typing %v", m.active, m.typing())
+		t.Fatalf("4: screen %d typing %v", m.active, m.typing())
 	}
 	typeIn(m, "carol's")
 	press(m, "enter")
@@ -199,7 +199,7 @@ func TestUISearchMouseAndTyping(t *testing.T) {
 	m := testModel(t)
 	seedSearchUI(t, m)
 	resize(m, 120, 30)
-	press(m, "5")
+	press(m, "4")
 	typeIn(m, "filler 1") // trigram AND a short term: 1, 10-19, 21, ..., 71
 	s := searchOf(m)
 	if len(s.hits) != 17 {
@@ -250,7 +250,7 @@ func TestUISearchBackfillsInBackground(t *testing.T) {
 	if ok, err := m.v.SearchIndexComplete(ctx); err != nil || !ok {
 		t.Fatalf("index complete %v %v", ok, err)
 	}
-	press(m, "5")
+	press(m, "4")
 	typeIn(m, "please")
 	if len(s.hits) != 1 {
 		t.Fatalf("after the backfill: %+v", s.hits)

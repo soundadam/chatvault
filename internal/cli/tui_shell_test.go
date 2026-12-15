@@ -20,8 +20,9 @@ func settle(m *uiModel, cmd tea.Cmd) {
 		for _, c := range msg {
 			settle(m, c)
 		}
-	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, overviewMsg, contactsLoadedMsg, contactDetailMsg,
-		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg, scopeLoadedMsg:
+	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, contactsLoadedMsg, contactDetailMsg,
+		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg, scopeLoadedMsg,
+		sourcesLoadedMsg, storageLoadedMsg, storageCleanedMsg, onboardPlatformsMsg, setupFinishedMsg:
 		_, next := m.Update(msg)
 		settle(m, next)
 	}
@@ -57,7 +58,7 @@ func TestUIScreensFitWideAndNarrow(t *testing.T) {
 	settle(m, m.load())
 	for _, size := range [][2]int{{140, 40}, {96, 24}, {95, 24}, {80, 20}, {60, 16}, {44, 12}, {20, 8}} {
 		resize(m, size[0], size[1])
-		for _, scr := range []string{"1", "2", "3", "4", "5", "6"} {
+		for _, scr := range []string{"1", "2", "3", "4", "5", "6", "7"} {
 			press(m, scr)
 			if m.typing() {
 				press(m, "esc") // the Search input takes the keys when empty
@@ -109,12 +110,12 @@ func TestUIWideChatsPreviewAndFocus(t *testing.T) {
 func TestUITabSwitchingByKeyAndMouse(t *testing.T) {
 	m := testModel(t)
 	resize(m, 100, 24)
-	for i, k := range []string{"2", "3", "4", "5", "1"} {
+	for i, k := range []string{"2", "3", "4", "5", "6", "7", "1"} {
 		press(m, k)
 		if m.typing() {
 			press(m, "esc")
 		}
-		if want := (i + 1) % 5; m.active != want {
+		if want := (i + 1) % 7; m.active != want {
 			t.Fatalf("key %s: screen %d, want %d", k, m.active, want)
 		}
 	}
@@ -124,15 +125,38 @@ func TestUITabSwitchingByKeyAndMouse(t *testing.T) {
 	if m.active != scrChats || m.filter.Value() != "3" {
 		t.Fatalf("3 in the filter: screen %d, filter %q", m.active, m.filter.Value())
 	}
-	_, cmd := m.Update(tea.KeyPressMsg{Code: '4', Mod: tea.ModAlt})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: '7', Mod: tea.ModAlt})
 	settle(m, cmd)
-	if m.active != scrOverview {
-		t.Fatalf("alt+4: screen %d", m.active)
+	if m.active != scrStorage {
+		t.Fatalf("alt+7: screen %d", m.active)
 	}
-	if m.screens[scrOverview].(*overviewScreen).d == nil {
-		t.Fatal("overview not loaded when shown")
+	if m.screens[scrStorage].(*storageScreen).d == nil {
+		t.Fatal("storage not loaded when shown")
+	}
+	_, cmd = m.Update(tea.KeyPressMsg{Code: '6', Mod: tea.ModAlt})
+	settle(m, cmd)
+	if m.active != scrSources || !m.screens[scrSources].(*sourcesScreen).loaded {
+		t.Fatalf("alt+6: screen %d", m.active)
 	}
 
+	// All seven tabs are on the bar and clickable at 80 and 100 columns.
+	for _, w := range []int{100, 80} {
+		resize(m, w, 24)
+		_, hits := m.nav()
+		if len(hits) != 7 {
+			t.Fatalf("%d columns: %d tabs clickable", w, len(hits))
+		}
+		for _, h := range hits {
+			click(m, (h.X0+h.X1)/2, 1)
+			if m.typing() {
+				press(m, "esc")
+			}
+			if m.active != h.Tab {
+				t.Fatalf("%d columns: click on tab %d showed %d", w, h.Tab, m.active)
+			}
+		}
+	}
+	resize(m, 100, 24)
 	_, hits := m.nav()
 	for _, h := range hits {
 		click(m, (h.X0+h.X1)/2, 1)

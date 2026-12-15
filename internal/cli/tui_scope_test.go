@@ -28,7 +28,7 @@ func TestUIScopeScreen(t *testing.T) {
 	m := testModel(t)
 	ctx := context.Background()
 	resize(m, 120, 24)
-	press(m, "6")
+	press(m, "5")
 	s := scopeScr(m)
 	if m.active != scrScope || !s.has() || len(s.chats) != 2 || s.selected().Chat.Chat != "alice" {
 		t.Fatalf("scope screen: active %d, %+v", m.active, s.chats)
@@ -179,7 +179,7 @@ func TestUIScopeEmptyVault(t *testing.T) {
 	t.Cleanup(func() { v.Close() })
 	m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
 	resize(m, 100, 20)
-	press(m, "6")
+	press(m, "5")
 	if got := plain(m); !strings.Contains(got, "no account yet") || !strings.Contains(got, "C stores the contacts") {
 		t.Fatalf("empty vault scope:\n%s", got)
 	}

@@ -29,7 +29,7 @@ type syncKind int
 const (
 	syncFull   syncKind = iota // s: copy, decrypt, merge, parse, media, export, backup
 	syncMedia                  // M: rescan media, then export
-	syncExport                 // e on the Overview: the export targets alone
+	syncExport                 // e on Storage: the export targets alone
 )
 
 // tuiSync runs a sync; a variable so tests do not read local archives.
@@ -60,6 +60,21 @@ func (m *uiModel) startSync() tea.Cmd {
 	})
 	if opt.Account != "" {
 		m.syncLine = "starting · " + m.acct.name() + " only"
+	}
+	return cmd
+}
+
+// startSyncFor syncs one account, or with catalog only its contacts and
+// chat list (as `chatvault sync --catalog`), whatever A shows.
+func (m *uiModel) startSyncFor(platform, account string, catalog bool) tea.Cmd {
+	opt := m.syncOptions()
+	opt.Platform, opt.Account, opt.Catalog = or(platform, "wechat"), account, catalog
+	cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
+		return tuiSync(ctx, v, opt, progress)
+	})
+	m.syncLine = "starting · " + account + " only"
+	if catalog {
+		m.syncLine = "starting · " + account + " · chat list only"
 	}
 	return cmd
 }
@@ -199,7 +214,7 @@ func syncSummary(r *pipeline.Report, media bool) string {
 	return s
 }
 
-// exportSummary is the status line after e on the Overview.
+// exportSummary is the status line after e on Storage.
 func exportSummary(rs []export.Result) string {
 	if len(rs) == 0 {
 		return "exported: no export targets"

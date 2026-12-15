@@ -1,13 +1,10 @@
 package cli
 
 import (
-	"context"
 	"strings"
 	"testing"
 
-	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/cli/tui"
-	"github.com/soundadam/chatvault/internal/export"
 )
 
 func TestUIMediaScreen(t *testing.T) {
@@ -96,36 +93,4 @@ func TestUIMediaScreen(t *testing.T) {
 	if s.cursor != 0 {
 		t.Fatalf("wheel up: %d", s.cursor)
 	}
-}
-
-func TestUIOverviewScreen(t *testing.T) {
-	m := testModel(t)
-	seedMedia(t, m.v)
-	ctx := context.Background()
-	if err := export.Save(ctx, m.v, "notes", "", export.Config{Format: "md", MediaMode: export.MediaClone}); err != nil {
-		t.Fatal(err)
-	}
-	if err := backup.Save(ctx, m.v, "nas", t.TempDir(), backup.Config{IncludeMedia: true}); err != nil {
-		t.Fatal(err)
-	}
-	resize(m, 120, 30)
-	press(m, "4")
-	got := plain(m)
-	for _, want := range []string{"Messages by kind", "direct", "stored", "2 (25 B)", "pending", "missing",
-		"notes", "media clone", "nas", "plain + media", "Recent syncs", "+34 new", "s sync now"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("overview has no %q", want)
-		}
-	}
-	if t.Failed() {
-		t.Fatalf("overview:\n%s", got)
-	}
-	checkFits(t, m)
-	resize(m, 60, 14)
-	press(m, "j")
-	press(m, "j")
-	if s := m.screens[scrOverview].(*overviewScreen); s.scroll != 2 {
-		t.Fatalf("scroll %d", s.scroll)
-	}
-	checkFits(t, m)
 }

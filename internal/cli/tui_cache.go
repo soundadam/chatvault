@@ -9,13 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
 // The preview cache is <vault>/cache/: derived files (playable voice
-// copies) made on demand. The Overview shows its size and X cleans it:
+// copies) made on demand. Storage shows its size and d / X clean it:
 // emptied outright when no export links into it, otherwise pruned like
 // `chatvault cache prune` so export links keep working. vault.sqlite and
 // media/ are never touched.
@@ -141,20 +139,13 @@ func tuiCleanCache(ctx context.Context, v *vault.Vault) tuiCacheClearedMsg {
 	return tuiCacheClearedMsg{bytes: b, files: n, kept: kept, targets: targets, err: err}
 }
 
-// tuiCacheClearedMsg is the outcome of X on the Overview.
+// tuiCacheClearedMsg is the outcome of cleaning the preview cache.
 type tuiCacheClearedMsg struct {
 	bytes   int64
 	files   int
 	kept    int      // files left because export targets may link them
 	targets []string // export targets linking playable voice copies
 	err     error
-}
-
-// clearCache cleans the preview cache off the UI loop.
-func (m *uiModel) clearCache() tea.Cmd {
-	ctx, v := m.ctx, m.v
-	m.setStatus("clearing the preview cache…", false)
-	return func() tea.Msg { return tuiCleanCache(ctx, v) }
 }
 
 // cacheCleared reports a cleaned cache in the status line.

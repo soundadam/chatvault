@@ -90,13 +90,26 @@ func (s setup) hint() string {
 
 // uiHint is the next step as the interactive screen puts it.
 func (s setup) uiHint() string {
-	if s.step == stepSync {
+	switch s.step {
+	case stepSync:
 		return "Keys are in. Press s to sync."
+	case stepKeys:
+		return "Next: press 6 to open Sources and set up an account (or " + s.hint() + ")."
 	}
 	if h := s.hint(); h != "" {
-		return "Next: " + h + "."
+		return "Next: " + h + ". Press 6 for Sources to check the apps and set one up."
 	}
 	return "Press s to sync."
+}
+
+// shortKeyHint is a driver's key hint cut to its first command, as
+// "chatvault keys extract --account wxid_x".
+func shortKeyHint(h string) string {
+	h = strings.TrimPrefix(h, "run ")
+	if i := strings.Index(h, " (or "); i > 0 {
+		h = h[:i]
+	}
+	return strings.Trim(h, "`")
 }
 
 // keysCandidates are where `keys import` looks when given no file.

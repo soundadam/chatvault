@@ -20,8 +20,8 @@ func TestSetupHints(t *testing.T) {
 		s        setup
 		cli, tui string
 	}{
-		{setup{step: stepSource, why: errors.New("no WeChat 4.x data at /x")}, "no WeChat 4.x data at /x; then run `chatvault check`", "Next: no WeChat"},
-		{setup{step: stepKeys}, "chatvault keys extract", "Next: read the database keys"},
+		{setup{step: stepSource, why: errors.New("no WeChat 4.x data at /x")}, "no WeChat 4.x data at /x; then run `chatvault check`", "Press 6 for Sources"},
+		{setup{step: stepKeys}, "chatvault keys extract", "Next: press 6 to open Sources and set up an account (or read the database keys"},
 		{setup{step: stepSync}, "run `chatvault sync`", "Press s to sync"},
 		{setup{}, "", "Press s to sync"},
 	} {

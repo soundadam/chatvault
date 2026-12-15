@@ -20,11 +20,16 @@ type loadedMsg struct {
 	history map[vault.PrefID][]string // earlier names, for /
 	view    vault.ViewFilter          // the saved filter pills
 	hasView bool
-	err     error
+	// probed: the load looked for local apps to offer onboarding, finding
+	// platforms on a new vault (none on a vault with anything in it).
+	probed    bool
+	platforms []PlatformOverview
+	err       error
 }
 
 func (m *uiModel) load() tea.Cmd {
 	v, ctx := m.v, m.ctx
+	probe := !m.onboardDismissed && !m.onboardProbed
 	return func() tea.Msg {
 		chats, err := v.Chats(ctx)
 		if err != nil {
@@ -39,7 +44,10 @@ func (m *uiModel) load() tea.Cmd {
 		if len(chats) == 0 {
 			su = diagnose(ctx, v)
 		}
-		msg := loadedMsg{chats: chats, sources: srcs, stats: st, setup: su, err: err}
+		msg := loadedMsg{chats: chats, sources: srcs, stats: st, setup: su, err: err, probed: probe && err == nil}
+		if msg.probed && len(chats) == 0 && st.Runs == 0 && len(srcs) == 0 {
+			msg.platforms = inspectPlatforms(ctx, v)
+		}
 		if err == nil {
 			msg.history, msg.err = v.NameHistory(ctx)
 		}
@@ -64,6 +72,14 @@ func (m *uiModel) loaded(msg loadedMsg) tea.Cmd {
 		m.view.hay[i] = chatHaystack(c, msg.history[vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}])
 	}
 	m.applyFilter()
+	if msg.probed && !m.onboardProbed {
+		m.onboardProbed = true
+		if !m.onboardDismissed && m.onboard == nil && len(m.chats) == 0 && m.stats.Runs == 0 &&
+			len(msg.sources) == 0 && onboardWanted(msg.platforms) {
+			m.onboard = &onboarding{}
+			m.onboard.setPlatforms(msg.platforms)
+		}
+	}
 	return m.preview()
 }
 

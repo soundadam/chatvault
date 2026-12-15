@@ -547,7 +547,7 @@ func highlight(s string, terms []string, st lipgloss.Style) string {
 
 func (s *searchScreen) help(m *uiModel) []tui.Hint {
 	if s.focus {
-		return []tui.Hint{{Text: "enter results", Rank: 0}, {Text: "esc results", Rank: 1}, {Text: "alt+1-5 screens", Rank: 2}}
+		return []tui.Hint{{Text: "enter results", Rank: 0}, {Text: "esc results", Rank: 1}, {Text: "alt+1-7 screens", Rank: 2}}
 	}
 	return []tui.Hint{{Text: "↑↓ move", Rank: 0}, {Text: "enter open in chat", Rank: 0}, {Text: "/ edit", Rank: 1},
 		{Text: "c chat kind", Rank: 2}, {Text: "t media", Rank: 3}, {Text: "H hidden", Rank: 4}, {Text: "q quit", Rank: 0}}

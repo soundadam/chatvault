@@ -49,16 +49,20 @@ func TestRowSelectionIsTinted(t *testing.T) {
 
 func TestNavLabelsAndHits(t *testing.T) {
 	th := NewTheme(true)
-	tabs := []Tab{{"1", "Chats"}, {"2", "Contacts"}, {"3", "Media"}, {"4", "Overview"}}
+	tabs := []Tab{{"1", "Chats"}, {"2", "Contacts"}, {"3", "Media"}, {"4", "Search"}, {"5", "Scope"}, {"6", "Sources"}, {"7", "Storage"}}
 	for _, c := range []struct {
 		w          int
 		want, not  []string
 		visibleTab int
 	}{
-		{120, []string{"chatvault v1.2", "1 Chats", "4 Overview"}, nil, 4},
-		{80, []string{"chatvault v1.2", "Contacts", "Overview"}, []string{"1 Chats"}, 4},
-		{60, []string{"chatvault", "Contacts", "Overview"}, []string{"v1.2", "1 Chats"}, 4},
-		{40, []string{" Media ", " 1 ", " 4 "}, []string{"chatvault", "Contacts"}, 4},
+		{120, []string{"chatvault v1.2", "1 Chats", "7 Storage"}, nil, 7},
+		{100, []string{"chatvault v1.2", "1 Chats", "6 Sources", "7 Storage"}, nil, 7},
+		{93, []string{"chatvault", "1 Chats", "7 Storage"}, []string{"v1.2"}, 7},
+		{80, []string{"chatvault", "Contacts", "Sources", "Storage"}, []string{"v1.2", "1 Chats"}, 7},
+		{70, []string{"Chats", "Contacts", "Storage"}, []string{"chatvault", "1 Chats"}, 7},
+		{40, []string{" Media ", " 1 ", " 7 "}, []string{"chatvault", "Contacts"}, 7},
+		{20, []string{" Media ", "12", "4567"}, []string{"chatvault", "Contacts"}, 7},
+		{14, []string{" 3 ", "12", "4567"}, []string{"Media"}, 7},
 	} {
 		s, hits := Nav(th, "chatvault", "v1.2", tabs, 2, c.w)
 		fits(t, s, c.w, NavHeight)

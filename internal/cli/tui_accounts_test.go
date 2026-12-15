@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -33,7 +32,7 @@ func twoAccountModel(t *testing.T, w, h int) (*uiModel, vault.Source, vault.Sour
 
 func TestUISingleAccountHasNoSelector(t *testing.T) {
 	m := testModel(t)
-	for _, scr := range []string{"1", "2", "3", "4", "5"} {
+	for _, scr := range []string{"1", "2", "3", "4", "5", "6", "7"} {
 		press(m, scr)
 		got := plain(m)
 		for _, no := range []string{"all accounts", "A account", "· acct", "Accounts", "Sources in the vault", "Found on this machine"} {
@@ -128,7 +127,7 @@ func TestUIAccountSelector(t *testing.T) {
 	checkFits(t, m)
 
 	// Search follows the account selector and jumpTo reveals filtered kinds.
-	press(m, "5")
+	press(m, "4")
 	ss := m.screens[scrSearch].(*searchScreen)
 	ss.input.SetValue("hi from")
 	press(m, "enter")
@@ -163,21 +162,77 @@ func TestUIAccountSelector(t *testing.T) {
 	m.guide = false
 }
 
-func TestUIOverviewPerAccount(t *testing.T) {
-	m, _, _ := twoAccountModel(t, 120, 40)
-	press(m, "4")
-	got := plain(m)
-	for _, want := range []string{"Sources in the vault", "wxid_a_1111 (wxid_a)", "wxid_b_2222 (wxid_b)"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("overview lacks %q:\n%s", want, got)
-		}
+func TestUISyncSelectedSource(t *testing.T) {
+	m, a, _ := twoAccountModel(t, 120, 30)
+	var got []pipeline.Options
+	old := tuiSync
+	t.Cleanup(func() { tuiSync = old })
+	tuiSync = func(_ context.Context, _ *vault.Vault, opt pipeline.Options, _ func(pipeline.Event)) (*pipeline.Report, error) {
+		got = append(got, opt)
+		return &pipeline.Report{Added: 1}, nil
 	}
-	if !regexp.MustCompile(`2 chats · 4 messages · \d\d-\d\d \d\d:\d\d`).MatchString(got) {
-		t.Fatalf("overview lacks an account's figures and last sync:\n%s", got)
+
+	// All sources shown: s syncs every configured one.
+	pressDrive(m, "s")
+	if len(got) != 1 || got[0].Platform != "" || got[0].Account != "" || got[0].ToolVersion != "dev" {
+		t.Fatalf("s on all sources ran %+v", got)
 	}
-	checkFits(t, m)
-	resize(m, 60, 40)
-	checkFits(t, m)
+	if strings.Contains(plain(m), "s sync wxid") {
+		t.Fatalf("all-sources help names one source:\n%s", plain(m))
+	}
+
+	// A picks one: s syncs it alone, and the help says so.
+	press(m, "A")
+	if m.acct.only != a.ID {
+		t.Fatalf("A showed %d, want %d", m.acct.only, a.ID)
+	}
+	if !strings.Contains(plain(m), "s sync wxid_a_1111") {
+		t.Fatalf("help does not name the source s syncs:\n%s", plain(m))
+	}
+	_, cmd := m.Update(key("s"))
+	if !strings.Contains(m.syncLine, "wxid_a_1111 only") {
+		t.Fatalf("sync line %q", m.syncLine)
+	}
+	drive(m, cmd)
+	if len(got) != 2 || got[1].Platform != "wechat" || got[1].Account != "wxid_a_1111" {
+		t.Fatalf("s on one source ran %+v", got[1:])
+	}
+	if m.syncing || m.statusErr {
+		t.Fatalf("after sync: syncing %v, status %q", m.syncing, m.status)
+	}
+
+	// Back to all of them.
+	press(m, "A")
+	press(m, "A")
+	pressDrive(m, "s")
+	if len(got) != 3 || got[2].Account != "" {
+		t.Fatalf("s after cycling back ran %+v", got[2:])
+	}
+}
+
+func TestUIAccountHintNoun(t *testing.T) {
+	m, _, _ := twoAccountModel(t, 120, 30)
+	if got := plain(m); !strings.Contains(got, "A account") || strings.Contains(got, "A source") {
+		t.Fatalf("one platform, two accounts:\n%s", got)
+	}
+	// A QQ account joins: A now steps through sources.
+	ctx := context.Background()
+	if _, err := m.v.EnsureSource(ctx, "qq", "10001", "10001"); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(m.load()())
+	got := folded(plain(m))
+	if !strings.Contains(got, "A source") || strings.Contains(got, "A account") || !strings.Contains(got, "Chats · all sources") {
+		t.Fatalf("two platforms:\n%s", plain(m))
+	}
+	press(m, "7")
+	if !strings.Contains(plain(m), "A source") {
+		t.Fatalf("storage lacks the A hint:\n%s", plain(m))
+	}
+	m.guide = true
+	if !strings.Contains(folded(plain(m)), "show one source") {
+		t.Fatalf("guide:\n%s", plain(m))
+	}
 }
 
 func TestSyncSummaryAccounts(t *testing.T) {

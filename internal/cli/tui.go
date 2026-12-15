@@ -48,18 +48,19 @@ func newUIModel(ctx context.Context, app *App, v *vault.Vault) *uiModel {
 	m.filter = newInput("/ ", "words in a name, old name, username or folder")
 	m.view.kindFilter = newChatsFilter()
 	m.input = newInput("", "")
-	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, &overviewScreen{}, newSearchScreen(), &scopeScreen{}}
+	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, newSearchScreen(), &scopeScreen{}, &sourcesScreen{}, &storageScreen{}}
 	return m
 }
 
-// The workspace's screens, in tab order.
+// The workspace's screens, in tab order: browsing (1-4), then control (5-7).
 const (
 	scrChats = iota
 	scrContacts
 	scrMedia
-	scrOverview
 	scrSearch
 	scrScope
+	scrSources
+	scrStorage
 )
 
 type uiMode int
@@ -83,6 +84,12 @@ type uiModel struct {
 	active        int  // the shown screen
 	guide         bool // the keyboard guide is open
 	acct          accountSel
+
+	// First-run onboarding: shown instead of the workspace on a new vault
+	// while no account is set up; see tui_onboarding.go.
+	onboard          *onboarding
+	onboardDismissed bool // never offer onboarding again this session
+	onboardProbed    bool // the first load looked at the local apps
 
 	// Chats: the list
 	mode     uiMode
@@ -166,6 +173,10 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		next = m.handleMouse(msg.Mouse(), d, false)
 	case syncEventMsg, syncDoneMsg:
 		next = m.updateSync(msg)
+	case setupFinishedMsg:
+		next = m.setupFinished(msg)
+	case onboardPlatformsMsg:
+		next = m.onboardPlatforms(msg)
 	default:
 		for _, s := range m.screens {
 			if c, ok := s.update(m, msg); ok {
@@ -191,6 +202,9 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.onboard != nil {
+		return m.onboardKey(msg)
+	}
 	if len(k) == 5 && strings.HasPrefix(k, "alt+") && k[4] >= '1' && k[4] <= '9' {
 		return m.switchTo(int(k[4] - '1'))
 	}
@@ -205,10 +219,15 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.guide = true
 			return nil
 		case "s":
-			if !m.syncing {
-				return m.startSync()
+			if m.syncing {
+				return nil
 			}
-			return nil
+			if m.active == scrSources {
+				if cmd := m.screens[scrSources].(*sourcesScreen).sync(m); cmd != nil {
+					return cmd
+				}
+			}
+			return m.startSync()
 		case "M":
 			if !m.syncing {
 				return m.startRescan()
@@ -239,6 +258,9 @@ func (m *uiModel) handleMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 			m.guide = false
 		}
 		return nil
+	}
+	if m.onboard != nil {
+		return m.onboardMouse(mo, wheel, click)
 	}
 	if mo.Y < tui.NavHeight {
 		if !click {
@@ -286,15 +308,20 @@ func (m *uiModel) nav() (string, []tui.Hit) {
 
 func (m *uiModel) View() tea.View {
 	w, h := m.size()
-	s := m.screens[m.active]
-	nav, _ := m.nav()
-	help := append(s.help(m), tui.Hint{Text: "? keys", Rank: 1}, tui.Hint{Text: fmt.Sprintf("1-%d screens", len(m.screens)), Rank: 6})
-	// A picks what the lists show and what s syncs, so the Overview names it too.
-	help = append(help, m.acct.hint()...)
-	if m.typing() {
-		help = s.help(m)
+	var out string
+	if m.onboard != nil {
+		out = m.onboardView(w)
+	} else {
+		s := m.screens[m.active]
+		nav, _ := m.nav()
+		help := append(s.help(m), tui.Hint{Text: "? keys", Rank: 1}, tui.Hint{Text: fmt.Sprintf("1-%d screens", len(m.screens)), Rank: 6})
+		// A picks what the lists show and what s syncs, so every screen names it.
+		help = append(help, m.acct.hint()...)
+		if m.typing() {
+			help = s.help(m)
+		}
+		out = nav + "\n" + s.view(m, w, m.bodyHeight()) + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 	}
-	out := nav + "\n" + s.view(m, w, m.bodyHeight()) + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 	if m.guide {
 		out = tui.Modal(m.theme, "Keyboard guide", m.guideSections(), "esc, enter or ? closes", out, w, h)
 	}
@@ -307,7 +334,9 @@ func (m *uiModel) View() tea.View {
 // guideSections are the global keys and then the shown screen's.
 func (m *uiModel) guideSections() []tui.Section {
 	global := tui.Section{Title: "Everywhere", Keys: []tui.Key{
-		{Keys: "1 2 3 4 5 6", What: "Chats, Contacts, Media, Overview, Search, Scope (alt+1-6 while typing)"},
+		{Keys: "1 2 3 4", What: "browse: Chats, Contacts, Media, Search"},
+		{Keys: "5 6 7", What: "control: Scope (what sync stores), Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)"},
+		{Keys: "alt+1-7", What: "switch screens while typing"},
 		{Keys: "ctrl+k", What: "search messages"},
 		{Keys: "click", What: "a tab, a row or a pane; the wheel scrolls"},
 		{Keys: "s", What: "sync now (every configured source, or the one A shows)"},
@@ -318,6 +347,9 @@ func (m *uiModel) guideSections() []tui.Section {
 		{Keys: "? / F1", What: "this guide"},
 		{Keys: "q / ctrl+c", What: "quit"},
 	}...)
+	if m.onboard != nil {
+		return []tui.Section{onboardGuide()}
+	}
 	return []tui.Section{global, m.screens[m.active].guide()}
 }
 
