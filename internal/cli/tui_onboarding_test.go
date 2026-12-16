@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
+	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/vault"
 )
 
 func TestUIOnboardingTriggersOnANewVault(t *testing.T) {
@@ -323,5 +326,298 @@ func TestUIOnboardingFits(t *testing.T) {
 	}
 	if m.onboard == nil {
 		t.Fatal("onboarding left while resizing")
+	}
+}
+
+// readyOnboarding is onboarding right after wxid_first_1111 was set up,
+// with its next steps shown.
+func readyOnboarding(t *testing.T, w, h int) *uiModel {
+	t.Helper()
+	st := stubPlatforms(t, freshPlatforms())
+	stubSetup(t, nil, func(c setupCall) { st.set(configure(freshPlatforms(), c.account)) })
+	m := emptyModel(t, w, h)
+	pressDrive(m, "enter")
+	if m.onboard == nil || m.onboard.ready == nil {
+		t.Fatalf("setup did not finish:\n%s", plain(m))
+	}
+	return m
+}
+
+// stubCatalogSyncs records syncs and, like the pipeline, makes the
+// account's source row as the sync starts.
+func stubCatalogSyncs(t *testing.T) *[]pipeline.Options {
+	t.Helper()
+	var mu sync.Mutex
+	var got []pipeline.Options
+	old := tuiSync
+	tuiSync = func(ctx context.Context, v *vault.Vault, opt pipeline.Options, _ func(pipeline.Event)) (*pipeline.Report, error) {
+		mu.Lock()
+		got = append(got, opt)
+		mu.Unlock()
+		if _, err := v.EnsureSource(ctx, opt.Platform, opt.Account, ""); err != nil {
+			return nil, err
+		}
+		return &pipeline.Report{}, nil
+	}
+	t.Cleanup(func() { tuiSync = old })
+	return &got
+}
+
+func sourceScope(t *testing.T, v *vault.Vault, ref string) *vault.SyncScope {
+	t.Helper()
+	srcs, err := v.Sources(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range srcs {
+		if s.Ref() == ref {
+			sc, err := v.SyncScope(context.Background(), s.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sc
+		}
+	}
+	t.Fatalf("no source %s in %+v", ref, srcs)
+	return nil
+}
+
+func isCurated(sc *vault.SyncScope) bool {
+	return sc.Mode == vault.ScopeSelected && sc.KindModes["direct"] == vault.ScopeAll
+}
+
+// screenAt is the column and row of the first line of the screen that
+// holds s.
+func screenAt(t *testing.T, m *uiModel, s string) (x, y int) {
+	t.Helper()
+	for i, l := range strings.Split(plain(m), "\n") {
+		if j := strings.Index(l, s); j >= 0 {
+			return len([]rune(l[:j])), i
+		}
+	}
+	t.Fatalf("%q is not on screen:\n%s", s, plain(m))
+	return 0, 0
+}
+
+func TestOnboardCuratedStartPath(t *testing.T) {
+	m := readyOnboarding(t, 140, 50)
+	got := folded(plain(m))
+	for _, want := range []string{
+		"✓ wxid_first_1111 is set up", "Start in curated mode (recommended)",
+		"C choose which chats to archive",
+		"curated mode: one-to-one chats are in; groups, WeCom and official accounts wait for",
+		"s sync everything now", "enter open the workspace",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("next steps lack %q", want)
+		}
+	}
+	if strings.Contains(got, "only the chat list is read now") {
+		t.Errorf("quiet mode shows the detailed line")
+	}
+	if t.Failed() {
+		t.Fatalf("next steps:\n%s", plain(m))
+	}
+	checkFits(t, m)
+	// C leads the steps: it comes before s and enter.
+	_, yc := screenAt(t, m, "choose which chats to archive")
+	_, ys := screenAt(t, m, "sync everything now")
+	if yc >= ys {
+		t.Fatalf("C (row %d) is not above s (row %d)", yc, ys)
+	}
+
+	m.detailed = true
+	if got := folded(plain(m)); !strings.Contains(got, "only the chat list is read now, in seconds") ||
+		!strings.Contains(got, "chatvault scope preset full") {
+		t.Fatalf("detailed mode lacks the catalog note:\n%s", plain(m))
+	}
+	checkFits(t, m)
+
+	// Narrow: one pane, the same steps.
+	resize(m, 70, 50)
+	if got := folded(plain(m)); !strings.Contains(got, "Start in curated mode") || !strings.Contains(got, "only the chat list is read now") {
+		t.Fatalf("narrow next steps:\n%s", plain(m))
+	}
+	checkFits(t, m)
+
+	press(m, "?")
+	if !strings.Contains(folded(plain(m)), "recommended: curated mode") {
+		t.Fatalf("guide lacks the recommendation:\n%s", plain(m))
+	}
+}
+
+func TestOnboardCuratedPendingSource(t *testing.T) {
+	m := readyOnboarding(t, 140, 50)
+	syncs := stubCatalogSyncs(t)
+	o := m.onboard
+	if srcs, _ := m.v.Sources(context.Background()); len(srcs) != 0 {
+		t.Fatalf("a fresh vault has sources %+v", srcs)
+	}
+	pressDrive(m, "C")
+	if o.pendingCurated() != "wechat:wxid_first_1111" {
+		t.Fatalf("pending curated ref %q", o.pendingCurated())
+	}
+	if m.onboard != nil || m.active != scrScope {
+		t.Fatalf("C: onboard %v screen %d", m.onboard, m.active)
+	}
+	if len(*syncs) != 1 || !(*syncs)[0].Catalog || (*syncs)[0].Account != "wxid_first_1111" || (*syncs)[0].Platform != "wechat" {
+		t.Fatalf("C ran %+v", *syncs)
+	}
+	if sc := sourceScope(t, m.v, "wechat:wxid_first_1111"); !isCurated(sc) {
+		t.Fatalf("the source the catalog sync made is not curated: %+v", sc)
+	}
+	if (*onboarding)(nil).pendingCurated() != "" {
+		t.Fatal("no onboarding has a pending ref")
+	}
+}
+
+func TestOnboardCuratedExistingSource(t *testing.T) {
+	m := readyOnboarding(t, 140, 50)
+	syncs := stubSyncs(t)
+	ctx := context.Background()
+	src, err := m.v.EnsureSource(ctx, "wechat", "wxid_first_1111", "wxid_first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := m.onboard
+	_, cmd := m.Update(key("C"))
+	if !strings.Contains(m.status, "curated mode for wxid_first_1111") || m.statusErr {
+		t.Fatalf("status %q", m.status)
+	}
+	drive(m, cmd)
+	if o.pendingCurated() != "" {
+		t.Fatalf("a source the vault has is pending: %q", o.pendingCurated())
+	}
+	if sc := sourceScope(t, m.v, src.Ref()); !isCurated(sc) {
+		t.Fatalf("not curated: %+v", sc)
+	}
+	if len(*syncs) != 1 || !(*syncs)[0].Catalog {
+		t.Fatalf("C ran %+v", *syncs)
+	}
+
+	// Applying again changes nothing: the scope is set now.
+	if applied, found, err := applyCuratedPreset(ctx, m.v, src.Ref()); err != nil || applied || !found {
+		t.Fatalf("again: applied %v found %v err %v", applied, found, err)
+	}
+	if applied, found, err := applyCuratedPreset(ctx, m.v, "wechat:nobody"); err != nil || applied || found {
+		t.Fatalf("unknown ref: applied %v found %v err %v", applied, found, err)
+	}
+}
+
+func TestOnboardCuratedKeepsACustomScope(t *testing.T) {
+	m := readyOnboarding(t, 140, 50)
+	stubSyncs(t)
+	ctx := context.Background()
+	src, err := m.v.EnsureSource(ctx, "wechat", "wxid_first_1111", "wxid_first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.v.SetScopeKindMode(ctx, src.ID, "group", vault.ScopeSelected); err != nil {
+		t.Fatal(err)
+	}
+	_, cmd := m.Update(key("C"))
+	if !strings.Contains(m.status, "wxid_first_1111 keeps its own sync scope") {
+		t.Fatalf("status %q", m.status)
+	}
+	drive(m, cmd)
+	sc := sourceScope(t, m.v, src.Ref())
+	if sc.Mode != vault.ScopeAll || sc.KindModes["group"] != vault.ScopeSelected || sc.KindModes["direct"] != "" {
+		t.Fatalf("a custom scope was changed: %+v", sc)
+	}
+	if scopeUntouched(sc) || !scopeUntouched(nil) || !scopeUntouched(&vault.SyncScope{Mode: vault.ScopeAll}) {
+		t.Fatal("scopeUntouched")
+	}
+}
+
+func TestOnboardNextStepsByMouse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w    int
+	}{{"wide", 140}, {"narrow", 70}} {
+		t.Run(tc.name+"/C", func(t *testing.T) {
+			m := readyOnboarding(t, tc.w, 60)
+			syncs := stubCatalogSyncs(t)
+			x, y := screenAt(t, m, "choose which chats to archive")
+			_, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+			drive(m, cmd)
+			if m.onboard != nil || m.active != scrScope || len(*syncs) != 1 || !(*syncs)[0].Catalog {
+				t.Fatalf("click C: onboard %v screen %d syncs %+v", m.onboard, m.active, *syncs)
+			}
+			if sc := sourceScope(t, m.v, "wechat:wxid_first_1111"); !isCurated(sc) {
+				t.Fatalf("not curated: %+v", sc)
+			}
+		})
+		t.Run(tc.name+"/tracks", func(t *testing.T) {
+			m := readyOnboarding(t, tc.w, 60)
+			syncs := stubSyncs(t)
+			x, y := screenAt(t, m, "one-to-one chats are in")
+			_, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+			drive(m, cmd)
+			if m.active != scrScope || len(*syncs) != 1 || !(*syncs)[0].Catalog {
+				t.Fatalf("click the C note: screen %d syncs %+v", m.active, *syncs)
+			}
+		})
+		t.Run(tc.name+"/s", func(t *testing.T) {
+			m := readyOnboarding(t, tc.w, 60)
+			syncs := stubSyncs(t)
+			x, y := screenAt(t, m, "sync everything now")
+			_, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+			drive(m, cmd)
+			if m.onboard != nil || m.active != scrChats || len(*syncs) != 1 || (*syncs)[0].Catalog {
+				t.Fatalf("click s: onboard %v screen %d syncs %+v", m.onboard, m.active, *syncs)
+			}
+		})
+		t.Run(tc.name+"/enter", func(t *testing.T) {
+			m := readyOnboarding(t, tc.w, 60)
+			syncs := stubSyncs(t)
+			x, y := screenAt(t, m, "open the workspace")
+			click(m, x, y)
+			if m.onboard != nil || m.active != scrChats || len(*syncs) != 0 {
+				t.Fatalf("click enter: onboard %v screen %d syncs %+v", m.onboard, m.active, *syncs)
+			}
+		})
+	}
+}
+
+func TestOnboardCuratedChinese(t *testing.T) {
+	m := readyOnboarding(t, 140, 50)
+	m.loc = newLoc("zh_CN.UTF-8")
+	m.relabel()
+	m.detailed = true
+	got := folded(plain(m))
+	for _, want := range []string{"从策展模式开始（推荐）", "策展模式：私聊纳入；群聊、企微和公众号待你挑选", "现在只读取会话列表"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Chinese next steps lack %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Fatalf("Chinese:\n%s", plain(m))
+	}
+	checkFits(t, m)
+	resize(m, 70, 50)
+	checkFits(t, m)
+
+	stubCatalogSyncs(t)
+	_, cmd := m.Update(key("C"))
+	if !strings.Contains(m.status, "已启用策展模式") {
+		t.Fatalf("status %q", m.status)
+	}
+	drive(m, cmd)
+}
+
+func TestOnboardCuratedTracksByPlatform(t *testing.T) {
+	en, zh := loc{}, newLoc("zh_CN.UTF-8")
+	for platform, want := range map[string]string{
+		"":       "groups, WeCom and official accounts",
+		"wechat": "groups, WeCom and official accounts",
+		"qq":     "one-to-one chats are in; groups wait",
+		"other":  "groups and the rest",
+	} {
+		if got := curatedTracks(en, platform); !strings.Contains(got, want) {
+			t.Errorf("%q: %q", platform, got)
+		}
+		if got := curatedTracks(zh, platform); !strings.Contains(got, "私聊纳入") {
+			t.Errorf("zh %q: %q", platform, got)
+		}
 	}
 }
