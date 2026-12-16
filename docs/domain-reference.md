@@ -83,9 +83,9 @@ Each platform has its own parser and version (`parse.PlatformVersion("wechat")`,
 - **Kind tracks (`sync_scope_kinds.mode`, per source and kind, schema v9)**: `all` or `selected` for one of `direct`, `group`, `openim`, `official`, `system`, `other`; no row means the kind follows the source's mode. Exposed as `v_chat_scope.kind_mode`.
 - **Marks (`sync_scope_chats.mark`, per chat)**: `include` or `exclude`; no row means the track (or else the mode) decides.
 - **Precedence**: `exclude` → out, `include` → in, else `coalesce(kind mode, source mode, 'all') = 'all'`.
-- **Presets (`scope preset`)**: `curated` = mode `selected` + `direct` track `all`; `full` = mode `all`, no tracks. Both keep marks.
+- **Presets (`scope preset`)**: `pick` = mode `selected`, no tracks (pure whitelist; TUI "manual"); `curated` = mode `selected` + `direct` track `all` (TUI "direct all"); `full` = mode `all`, no tracks (TUI "all chats"). All keep marks. The TUI calls tracks "categories".
 - **Catalog (`chat_catalog`, Layer 2)**: every chat the source knows about, with message counts, `seen`, `skipped`, and `last_time`, so the Curate screen can list chats before their messages are archived.
-- **Curated set vs cold archive**: chats with `in_scope = 1` are the curated set (what sync stores, the TUI shows and MCP reads by default). Out-of-scope chats with messages are the cold archive (`◌` on Curate, `out·kept` in `scope --all`), reached with `V` in the TUI and `include_out_of_scope` in MCP.
+- **Curated set vs cold archive**: chats with `in_scope = 1` are the curated set (what sync stores, the TUI shows and MCP reads by default). Out-of-scope chats with messages are the cold archive, shown as paused in the TUI (`○ paused` on Curate, `out·kept` in `scope --all`), reached with `V` in the TUI and `include_out_of_scope` in MCP.
 - **Append-only**: excluding a chat stops new messages; already-archived ones stay. Including it again backfills the skipped history on the next sync.
 
 ### Contacts & User Preferences (`contacts`, `contact_history`, `chat_prefs`)
@@ -127,7 +127,7 @@ Each platform has its own parser and version (`parse.PlatformVersion("wechat")`,
   - Full mouse support (tab click, row click, pane focus, scroll wheel) + `NO_COLOR` graceful degradation.
   - `?` / `F1` opens the centered modal keyboard guide.
 - **Tabs**: seven, `1 Curate` (curate; the TUI opens there), `2 Chats`, `3 Contacts`, `4 Media`, `5 Search` (browse) and `6 Sources`, `7 Storage` (control). The old `5 Scope` tab is retired into `1 Curate`.
-- **Curated view**: browsing tabs show the curated set; `V` (Chats, Contacts, Media, Search) adds the cold archive. `E` opens the export drawer on Curate, the Chats list and the reader.
+- **Curated view**: browsing tabs show the curated set; `V` (Chats, Contacts, Media, Search; `V paused`) adds the cold archive. `E` opens the export drawer on Curate, the Chats list and the reader.
 - **Global toggles**: `I` quiet/detailed hints (quiet by default; quiet never hides data, warnings, or errors), `L` English/Chinese, `T` guided tour. All three are reachable from the `?` guide.
 - **Bilingual**: TUI strings are English and Simplified Chinese; `--help`, `--json`, MCP, and the SQL views stay English.
 - **Demo**: `chatvault demo` opens the TUI on a synthetic WeChat + QQ vault in a temporary folder (`--lang`, `--no-tour`, `--keep`, `--dir`; `demo create <folder>` keeps one).

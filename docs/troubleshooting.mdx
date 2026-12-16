@@ -86,11 +86,11 @@ Short terms (one or two Chinese characters such as `发票`) are matched without
 
 ## A chat stopped getting new messages
 
-Check whether it is out of [sync scope](/selective-sync): `chatvault scope --all`, or **1 Curate** in the TUI. Out-of-scope chats with history (the cold archive) show `out·kept` in the command and `◌` on 1 Curate; the browsing tabs hide them until you press `V`. Include the chat again and the next sync backfills what was skipped.
+Check whether it is out of [sync scope](/selective-sync): `chatvault scope --all`, or **1 Curate** in the TUI. Chats turned off that still have history are **paused**: they show `out·kept` in the command and `○ paused` on 1 Curate; the browsing tabs hide them until you press `V`. Turn the chat back on (`space` on 1 Curate, or `chatvault scope include <chat>`) and the next sync backfills what was skipped. With several accounts, check that the sync ran for its account: `s` syncs every account, `s` on 6 Sources only that one.
 
 ## A chat is missing from Chats, Search or MCP
 
-The browsing tabs and MCP show the curated set by default. A chat outside it (the cold archive) is still in the vault: press `V` on 2 Chats, 3 Contacts, 4 Media or 5 Search, or ask the AI client to pass `include_out_of_scope: true`. To bring it back for good, include it on **1 Curate** (`i`) or with `chatvault scope include <chat>`.
+The browsing tabs and MCP show the chats that sync by default. A paused chat is still in the vault: press `V` on 2 Chats, 3 Contacts, 4 Media or 5 Search, or ask the AI client to pass `include_out_of_scope: true`. To bring it back for good, turn it on on **1 Curate** (`space`) or with `chatvault scope include <chat>`.
 
 ## MCP connection issues
 
