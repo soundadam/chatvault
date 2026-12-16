@@ -117,3 +117,165 @@ func TestSyncHasCatalogFlag(t *testing.T) {
 		t.Fatalf("root help lacks scope:\n%s", out)
 	}
 }
+
+func TestScopeKindCommand(t *testing.T) {
+	ctx := context.Background()
+	dir, src := seedAliasVault(t)
+
+	// The header has a track per WeChat kind, empty ones included, and the
+	// table has a kind column.
+	out := mustRun(t, dir, "", "scope", "--all")
+	for _, want := range []string{
+		"tracks    direct:all (2/2)  group:all (1/1)  openim:all (0/0)  official:all (0/0)\n",
+		"#  state     kind      mark     messages  chat",
+		"in        group     -               2  WorkGroup (room1@chatroom)",
+		"in        direct    -",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("scope --all lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "system:") || strings.Contains(out, "other:") {
+		t.Fatalf("scope shows tracks WeChat has no chat of:\n%s", out)
+	}
+
+	// Groups selected: the group is out, its messages kept.
+	out = mustRun(t, dir, "", "scope", "kind", "group", "selected")
+	for _, want := range []string{"acct: group chats follow mode selected", "group: 0 of 1 known chat in scope",
+		"no group chat is included yet", "keep the 2 messages"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("kind group selected lacks %q:\n%s", want, out)
+		}
+	}
+	s := scopeOf(t, dir, src.ID)
+	if s.KindModes["group"] != vault.ScopeSelected || s.InScope("room1@chatroom", "group") || !s.InScope("wxid_bob", "direct") {
+		t.Fatalf("scope after kind group selected: %+v", s)
+	}
+	out = mustRun(t, dir, "", "scope", "--all")
+	if !strings.Contains(out, "group:selected (0/1)") || !strings.Contains(out, "out·kept  group") {
+		t.Fatalf("scope after kind group selected:\n%s", out)
+	}
+
+	// A sync while groups are out leaves the group's new message out;
+	// turning groups back to all says the next sync backfills it.
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := v.BeginRun(ctx, src, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Messages(ctx, "room1@chatroom", []vault.Message{{ServerID: 90, LocalType: 1, Time: 1700000100, Sender: "wxid_bob", Content: []byte("missed")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v.Close()
+	out = mustRun(t, dir, "", "scope", "kind", "group", "all")
+	if !strings.Contains(out, "group chats follow mode all") || !strings.Contains(out, "backfill 1 chat") {
+		t.Fatalf("kind group all lacks the backfill:\n%s", out)
+	}
+	out = mustRun(t, dir, "", "scope")
+	if !strings.Contains(out, "backfill  group") {
+		t.Fatalf("scope lacks the backfill row:\n%s", out)
+	}
+
+	// clear drops the override: the kind follows the account's mode.
+	mustRun(t, dir, "", "scope", "mode", "selected")
+	out = mustRun(t, dir, "", "scope", "kind", "group", "clear")
+	if !strings.Contains(out, "group chats follow the account's mode (selected) again") {
+		t.Fatalf("kind group clear:\n%s", out)
+	}
+	if s := scopeOf(t, dir, src.ID); len(s.KindModes) != 0 || s.InScope("room1@chatroom", "group") {
+		t.Fatalf("scope after kind clear: %+v", s)
+	}
+
+	// Errors: unknown kind, bad mode, missing mode; nothing changes.
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"scope", "kind", "channel", "all"}, `scope kind "channel": want one of direct, group, openim, official, system, other`},
+		{[]string{"scope", "kind", "group", "some"}, `mode "some" for group: want all, selected or clear`},
+		{[]string{"scope", "kind", "group"}, "accepts 2 arg(s)"},
+	} {
+		if code, _, errOut := runCLI(dir, "", c.args...); code == 0 || !strings.Contains(errOut, c.want) {
+			t.Fatalf("%v: %d %s", c.args, code, errOut)
+		}
+	}
+	if s := scopeOf(t, dir, src.ID); len(s.KindModes) != 0 {
+		t.Fatalf("a failed kind command changed the scope: %+v", s)
+	}
+}
+
+func TestScopePresetCommand(t *testing.T) {
+	dir, src := seedAliasVault(t)
+	mustRun(t, dir, "", "scope", "include", "WorkGroup")
+	mustRun(t, dir, "", "scope", "exclude", "BobNick")
+
+	// curated: whitelist with direct chats in; marks win over the tracks.
+	out := mustRun(t, dir, "", "scope", "preset", "curated")
+	for _, want := range []string{"acct: preset curated, mode selected",
+		"direct    all       own mode        1/2 in scope",
+		"group     selected  account's mode  1/1 in scope",
+		"openim    selected  account's mode  0/0 in scope",
+		"keep the 1 message the vault has"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("preset curated lacks %q:\n%s", want, out)
+		}
+	}
+	s := scopeOf(t, dir, src.ID)
+	if s.Mode != vault.ScopeSelected || len(s.KindModes) != 1 || s.KindModes["direct"] != vault.ScopeAll ||
+		!s.InScope("wxid_alice", "direct") || s.InScope("wxid_bob", "direct") || !s.InScope("room1@chatroom", "group") ||
+		s.InScope("gh_news", "official") {
+		t.Fatalf("scope after preset curated: %+v", s)
+	}
+	out = mustRun(t, dir, "", "scope")
+	if !strings.Contains(out, "mode      selected: sync stores only the included chats, except where a kind's own mode (tracks) says otherwise") || !strings.Contains(out, "tracks    direct:all (1/2)  group:selected (1/1)  openim:selected (0/0)  official:selected (0/0)") {
+		t.Fatalf("scope after preset curated:\n%s", out)
+	}
+
+	// mode selected with a track at all does not warn that nothing syncs.
+	mustRun(t, dir, "", "scope", "clear", "WorkGroup")
+	if out := mustRun(t, dir, "", "scope", "mode", "selected"); strings.Contains(out, "no chat is included yet") {
+		t.Fatalf("mode selected with direct:all warns:\n%s", out)
+	}
+	mustRun(t, dir, "", "scope", "include", "WorkGroup")
+
+	// full: mode all, no override; the marks stay.
+	mustRun(t, dir, "", "scope", "kind", "official", "selected")
+	out = mustRun(t, dir, "", "scope", "preset", "full")
+	if !strings.Contains(out, "acct: preset full, mode all") || !strings.Contains(out, "group     all       account's mode  1/1 in scope") {
+		t.Fatalf("preset full:\n%s", out)
+	}
+	s = scopeOf(t, dir, src.ID)
+	if s.Mode != vault.ScopeAll || len(s.KindModes) != 0 || !s.Include["room1@chatroom"] || !s.Exclude["wxid_bob"] {
+		t.Fatalf("scope after preset full: %+v", s)
+	}
+
+	if code, _, errOut := runCLI(dir, "", "scope", "preset", "loose"); code == 0 || !strings.Contains(errOut, `scope preset "loose": want curated or full`) {
+		t.Fatalf("bad preset: %d %s", code, errOut)
+	}
+}
+
+func TestScopeTracksQQ(t *testing.T) {
+	dir := t.TempDir()
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.EnsureSource(context.Background(), "qq", "10001", ""); err != nil {
+		t.Fatal(err)
+	}
+	v.Close()
+	out := mustRun(t, dir, "", "scope")
+	if !strings.Contains(out, "tracks    direct:all (0/0)  group:all (0/0)  system:all (0/0)\n") {
+		t.Fatalf("qq tracks:\n%s", out)
+	}
+	mustRun(t, dir, "", "scope", "kind", "other", "selected")
+	if out := mustRun(t, dir, "", "scope"); !strings.Contains(out, "system:all (0/0)  other:selected (0/0)") {
+		t.Fatalf("qq tracks with an other override:\n%s", out)
+	}
+}
