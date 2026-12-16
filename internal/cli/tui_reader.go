@@ -34,6 +34,16 @@ type (
 		path   string
 		opened bool // opened in its app, not shown in the file browser
 		err    error
+		// copied, when set, reports a month copied with y instead of a
+		// file shown; it rides on revealMsg so the Chats screen, which
+		// already takes revealMsg, shows it.
+		copied *copiedMsg
+	}
+	// copiedMsg is a month of a chat put on the clipboard as plain text.
+	copiedMsg struct {
+		chat  string // its name, as shown
+		month string // 2006-01
+		n     int    // messages copied; 0: the month had none
 	}
 )
 
@@ -149,6 +159,11 @@ func (m *uiModel) monthLoaded(msg monthMsg) {
 
 func (m *uiModel) revealed(msg revealMsg) {
 	switch {
+	case msg.err == nil && msg.copied != nil && msg.copied.n == 0:
+		m.setStatus(m.loc.Tf("nothing to copy: %s has no messages in %s", msg.copied.chat, msg.copied.month), false)
+	case msg.err == nil && msg.copied != nil:
+		c := msg.copied
+		m.setStatus(m.loc.Tn(c.n, "copied %d message (%s) to clipboard", "copied %d messages (%s) to clipboard", c.n, c.month), false)
 	case msg.err != nil && msg.path != "":
 		m.setStatus(m.loc.Tf("could not open %s: %s", tilde(msg.path), msg.err.Error()), true)
 	case msg.err != nil:
@@ -210,6 +225,23 @@ func (m *uiModel) reveal(c vault.Chat, month string) tea.Cmd {
 			return revealMsg{err: errors.New(l.Tf("no export file for %s yet: press s to sync, which writes the exports", c.Name()))}
 		}
 		return revealMsg{path: f.Path, err: revealPath(f.Path)}
+	}
+}
+
+// copyMonth puts month of c on the clipboard as plain text, read off the
+// UI loop: the command returns the clipboard write and the status together.
+func (m *uiModel) copyMonth(c vault.Chat, month time.Time) tea.Cmd {
+	v, ctx := m.v, m.ctx
+	return func() tea.Msg {
+		text, n, err := export.FormatMonthPlain(ctx, v, c, month)
+		if err != nil {
+			return revealMsg{err: err}
+		}
+		done := revealMsg{copied: &copiedMsg{chat: c.Name(), month: month.Format("2006-01"), n: n}}
+		if n == 0 {
+			return done
+		}
+		return tea.BatchMsg{tea.SetClipboard(text), func() tea.Msg { return done }}
 	}
 }
 
@@ -291,6 +323,10 @@ func (m *uiModel) updateChat(msg tea.KeyPressMsg) tea.Cmd {
 	case "o":
 		if len(m.months) > 0 {
 			return m.reveal(*m.chat, m.months[m.month].Month.Format("2006-01"))
+		}
+	case "y":
+		if m.chat != nil && len(m.months) > 0 {
+			return m.copyMonth(*m.chat, m.months[m.month].Month)
 		}
 	}
 	return nil
