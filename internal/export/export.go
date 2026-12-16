@@ -114,28 +114,27 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			moved[k] = true
 		}
 	}
-	if !res.Full && t.RunID >= lastRun && t.PrefsAt >= prefsAt && t.MediaAt >= mediaAt && len(moved) == 0 && len(stale) == 0 {
-		return res, nil
-	}
 	byKey := map[string]*vault.Chat{}
 	for i := range chats {
 		byKey[key(chats[i].SourceID, chats[i].Chat)] = &chats[i]
 	}
-	accounts, err := sourcesOf(ctx, v, t.Config.Accounts)
+	include, err := chatFilter(ctx, v, t.Config)
 	if err != nil {
 		return res, err
 	}
-	include := func(c *vault.Chat) bool {
-		if c.Hidden && !t.Config.Hidden {
-			return false
+	// Chats taken in that have no files yet, and whether any chat with files
+	// is no longer taken in. The curated scope and tags change without
+	// bumping runs or prefs_at, so only the files say what changed.
+	var added map[string]bool
+	dropped := false
+	if !res.Full {
+		if added, dropped, err = membership(ctx, v, t.Config, chats, byKey, include, old); err != nil {
+			return res, err
 		}
-		if accounts != nil && !accounts[c.SourceID] {
-			return false
-		}
-		if len(t.Config.Platforms) > 0 && !slices.Contains(t.Config.Platforms, platformOf(c)) {
-			return false
-		}
-		return len(t.Config.Kinds) == 0 || slices.Contains(t.Config.Kinds, c.Kind)
+	}
+	if !res.Full && t.RunID >= lastRun && t.PrefsAt >= prefsAt && t.MediaAt >= mediaAt && len(moved) == 0 && len(stale) == 0 &&
+		len(added) == 0 && !dropped {
+		return res, nil
 	}
 
 	// What to write: everything on a full run; else the months with new or
@@ -154,6 +153,9 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			return res, err
 		}
 		for k := range moved {
+			whole[k] = true
+		}
+		for k := range added {
 			whole[k] = true
 		}
 		for i := range chats {
@@ -181,7 +183,9 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 				continue
 			}
 			for m := range ms {
-				units = append(units, unit{chat: c, month: m})
+				if t.Config.inMonths(m.Format(monthLayout)) {
+					units = append(units, unit{chat: c, month: m})
+				}
 			}
 		}
 	}
@@ -190,48 +194,20 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		if c == nil || !include(c) {
 			continue
 		}
-		ms, err := v.Months(ctx, c.SourceID, c.Chat)
-		if err != nil {
+		if units, err = appendMonths(ctx, v, t.Config, units, c); err != nil {
 			return res, err
-		}
-		for _, m := range ms {
-			units = append(units, unit{chat: c, month: m.Month})
 		}
 	}
 
-	names := map[int64]map[string]string{}
-	selves := map[int64]string{}
-	written := map[string]bool{}
 	as := newAssets(ctx, v, t)
-	for i, u := range units {
-		if err := ctx.Err(); err != nil {
-			return res, err
-		}
-		c := u.chat
-		if names[c.SourceID] == nil {
-			if names[c.SourceID], err = v.Names(ctx, c.SourceID); err != nil {
-				return res, err
-			}
-			src, err := v.Source(ctx, c.SourceID)
-			if err != nil {
-				return res, err
-			}
-			selves[c.SourceID] = src.Self
-		}
-		rel := filepath.Join(paths[key(c.SourceID, c.Chat)], u.month.Format("2006-01")+"."+t.Config.Format)
-		n, err := writeFile(ctx, v, as, filepath.Join(t.Dir, rel), t.Config.Format, c, u.month, names[c.SourceID], selves[c.SourceID])
-		if err != nil {
-			return res, err
-		}
-		if _, err := v.DB.ExecContext(ctx, `INSERT OR REPLACE INTO export_files (export, path, source_id, chat, month, messages)
-			VALUES (?, ?, ?, ?, ?, ?)`, t.Name, rel, c.SourceID, c.Chat, u.month.Format("2006-01"), n); err != nil {
-			return res, err
-		}
-		written[rel] = true
-		res.Written++
-		if progress != nil {
-			progress(t.Name, i+1, len(units))
-		}
+	written, err := writeUnits(ctx, v, t, as, paths, units, t.Name, progress, func(rel string, u unit, n int) error {
+		_, err := v.DB.ExecContext(ctx, `INSERT OR REPLACE INTO export_files (export, path, source_id, chat, month, messages)
+			VALUES (?, ?, ?, ?, ?, ?)`, t.Name, rel, u.chat.SourceID, u.chat.Chat, u.month.Format(monthLayout), n)
+		return err
+	})
+	res.Written = len(written)
+	if err != nil {
+		return res, err
 	}
 
 	// Remove what this target wrote before and would not write now.
@@ -240,7 +216,7 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 			continue
 		}
 		stale := res.Full || dirtyChats[key(f.sourceID, f.chat)]
-		if c := byKey[key(f.sourceID, f.chat)]; c == nil || !include(c) {
+		if c := byKey[key(f.sourceID, f.chat)]; c == nil || !include(c) || !t.Config.inMonths(f.month) {
 			stale = true
 		}
 		if !stale {
@@ -268,14 +244,10 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 	if res.Removed > 0 {
 		removeEmptyDirs(t.Dir)
 	}
-	if err := writeIndex(ctx, v, t, chats, paths, include); err != nil {
+	if err := writeIndex(ctx, v, t, chats, paths, indexed(t.Config, include)); err != nil {
 		return res, err
 	}
-	chatsWritten := map[*vault.Chat]bool{}
-	for _, u := range units {
-		chatsWritten[u.chat] = true
-	}
-	res.Chats = len(chatsWritten)
+	res.Chats = chatsOf(units)
 	res.Transcoded, res.VoiceFallback = as.Transcoded, as.VoiceFallback
 	res.AssetsCloned, res.Unavailable, res.AssetErr = as.Cloned, as.Unavailable, as.firstErr
 	seen := parse.Versions()
@@ -285,6 +257,261 @@ func Run(ctx context.Context, v *vault.Vault, t Target, progress Progress) (Resu
 		updated_at = ? WHERE name = ?`, lastRun, parse.PlatformVersion("wechat"), string(pv), prefsAt, mediaAt, time.Now().Unix(), t.Name)
 	res.Took = time.Since(start)
 	return res, err
+}
+
+// RunAdHoc writes the chats and months cfg takes in to dir once: their
+// files, chats.json and, in clone mode, their attachments, laid out as a
+// target would. It checks cfg as Save does but keeps no record: the exports
+// and export_files tables are neither read nor written, and nothing already
+// in dir is removed. Callers that want freshly parsed messages reparse
+// first, as `chatvault export` does.
+func RunAdHoc(ctx context.Context, v *vault.Vault, dir string, cfg Config, progress Progress) (Result, error) {
+	start := time.Now()
+	res := Result{Full: true}
+	cfg, err := normalize(cfg)
+	if err != nil {
+		return res, err
+	}
+	if dir == "" {
+		return res, errors.New("ad-hoc export: no directory")
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return res, err
+	}
+	t := Target{Dir: dir, Config: cfg}
+	chats, err := v.Chats(ctx)
+	if err != nil {
+		return res, err
+	}
+	include, err := chatFilter(ctx, v, cfg)
+	if err != nil {
+		return res, err
+	}
+	var units []unit
+	for i := range chats {
+		if c := &chats[i]; include(c) {
+			if units, err = appendMonths(ctx, v, cfg, units, c); err != nil {
+				return res, err
+			}
+		}
+	}
+	paths := chatPaths(chats, cfg.Layout)
+	as := newAssets(ctx, v, t)
+	written, err := writeUnits(ctx, v, t, as, paths, units, filepath.Base(dir), progress, nil)
+	res.Written = len(written)
+	if err != nil {
+		return res, err
+	}
+	if err := writeIndex(ctx, v, t, chats, paths, indexed(cfg, include)); err != nil {
+		return res, err
+	}
+	res.Chats = chatsOf(units)
+	res.Transcoded, res.VoiceFallback = as.Transcoded, as.VoiceFallback
+	res.AssetsCloned, res.Unavailable, res.AssetErr = as.Cloned, as.Unavailable, as.firstErr
+	res.Took = time.Since(start)
+	return res, nil
+}
+
+// chatFilter is which chats cfg takes in, checked in order: hidden, the
+// curated set, the chat list, accounts, platforms, kinds, folder and tags.
+func chatFilter(ctx context.Context, v *vault.Vault, cfg Config) (func(*vault.Chat) bool, error) {
+	accounts, err := sourcesOf(ctx, v, cfg.Accounts)
+	if err != nil {
+		return nil, err
+	}
+	var curated map[vault.PrefID]bool
+	if cfg.CuratedOnly {
+		if curated, err = v.CuratedChatKeys(ctx); err != nil {
+			return nil, err
+		}
+	}
+	var listed map[vault.PrefID]bool
+	if len(cfg.Chats) > 0 {
+		listed = map[vault.PrefID]bool{}
+		for _, c := range cfg.Chats {
+			listed[vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}] = true
+		}
+	}
+	var prefs map[vault.PrefID]vault.PrefRow
+	if len(cfg.Tags) > 0 {
+		if prefs, err = v.Prefs(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return func(c *vault.Chat) bool {
+		id := vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}
+		if c.Hidden && !cfg.Hidden {
+			return false
+		}
+		// Every chat with messages is in v_chat_scope, so a missing key is
+		// out of scope.
+		if cfg.CuratedOnly && !curated[id] {
+			return false
+		}
+		if listed != nil && !listed[id] {
+			return false
+		}
+		if accounts != nil && !accounts[c.SourceID] {
+			return false
+		}
+		if len(cfg.Platforms) > 0 && !slices.Contains(cfg.Platforms, platformOf(c)) {
+			return false
+		}
+		if len(cfg.Kinds) > 0 && !slices.Contains(cfg.Kinds, c.Kind) {
+			return false
+		}
+		if cfg.Folder != "" {
+			f := strings.Trim(c.Folder, "/")
+			if f != cfg.Folder && !strings.HasPrefix(f, cfg.Folder+"/") {
+				return false
+			}
+		}
+		if len(cfg.Tags) > 0 {
+			return slices.ContainsFunc(vault.SplitTags(prefs[id].Tags), func(t string) bool {
+				return slices.ContainsFunc(cfg.Tags, func(w string) bool { return strings.EqualFold(t, w) })
+			})
+		}
+		return true
+	}, nil
+}
+
+// monthBounds is cfg's month window as unix seconds, [since, until); zero
+// for an open end.
+func monthBounds(cfg Config) (since, until int64) {
+	if t, err := time.ParseInLocation(monthLayout, cfg.SinceMonth, time.Local); err == nil {
+		since = t.Unix()
+	}
+	if t, err := time.ParseInLocation(monthLayout, cfg.UntilMonth, time.Local); err == nil {
+		until = t.AddDate(0, 1, 0).Unix()
+	}
+	return since, until
+}
+
+// overlaps says whether a chat's messages may reach into cfg's months.
+func overlaps(cfg Config, c *vault.Chat) bool {
+	if c.Count == 0 {
+		return false
+	}
+	if cfg.SinceMonth == "" && cfg.UntilMonth == "" {
+		return true
+	}
+	since, until := monthBounds(cfg)
+	return (since == 0 || c.Last >= since) && (until == 0 || c.First < until)
+}
+
+// indexed is which chats chats.json lists: those taken in with messages in
+// the target's months.
+func indexed(cfg Config, include func(*vault.Chat) bool) func(*vault.Chat) bool {
+	if cfg.SinceMonth == "" && cfg.UntilMonth == "" {
+		return include
+	}
+	return func(c *vault.Chat) bool { return include(c) && overlaps(cfg, c) }
+}
+
+// membership compares the chats cfg takes in with the chats old has files
+// for: added are those taken in, with messages in its months, and no file
+// yet; dropped says whether a chat with files is no longer taken in.
+func membership(ctx context.Context, v *vault.Vault, cfg Config, chats []vault.Chat, byKey map[string]*vault.Chat,
+	include func(*vault.Chat) bool, old map[string]fileRow) (added map[string]bool, dropped bool, err error) {
+	have := map[string]bool{}
+	for _, f := range old {
+		have[key(f.sourceID, f.chat)] = true
+	}
+	for k := range have {
+		if c := byKey[k]; c == nil || !include(c) {
+			dropped = true
+			break
+		}
+	}
+	added = map[string]bool{}
+	windowed := cfg.SinceMonth != "" || cfg.UntilMonth != ""
+	since, until := monthBounds(cfg)
+	if until == 0 {
+		until = 1<<63 - 1
+	}
+	for i := range chats {
+		c := &chats[i]
+		k := key(c.SourceID, c.Chat)
+		if have[k] || !include(c) || !overlaps(cfg, c) {
+			continue
+		}
+		if windowed {
+			var n int
+			if err := v.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM messages
+				WHERE source_id = ? AND chat = ? AND time >= ? AND time < ?)`, c.SourceID, c.Chat, since, until).Scan(&n); err != nil {
+				return nil, false, err
+			}
+			if n == 0 {
+				continue
+			}
+		}
+		added[k] = true
+	}
+	return added, dropped, nil
+}
+
+// appendMonths adds a unit for each month of c in cfg's window.
+func appendMonths(ctx context.Context, v *vault.Vault, cfg Config, units []unit, c *vault.Chat) ([]unit, error) {
+	ms, err := v.Months(ctx, c.SourceID, c.Chat)
+	if err != nil {
+		return units, err
+	}
+	for _, m := range ms {
+		if cfg.inMonths(m.Month.Format(monthLayout)) {
+			units = append(units, unit{chat: c, month: m.Month})
+		}
+	}
+	return units, nil
+}
+
+// writeUnits writes each unit's file under t.Dir, calling record (if any)
+// after each, and returns the target-relative paths written.
+func writeUnits(ctx context.Context, v *vault.Vault, t Target, as *assets, paths map[string]string, units []unit,
+	name string, progress Progress, record func(rel string, u unit, n int) error) (map[string]bool, error) {
+	names := map[int64]map[string]string{}
+	selves := map[int64]string{}
+	written := map[string]bool{}
+	for i, u := range units {
+		if err := ctx.Err(); err != nil {
+			return written, err
+		}
+		c := u.chat
+		if names[c.SourceID] == nil {
+			var err error
+			if names[c.SourceID], err = v.Names(ctx, c.SourceID); err != nil {
+				return written, err
+			}
+			src, err := v.Source(ctx, c.SourceID)
+			if err != nil {
+				return written, err
+			}
+			selves[c.SourceID] = src.Self
+		}
+		rel := filepath.Join(paths[key(c.SourceID, c.Chat)], u.month.Format(monthLayout)+"."+t.Config.Format)
+		n, err := writeFile(ctx, v, as, filepath.Join(t.Dir, rel), t.Config.Format, c, u.month, names[c.SourceID], selves[c.SourceID])
+		if err != nil {
+			return written, err
+		}
+		if record != nil {
+			if err := record(rel, u, n); err != nil {
+				return written, err
+			}
+		}
+		written[rel] = true
+		if progress != nil {
+			progress(name, i+1, len(units))
+		}
+	}
+	return written, nil
+}
+
+// chatsOf counts the chats units write.
+func chatsOf(units []unit) int {
+	seen := map[*vault.Chat]bool{}
+	for _, u := range units {
+		seen[u.chat] = true
+	}
+	return len(seen)
 }
 
 // File is one file a target wrote for a chat.
@@ -548,7 +775,7 @@ func keptAssets(ctx context.Context, v *vault.Vault, t Target, as *assets,
 		return keep, nil
 	}
 	rows, err := v.DB.QueryContext(ctx, `
-		SELECT m.source_id, m.chat, a.role, a.sha256, coalesce(a.ext, ''), coalesce(a.filename, '')
+		SELECT m.source_id, m.chat, m.time, a.role, a.sha256, coalesce(a.ext, ''), coalesce(a.filename, '')
 		FROM attachments a JOIN messages m ON m.id = a.message_id
 		WHERE a.status = 'stored' AND a.sha256 IS NOT NULL AND a.rel_path IS NOT NULL`)
 	if err != nil {
@@ -556,13 +783,14 @@ func keptAssets(ctx context.Context, v *vault.Vault, t Target, as *assets,
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int64
+		var id, ts int64
 		var chat string
 		var a vault.Attachment
-		if err := rows.Scan(&id, &chat, &a.Role, &a.SHA256, &a.Ext, &a.Filename); err != nil {
+		if err := rows.Scan(&id, &chat, &ts, &a.Role, &a.SHA256, &a.Ext, &a.Filename); err != nil {
 			return nil, err
 		}
-		if c := byKey[key(id, chat)]; c == nil || !include(c) || len(a.SHA256) < 8 {
+		if c := byKey[key(id, chat)]; c == nil || !include(c) || len(a.SHA256) < 8 ||
+			!t.Config.inMonths(vault.Month(ts).Format(monthLayout)) {
 			continue
 		}
 		keep[cloneRel(a)] = true

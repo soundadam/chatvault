@@ -1,6 +1,7 @@
 package export
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/soundadam/chatvault/internal/vault"
 )
@@ -42,7 +44,31 @@ type Config struct {
 	// <platform>/<account>/<kind>/<folder>/<chat>, or flat,
 	// <folder>/<chat>; see Layouts.
 	Layout string `json:"layout,omitempty"`
+	// CuratedOnly limits chats to the active curated set: those
+	// v_chat_scope has in scope (vault.CuratedChatKeys).
+	CuratedOnly bool `json:"curated_only,omitempty"`
+	// Chats limits the target to these chats; empty is every chat.
+	Chats []ChatRef `json:"chats,omitempty"`
+	// Tags limits chats to those with any of these tags (chat_prefs.tags,
+	// compared without case); empty is every chat.
+	Tags []string `json:"tags,omitempty"`
+	// Folder limits chats to this folder and the folders under it; empty is
+	// every chat, filed or not.
+	Folder string `json:"folder,omitempty"`
+	// SinceMonth and UntilMonth (YYYY-MM, both inclusive) limit the months
+	// written; empty is unbounded.
+	SinceMonth string `json:"since_month,omitempty"`
+	UntilMonth string `json:"until_month,omitempty"`
 }
+
+// ChatRef names one chat of one source.
+type ChatRef struct {
+	SourceID int64  `json:"source_id"`
+	Chat     string `json:"chat"`
+}
+
+// monthLayout is how SinceMonth and UntilMonth are written.
+const monthLayout = "2006-01"
 
 var platformName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
@@ -96,29 +122,54 @@ func Targets(ctx context.Context, v *vault.Vault) ([]Target, error) {
 // it, so the next export rebuilds it whole. A directory inside the vault is
 // stored relative to it, so the vault can be moved.
 func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) error {
-	if !slices.Contains(Formats, cfg.Format) {
-		return fmt.Errorf("unknown format %q (have %s)", cfg.Format, strings.Join(Formats, ", "))
-	}
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return fmt.Errorf("bad export name %q", name)
+	}
+	cfg, err := normalize(cfg)
+	if err != nil {
+		return err
+	}
+	if dir == "" {
+		dir = filepath.Join(v.Dir, "export", name)
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(v.Dir, dir); err == nil && filepath.IsLocal(rel) {
+		dir = rel
+	}
+	b, _ := json.Marshal(cfg)
+	_, err = v.DB.ExecContext(ctx, `INSERT INTO exports (name, format, dir, config) VALUES (?, ?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET format = excluded.format, dir = excluded.dir, config = excluded.config,
+		run_id = CASE WHEN dir = excluded.dir AND config = excluded.config THEN run_id ELSE 0 END`,
+		name, cfg.Format, dir, string(b))
+	return err
+}
+
+// normalize checks cfg and puts it in its canonical form, so equal settings
+// save equal and a saved target is not rebuilt for nothing.
+func normalize(cfg Config) (Config, error) {
+	if !slices.Contains(Formats, cfg.Format) {
+		return cfg, fmt.Errorf("unknown format %q (have %s)", cfg.Format, strings.Join(Formats, ", "))
 	}
 	if cfg.Voice == "orig" {
 		cfg.Voice = ""
 	}
 	if cfg.Voice != "" && !slices.Contains(VoiceFormats, cfg.Voice) {
-		return fmt.Errorf("unknown voice format %q (have %s)", cfg.Voice, strings.Join(VoiceFormats, ", "))
+		return cfg, fmt.Errorf("unknown voice format %q (have %s)", cfg.Voice, strings.Join(VoiceFormats, ", "))
 	}
 	if cfg.MediaMode == MediaRelative {
 		cfg.MediaMode = "" // the default, so older configs stay equal
 	}
 	if cfg.MediaMode != "" && !slices.Contains(MediaModes, cfg.MediaMode) {
-		return fmt.Errorf("unknown media mode %q (have %s)", cfg.MediaMode, strings.Join(MediaModes, ", "))
+		return cfg, fmt.Errorf("unknown media mode %q (have %s)", cfg.MediaMode, strings.Join(MediaModes, ", "))
 	}
 	if cfg.Layout == LayoutTiered {
 		cfg.Layout = "" // the default, so older configs stay equal
 	}
 	if cfg.Layout != "" && !slices.Contains(Layouts, cfg.Layout) {
-		return fmt.Errorf("unknown layout %q (have %s)", cfg.Layout, strings.Join(Layouts, ", "))
+		return cfg, fmt.Errorf("unknown layout %q (have %s)", cfg.Layout, strings.Join(Layouts, ", "))
 	}
 	var platforms []string
 	for _, p := range cfg.Platforms {
@@ -126,31 +177,63 @@ func Save(ctx context.Context, v *vault.Vault, name, dir string, cfg Config) err
 			continue
 		}
 		if !platformName.MatchString(p) {
-			return fmt.Errorf("bad platform %q", p)
+			return cfg, fmt.Errorf("bad platform %q", p)
 		}
 		platforms = append(platforms, p)
 	}
 	slices.Sort(platforms)
 	cfg.Platforms = slices.Compact(platforms)
-	if dir == "" {
-		dir = filepath.Join(v.Dir, "export", name)
-	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	if rel, err := filepath.Rel(v.Dir, dir); err == nil && filepath.IsLocal(rel) {
-		dir = rel
-	}
 	slices.Sort(cfg.Kinds)
 	slices.Sort(cfg.Accounts)
 	cfg.Accounts = slices.Compact(cfg.Accounts)
-	b, _ := json.Marshal(cfg)
-	_, err = v.DB.ExecContext(ctx, `INSERT INTO exports (name, format, dir, config) VALUES (?, ?, ?, ?)
-		ON CONFLICT (name) DO UPDATE SET format = excluded.format, dir = excluded.dir, config = excluded.config,
-		run_id = CASE WHEN dir = excluded.dir AND config = excluded.config THEN run_id ELSE 0 END`,
-		name, cfg.Format, dir, string(b))
-	return err
+
+	// Tags: trimmed, compared without case, sorted; the first spelling of
+	// each is kept.
+	var tags []string
+	for _, t := range cfg.Tags {
+		for _, t := range vault.SplitTags(t) {
+			if !slices.ContainsFunc(tags, func(o string) bool { return strings.EqualFold(o, t) }) {
+				tags = append(tags, t)
+			}
+		}
+	}
+	slices.SortFunc(tags, func(a, b string) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a), strings.ToLower(b)), cmp.Compare(a, b))
+	})
+	cfg.Tags = tags
+
+	var chats []ChatRef
+	for _, c := range cfg.Chats {
+		if c.Chat = strings.TrimSpace(c.Chat); c.Chat == "" || c.SourceID <= 0 {
+			return cfg, fmt.Errorf("bad chat %d:%q", c.SourceID, c.Chat)
+		}
+		chats = append(chats, c)
+	}
+	slices.SortFunc(chats, func(a, b ChatRef) int {
+		return cmp.Or(cmp.Compare(a.SourceID, b.SourceID), cmp.Compare(a.Chat, b.Chat))
+	})
+	cfg.Chats = slices.Compact(chats)
+
+	cfg.Folder = strings.Trim(strings.TrimSpace(cfg.Folder), "/")
+
+	for _, m := range []*string{&cfg.SinceMonth, &cfg.UntilMonth} {
+		if *m = strings.TrimSpace(*m); *m == "" {
+			continue
+		}
+		t, err := time.Parse(monthLayout, *m)
+		if err != nil || t.Format(monthLayout) != *m {
+			return cfg, fmt.Errorf("bad month %q: want YYYY-MM", *m)
+		}
+	}
+	if cfg.SinceMonth != "" && cfg.UntilMonth != "" && cfg.SinceMonth > cfg.UntilMonth {
+		return cfg, fmt.Errorf("since month %s is after until month %s", cfg.SinceMonth, cfg.UntilMonth)
+	}
+	return cfg, nil
+}
+
+// inMonths says whether month (YYYY-MM) is within the config's window.
+func (c *Config) inMonths(month string) bool {
+	return (c.SinceMonth == "" || month >= c.SinceMonth) && (c.UntilMonth == "" || month <= c.UntilMonth)
 }
 
 // Rebuild makes the next run of target name rewrite every file, as after

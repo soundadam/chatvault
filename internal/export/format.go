@@ -2,10 +2,12 @@ package export
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -296,4 +298,50 @@ func (w *writer) close() error {
 		}
 	}
 	return w.w.Flush()
+}
+
+// FormatMonthPlain renders one month of a chat as plain text, laid out as
+// a txt export but linking no attachments and free of terminal escapes and
+// other control characters, ready for a clipboard. month may be any instant
+// in the month. It returns "" and 0 for a month with no messages.
+func FormatMonthPlain(ctx context.Context, v *vault.Vault, c vault.Chat, month time.Time) (text string, msgCount int, err error) {
+	month = vault.Month(month.Unix())
+	names, err := v.Names(ctx, c.SourceID)
+	if err != nil {
+		return "", 0, err
+	}
+	src, err := v.Source(ctx, c.SourceID)
+	if err != nil {
+		return "", 0, err
+	}
+	var b strings.Builder
+	w := newWriter(&b, "txt", &c, &assets{ctx: ctx, vaultDir: v.Dir, mode: MediaNone}, "")
+	err = v.Entries(ctx, c.SourceID, c.Chat, month.Unix(), month.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
+		msgCount++
+		return w.entry(e, senderName(e.Sender, names, src.Self, &c), e.Sender != "" && e.Sender == src.Self)
+	})
+	if err == nil {
+		err = w.close()
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	return plain(b.String()), msgCount, nil
+}
+
+var ansiEscape = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+
+// plain drops ANSI escape sequences and control characters other than
+// line breaks and tabs.
+func plain(s string) string {
+	s = ansiEscape.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || (r >= 0x7f && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, s)
 }
