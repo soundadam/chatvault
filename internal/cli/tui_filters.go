@@ -386,14 +386,55 @@ func termsMatch(hay string, terms []string) bool {
 }
 
 // chatHaystack is what / in Chats searches: the shown name, the upstream
-// name, alias, folder, username and the names the contact went by before.
-func chatHaystack(c *vault.Chat, earlier []string) string {
-	return haystack(append([]string{c.Name(), c.ContactName, c.Alias, c.Folder, c.Chat}, earlier...)...)
+// name, alias, folder, username, the names the contact went by before and
+// its tags, each as "#tag" so "/ #work" and "/ work" both find it.
+func chatHaystack(c *vault.Chat, earlier []string, tags ...string) string {
+	fields := append([]string{c.Name(), c.ContactName, c.Alias, c.Folder, c.Chat}, earlier...)
+	for _, t := range tags {
+		fields = append(fields, "#"+t)
+	}
+	return haystack(fields...)
 }
 
-// chatView is the Chats list's filter state: the pills, and per chat the
-// lowercased text / searches.
+// chatView is the Chats list's filter state: the pills, per chat the
+// lowercased text / searches, and the curation the list shows and acts on.
 type chatView struct {
 	kindFilter
 	hay []string // parallel to uiModel.chats
+
+	// showCold lists the cold archive too: chats out of the active curated
+	// set (v_chat_scope.in_scope = 0) whose history stays in the vault. Off,
+	// the default, Chats shows what sync, the TUI and MCP keep current.
+	showCold bool
+	// curated is the active curated set (v.CuratedChatKeys); nil when it
+	// could not be read, and then nothing counts as cold.
+	curated map[vault.PrefID]bool
+	tags    map[vault.PrefID][]string // chat_prefs.tags
+	picked  map[vault.PrefID]bool     // the chats ticked with space / ctrl+a
+	coldOut int                       // cold chats the list leaves out
 }
+
+// cold reports whether c is in the cold archive: v_chat_scope lists every
+// chats row, so one with messages that is not in the curated set is out of
+// scope with its history kept.
+func (v *chatView) cold(c *vault.Chat) bool {
+	return v.curated != nil && !v.curated[chatKey(c)]
+}
+
+// isPicked reports whether c is ticked.
+func (v *chatView) isPicked(c *vault.Chat) bool { return v.picked[chatKey(c)] }
+
+// pick ticks c, or unticks it when on is false.
+func (v *chatView) pick(c *vault.Chat, on bool) {
+	if !on {
+		delete(v.picked, chatKey(c))
+		return
+	}
+	if v.picked == nil {
+		v.picked = map[vault.PrefID]bool{}
+	}
+	v.picked[chatKey(c)] = true
+}
+
+// chatKey is c's chat_prefs / scope key.
+func chatKey(c *vault.Chat) vault.PrefID { return vault.PrefID{SourceID: c.SourceID, Chat: c.Chat} }

@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
+	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
@@ -19,6 +20,10 @@ type loadedMsg struct {
 	history map[vault.PrefID][]string // earlier names, for /
 	view    vault.ViewFilter          // the saved filter pills
 	hasView bool
+	// curated is the active curated set (in_scope = 1); nil if the scope
+	// view could not be read, so nothing is taken for cold.
+	curated map[vault.PrefID]bool
+	tags    map[vault.PrefID][]string // chat_prefs.tags, for / #tag
 	// probed: the load looked for local apps to offer onboarding, finding
 	// platforms on a new vault (none on a vault with anything in it).
 	probed    bool
@@ -54,6 +59,23 @@ func (m *uiModel) load() tea.Cmd {
 		if msg.err == nil {
 			msg.view, msg.hasView, msg.err = v.ViewFilter(ctx, vault.ViewChats)
 		}
+		if msg.err == nil {
+			// A vault whose scope cannot be read shows every chat as
+			// before rather than none.
+			if cur, err := v.CuratedChatKeys(ctx); err == nil {
+				msg.curated = cur
+			}
+			var prefs map[vault.PrefID]vault.PrefRow
+			prefs, msg.err = v.Prefs(ctx)
+			for id, p := range prefs {
+				if t := vault.SplitTags(p.Tags); len(t) > 0 {
+					if msg.tags == nil {
+						msg.tags = map[vault.PrefID][]string{}
+					}
+					msg.tags[id] = t
+				}
+			}
+		}
 		return msg
 	}
 }
@@ -66,10 +88,19 @@ func (m *uiModel) loaded(msg loadedMsg) tea.Cmd {
 	m.chats, m.stats, m.setup = msg.chats, msg.stats, msg.setup
 	m.acct.set(msg.sources)
 	m.view.loadedPref(msg.view, msg.hasView)
+	m.view.curated, m.view.tags = msg.curated, msg.tags
 	m.view.hay = make([]string, len(m.chats))
+	known := map[vault.PrefID]bool{}
 	for i := range m.chats {
 		c := &m.chats[i]
-		m.view.hay[i] = chatHaystack(c, msg.history[vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}])
+		id := chatKey(c)
+		known[id] = true
+		m.view.hay[i] = chatHaystack(c, msg.history[id], msg.tags[id]...)
+	}
+	for id := range m.view.picked {
+		if !known[id] {
+			delete(m.view.picked, id)
+		}
 	}
 	m.applyFilter()
 	if msg.probed && !m.onboardProbed {
@@ -90,15 +121,27 @@ func (m *uiModel) applyFilter() {
 	}
 	if m.selectID != "" {
 		// A chat named by id alone (a search jump, the tour) may be on
-		// another account than the one selected before.
+		// another account than the one selected before, or in the cold
+		// archive: show that too, so the chat is listed.
 		keep, keepSrc, m.selectID = m.selectID, 0, ""
+		for i := range m.chats {
+			if c := &m.chats[i]; c.Chat == keep && m.acct.has(c.SourceID) && m.view.cold(c) && !m.view.showCold {
+				m.view.showCold = true
+				m.setStatus(m.loc.T("showing all chats (including cold archive)"), false)
+			}
+		}
 	}
 	terms := queryTerms(m.filter.Value())
 	m.shown = m.shown[:0]
 	m.cursor = 0
+	m.view.coldOut = 0
 	for i := range m.chats {
 		c := &m.chats[i]
 		if !m.acct.has(c.SourceID) || !m.view.allows(c.Kind, c.Hidden, c.Count) || (i < len(m.view.hay) && !termsMatch(m.view.hay[i], terms)) {
+			continue
+		}
+		if !m.view.showCold && m.view.cold(c) {
+			m.view.coldOut++
 			continue
 		}
 		if c.Chat == keep && (keepSrc == 0 || c.SourceID == keepSrc) {
@@ -154,6 +197,11 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 	page := max(1, m.listRows()-1)
 	switch msg.String() {
 	case "q", "esc":
+		if msg.String() == "esc" && len(m.pickedChats()) > 0 {
+			m.view.picked = nil
+			m.setStatus(m.loc.T("ticks cleared"), false)
+			return nil
+		}
 		if m.filter.Value() != "" && msg.String() == "esc" {
 			m.filter.SetValue("")
 			m.applyFilter()
@@ -166,8 +214,30 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 		m.cursor = min(len(m.shown)-1, m.cursor+1)
 	case "pgup", "ctrl+b":
 		m.cursor = max(0, m.cursor-page)
-	case "pgdown", "ctrl+f", "space":
+	case "pgdown", "ctrl+f":
 		m.cursor = max(0, min(len(m.shown)-1, m.cursor+page))
+	case "space":
+		// Tick the chat and move on, so a run of chats is a run of spaces.
+		if c := m.selected(); c != nil {
+			m.view.pick(c, !m.view.isPicked(c))
+			m.cursor = min(len(m.shown)-1, m.cursor+1)
+		}
+	case "ctrl+a":
+		m.pickShown()
+	case "V":
+		m.view.showCold = !m.view.showCold
+		m.applyFilter()
+		if m.view.showCold {
+			m.setStatus(m.loc.T("showing all chats (including cold archive)"), false)
+		} else {
+			m.setStatus(m.loc.T("showing curated chats only"), false)
+		}
+	case "i":
+		return m.markChats(vault.MarkInclude)
+	case "x":
+		return m.markChats(vault.MarkExclude)
+	case "c":
+		return m.markChats("")
 	case "home", "g":
 		m.cursor = 0
 	case "end", "G":
@@ -225,6 +295,160 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 		return m.load()
 	}
 	return m.preview()
+}
+
+// pickedChats are the ticked chats of the accounts shown, in list order.
+func (m *uiModel) pickedChats() []*vault.Chat {
+	if len(m.view.picked) == 0 {
+		return nil
+	}
+	var out []*vault.Chat
+	for i := range m.chats {
+		if c := &m.chats[i]; m.acct.has(c.SourceID) && m.view.isPicked(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// pickShown ticks every chat listed; when all are ticked already, it
+// unticks them.
+func (m *uiModel) pickShown() {
+	all := len(m.shown) > 0
+	for _, i := range m.shown {
+		if !m.view.isPicked(&m.chats[i]) {
+			all = false
+			break
+		}
+	}
+	for _, i := range m.shown {
+		m.view.pick(&m.chats[i], !all)
+	}
+	if all {
+		m.setStatus(m.loc.Tn(len(m.shown), "unticked %d chat", "unticked %d chats", len(m.shown)), false)
+	} else {
+		m.setStatus(m.loc.Tn(len(m.shown), "ticked %d chat", "ticked %d chats", len(m.shown)), false)
+	}
+}
+
+// markChats marks the ticked chats, or the one under the cursor when none
+// is ticked, for later syncs: vault.MarkInclude puts them in the active
+// curated set, vault.MarkExclude moves them to the cold archive (their
+// history stays) and "" clears the mark so they follow their kind again.
+func (m *uiModel) markChats(mark string) tea.Cmd {
+	l := m.loc
+	targets := m.pickedChats()
+	if len(targets) == 0 {
+		if c := m.selected(); c != nil {
+			targets = []*vault.Chat{c}
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	bySource := map[int64][]string{}
+	var order []int64
+	for _, c := range targets {
+		if _, ok := bySource[c.SourceID]; !ok {
+			order = append(order, c.SourceID)
+		}
+		bySource[c.SourceID] = append(bySource[c.SourceID], c.Chat)
+	}
+	for _, src := range order {
+		if err := m.v.MarkChats(m.ctx, src, mark, bySource[src]); err != nil {
+			m.setStatus(err.Error(), true)
+			return m.load()
+		}
+	}
+	n := len(targets)
+	switch mark {
+	case vault.MarkInclude:
+		m.setStatus(l.Tn(n, "included %d chat in the curated set: sync and MCP keep it current",
+			"included %d chats in the curated set: sync and MCP keep them current", n), false)
+	case vault.MarkExclude:
+		if m.view.showCold {
+			m.setStatus(l.Tn(n, "moved %d chat to the cold archive: its history stays",
+				"moved %d chats to the cold archive: their history stays", n), false)
+		} else {
+			m.setStatus(l.Tn(n, "moved %d chat to the cold archive: its history stays, V shows it",
+				"moved %d chats to the cold archive: their history stays, V shows them", n), false)
+		}
+	default:
+		m.setStatus(l.Tn(n, "cleared the mark of %d chat: it follows its kind's default",
+			"cleared the marks of %d chats: they follow their kind's default", n), false)
+	}
+	m.selectID = m.keepAfterMark(targets, mark)
+	m.view.picked = nil
+	return m.load()
+}
+
+// keepAfterMark is the chat the cursor should rest on once targets are
+// marked: the one under it, unless that chat leaves the list for the cold
+// archive, then the nearest listed chat that stays (none: "").
+func (m *uiModel) keepAfterMark(targets []*vault.Chat, mark string) string {
+	c := m.selected()
+	if c == nil {
+		return ""
+	}
+	if mark != vault.MarkExclude || m.view.showCold {
+		return c.Chat
+	}
+	marked := map[vault.PrefID]bool{}
+	for _, t := range targets {
+		marked[chatKey(t)] = true
+	}
+	for d := 0; d < len(m.shown); d++ {
+		for _, i := range []int{m.cursor + d, m.cursor - d} {
+			if i >= 0 && i < len(m.shown) && !marked[chatKey(&m.chats[m.shown[i]])] {
+				return m.chats[m.shown[i]].Chat
+			}
+		}
+	}
+	return ""
+}
+
+// chatsExportTargets is what an export from Chats can cover: the ticked
+// chats, the chats the list shows (its filters, account and cold archive
+// toggle applied) and how many chats of the accounts shown are in the
+// active curated set.
+func (m *uiModel) chatsExportTargets() (picked, filtered []export.ChatRef, curatedCount int) {
+	ref := func(c *vault.Chat) export.ChatRef { return export.ChatRef{SourceID: c.SourceID, Chat: c.Chat} }
+	for _, c := range m.pickedChats() {
+		picked = append(picked, ref(c))
+	}
+	for _, i := range m.shown {
+		filtered = append(filtered, ref(&m.chats[i]))
+	}
+	for i := range m.chats {
+		if c := &m.chats[i]; m.acct.has(c.SourceID) && !m.view.cold(c) {
+			curatedCount++
+		}
+	}
+	return picked, filtered, curatedCount
+}
+
+// chatsCurateHints are the list's hints for ticking and curating, for the
+// shell to add to the Chats screen's help.
+func chatsCurateHints(l loc) []tui.Hint {
+	return []tui.Hint{{Text: l.T("space tick"), Rank: 3}, {Text: l.T("i include"), Rank: 4}, {Text: l.T("x exclude"), Rank: 4},
+		{Text: l.T("V cold archive"), Rank: 5}, {Text: l.T("ctrl+a tick all"), Rank: 8}, {Text: l.T("c clear mark"), Rank: 9}}
+}
+
+// readerCopyHint is the reader's hint for y.
+func readerCopyHint(l loc) tui.Hint { return tui.Hint{Text: l.T("y copy month"), Rank: 5} }
+
+// chatsCurateGuide is the keyboard guide's lines for ticking, curating and
+// copying, for the shell to add to the Chats section.
+func chatsCurateGuide(l loc) []tui.Key {
+	return []tui.Key{
+		{Keys: "space / ctrl+a", What: l.T("tick the chat and move on / tick every chat listed (again: untick)")},
+		{Keys: "esc", What: l.T("clear the ticks, then the filter")},
+		{Keys: "i / x / c", What: l.T("include in the curated set / move to the cold archive / clear the mark")},
+		{Keys: "V", What: l.T("show the cold archive too: chats out of scope, history kept")},
+		{Keys: "/ #tag", What: l.T("filter by tag")},
+		{Keys: "y", What: l.T("in the reader: copy the month as plain text")},
+		{Keys: "pgdown ctrl+f", What: l.T("page down (space ticks)")},
+	}
 }
 
 func (m *uiModel) updateFilter(msg tea.KeyPressMsg) tea.Cmd {
@@ -365,6 +589,12 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 		lines = append(lines, " "+m.filter.View())
 	default:
 		line := l.Tf("%d shown", len(m.shown))
+		if n := len(m.pickedChats()); n > 0 {
+			line += " · " + l.Tf("%d ticked", n)
+		}
+		if m.view.coldOut > 0 {
+			line += " · " + l.Tf("%d cold (V)", m.view.coldOut)
+		}
 		if ms := mediaSummary(l, m.stats); ms != "" {
 			line += " · " + ms
 		}
@@ -381,6 +611,9 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 		}
 	}
 	kind := th.MutedStyle()
+	// The mark column shows once there is a tick or a cold chat to mark:
+	// ✓ ticked, ◌ cold archive.
+	marks := m.view.showCold || len(m.pickedChats()) > 0
 	for i, end := m.listOff(), m.listOff()+rows; i < len(m.shown) && i < end; i++ {
 		c := &m.chats[m.shown[i]]
 		name := c.Name()
@@ -389,6 +622,23 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 		}
 		if c.Hidden {
 			name += l.T(" (hidden)")
+		}
+		if t := m.view.tags[chatKey(c)]; len(t) > 0 && in >= 46 {
+			name += " #" + strings.Join(t, " #")
+		}
+		cold := m.view.cold(c)
+		if marks {
+			switch {
+			case m.view.isPicked(c):
+				name = "✓ " + name
+			case cold:
+				name = "◌ " + name
+			default:
+				name = "  " + name
+			}
+		}
+		if cold && i != m.cursor {
+			name = th.MutedStyle().Render(name)
 		}
 		right := fmt.Sprintf("%s %7d  %s ", tui.Fit(kindName(l, c.Kind), 8), c.Count, time.Unix(c.Last, 0).Format("2006-01-02"))
 		if in < 46 { // narrow: leave out the kind, then the date
@@ -404,14 +654,14 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 		info = fmt.Sprintf("%d/%d", m.cursor+1, n)
 	}
 	title := l.T("Chats") + m.acct.title(l)
+	if m.view.showCold {
+		title += " · " + l.T("+cold")
+	}
 	if m.view.active() || m.filter.Value() != "" {
-		total := len(m.chats)
-		if m.acct.only != 0 {
-			total = 0
-			for i := range m.chats {
-				if m.acct.has(m.chats[i].SourceID) {
-					total++
-				}
+		total := 0
+		for i := range m.chats {
+			if c := &m.chats[i]; m.acct.has(c.SourceID) && (m.view.showCold || !m.view.cold(c)) {
+				total++
 			}
 		}
 		// Say why rows are missing: Chats · direct,group · 312/907
