@@ -202,12 +202,18 @@ func TestCurateE2E(t *testing.T) {
 	if s.curatedPreset() {
 		t.Fatalf("a new account starts on the curated preset already: %+v", s.ss)
 	}
-	e2eKeys(m, "P")
+	// P cycles manual → direct all → all chats; a new account is on none
+	// of them or on all chats, so at most two presses reach direct all.
+	for range 2 {
+		if !s.curatedPreset() {
+			e2eKeys(m, "P")
+		}
+	}
 	ss, err := v.SyncScope(ctx, src.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ss.Mode != vault.ScopeSelected || !s.curatedPreset() || !strings.Contains(m.status, "preset curated") {
+	if ss.Mode != vault.ScopeSelected || !s.curatedPreset() || !strings.Contains(m.status, "preset direct all") {
 		t.Fatalf("P: mode %q, status %q", ss.Mode, m.status)
 	}
 
@@ -244,12 +250,12 @@ func TestCurateE2E(t *testing.T) {
 	e2eDrive(m, s.reload(m))
 	curateCursorTo(t, m, s, "wxid_bob")
 	e2eKeys(m, "x")
-	if !strings.Contains(m.status, "excluded 1 chat") || !strings.Contains(m.status, "keeps the 3 messages") {
+	if !strings.Contains(m.status, "turned off 1 chat") || !strings.Contains(m.status, "3 local messages kept") {
 		t.Errorf("x: status %q", m.status)
 	}
 	curateCursorTo(t, m, s, "team@chatroom")
 	e2eKeys(m, "i")
-	if !strings.Contains(m.status, "included 1 chat") || !strings.Contains(m.status, "backfill") {
+	if !strings.Contains(m.status, "turned on 1 chat") || !strings.Contains(m.status, "1 to sync (press s)") {
 		t.Errorf("i: status %q", m.status)
 	}
 	curateCursorTo(t, m, s, "wxid_alice")
@@ -529,10 +535,13 @@ func TestCurateE2E(t *testing.T) {
 		if m.active != scrCurate {
 			t.Fatalf("1 opened screen %d", m.active)
 		}
-		curateCursorTo(t, m, s, "wxid_alice")
-		e2eKeys(m, " ")
-		if len(s.picked) != 1 {
-			t.Fatalf("space picked %v", s.picked)
+		// Search for alice, then ctrl+a picks what is listed.
+		e2eKeys(m, "/")
+		e2eType(m, "alice")
+		e2eKeys(m, "enter")
+		e2ePress(m, tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+		if len(s.picked) != 1 || !s.picked["wxid_alice"] {
+			t.Fatalf("ctrl+a picked %v", s.picked)
 		}
 		e2eKeys(m, "E")
 		xd := &m.xd

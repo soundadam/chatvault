@@ -124,7 +124,7 @@ func (a accountSel) guideKey(l loc) []tui.Key {
 	if !a.multi() {
 		return nil
 	}
-	return []tui.Key{{Keys: "A", What: l.Tf("show one %s, then the next, then all again; s syncs the one shown", a.noun(l))}}
+	return []tui.Key{{Keys: "A", What: l.Tf("show one %s, then the next, then all again", a.noun(l))}}
 }
 
 // syncHint is the key help for s, which syncs every configured source
@@ -139,11 +139,6 @@ func (m *uiModel) cycleAccount() tea.Cmd {
 	cmds := []tea.Cmd{m.preview()}
 	if m.active != scrChats {
 		cmds = append(cmds, m.screens[m.active].open(m))
-	}
-	if m.active != scrCurate {
-		// The desk shows the account A picks even while another screen
-		// is shown.
-		cmds = append(cmds, m.curate().reload(m))
 	}
 	return tea.Batch(cmds...)
 }

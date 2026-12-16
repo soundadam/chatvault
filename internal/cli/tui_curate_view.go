@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,65 +14,49 @@ import (
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
-// The list pane's lines above the chats: the funnel, the summary and the
-// slice (or the filter / edit input); in detailed mode a glyph legend too.
+// The list pane's lines above the chats: the account pills when the vault
+// has more than one account, the category pills, the summary and the
+// slice (or the filter / edit input).
 func (s *curateScreen) headerLines(m *uiModel) int {
-	if m.detailed {
+	if s.multi() {
 		return 4
 	}
 	return 3
 }
 
-// trackGlyph is a track's mode at a glance: ● takes every chat, ◐ takes
-// only the picked ones and has some, ○ takes only picked ones and has none.
-func trackGlyph(t track) string {
-	switch {
-	case t.mode != vault.ScopeSelected:
-		return "●"
-	case t.in > 0:
-		return "◐"
+// multi reports whether the screen shows the account pills.
+func (s *curateScreen) multi() bool { return len(s.sources) > 1 }
+
+// curateAccountName is an account as its pill names it: the platform, and the
+// account when another one shares the platform.
+func curateAccountName(l loc, sources []vault.Source, src vault.Source) string {
+	name := src.Platform
+	switch or(src.Platform, "wechat") {
+	case "wechat":
+		name = l.T("WeChat")
+	case "qq":
+		name = "QQ"
 	}
-	return "○"
+	for _, o := range sources {
+		if o.ID != src.ID && o.Platform == src.Platform {
+			return name + " " + or(src.Account, src.Self)
+		}
+	}
+	return name
 }
 
-// funnel is the row of track pills, [All 42/487] [direct ● 38/186] …, in
-// w cells, and where each pill is for a click (Tab is the trackAt it shows).
-// It drops the counts of the pills not shown, then shortens the names,
-// before it cuts the row.
-func (s *curateScreen) funnel(m *uiModel, w int) (string, []tui.Hit) {
-	th, l := m.theme, m.loc
-	type pill struct {
-		name, short, glyph string
-		in, total          int
-	}
-	pills := []pill{{name: l.T("All"), short: l.T("All"), in: s.curated(), total: len(s.chats)}}
-	for _, t := range s.tracks {
-		pills = append(pills, pill{kindName(l, t.kind), kindShortName(l, t.kind), trackGlyph(t), t.in, t.total})
-	}
-	text := func(i int, short, counts bool) string {
-		p := pills[i]
-		t := p.name
-		if short {
-			t = p.short
-		}
-		if p.glyph != "" {
-			t += " " + p.glyph
-		}
-		if counts || i == s.trackAt {
-			t += fmt.Sprintf(" %d/%d", p.in, p.total)
-		}
-		return "[" + t + "]"
-	}
-	var texts []string
-	for _, level := range [][2]bool{{false, true}, {false, false}, {true, false}} {
-		texts = texts[:0]
+// pills lays out pill texts in w cells: the first level of texts that
+// fits, else the last cut to w. Hit.Tab is the pill's index; cur is drawn
+// selected, and style colours the others.
+func pills(th tui.Theme, w, cur int, levels [][]string, style func(i int) lipgloss.Style) (string, []tui.Hit) {
+	texts := levels[len(levels)-1]
+	for _, lv := range levels {
 		width := 0
-		for i := range pills {
-			t := text(i, level[0], level[1])
-			texts = append(texts, t)
+		for _, t := range lv {
 			width += ansi.StringWidth(t) + 1
 		}
 		if width-1 <= w {
+			texts = lv
 			break
 		}
 	}
@@ -79,7 +64,6 @@ func (s *curateScreen) funnel(m *uiModel, w int) (string, []tui.Hit) {
 	var hits []tui.Hit
 	x := 0
 	for i, t := range texts {
-		tw := ansi.StringWidth(t)
 		if x >= w {
 			break
 		}
@@ -87,84 +71,140 @@ func (s *curateScreen) funnel(m *uiModel, w int) (string, []tui.Hit) {
 			b.WriteString(" ")
 			x++
 		}
-		end := min(w, x+tw)
+		end := min(w, x+ansi.StringWidth(t))
 		hits = append(hits, tui.Hit{X0: x, X1: end, Tab: i})
-		style := th.MutedStyle()
-		switch {
-		case i == s.trackAt:
-			style = th.Selected().Bold(true)
-		case i > 0 && pills[i].glyph == "●":
-			style = tui.Fg(th.Text)
-		case i > 0 && pills[i].glyph == "◐":
-			style = tui.Fg(th.Brand)
+		st := style(i)
+		if i == cur {
+			st = th.Selected().Bold(true)
 		}
-		b.WriteString(style.Render(ansi.Truncate(t, end-x, "…")))
+		b.WriteString(st.Render(ansi.Truncate(t, end-x, "…")))
 		x = end
 	}
 	return b.String(), hits
 }
 
-// presetName is which preset the account's scope looks like: curated
-// (only picked chats unless a track takes all), full (every chat), or
-// custom.
+// accountPills is the row of account pills, [WeChat 1/487 · 1 to sync]
+// [QQ 1/210], in w cells, and where each is for a click (Tab indexes
+// s.sources). It drops the pending badges, then the counts, before it cuts.
+func (s *curateScreen) accountPills(m *uiModel, w int) (string, []tui.Hit) {
+	th, l := m.theme, m.loc
+	cur := slices.IndexFunc(s.sources, func(x vault.Source) bool { return x.ID == s.src.ID })
+	var full, counts, names []string
+	for i, src := range s.sources {
+		name := curateAccountName(l, s.sources, src)
+		st := curateStat{}
+		if i < len(s.stats) {
+			st = s.stats[i]
+		}
+		c := fmt.Sprintf("%s %d/%d", name, st.in, st.total)
+		f := c
+		if st.pending > 0 {
+			f += l.Tf(" · %d to sync", st.pending)
+		}
+		full, counts, names = append(full, "["+f+"]"), append(counts, "["+c+"]"), append(names, "["+name+"]")
+	}
+	return pills(th, w, cur, [][]string{full, counts, names}, func(i int) lipgloss.Style {
+		if i < len(s.stats) && s.stats[i].pending > 0 {
+			return th.WarnStyle()
+		}
+		return th.MutedStyle()
+	})
+}
+
+// kindTitle is a chat kind as a pill names it: capitalised in English.
+func kindTitle(l loc, k string) string {
+	if l.zh() || k == "" {
+		return kindName(l, k)
+	}
+	return strings.ToUpper(k[:1]) + k[1:]
+}
+
+// funnel is the row of category pills, [All 42/487] [Direct · all 38/186]
+// [Group 0/84] …, in w cells, and where each pill is for a click (Tab is
+// the trackAt it shows). It drops the counts of the pills not shown, then
+// shortens the names, before it cuts the row.
+func (s *curateScreen) funnel(m *uiModel, w int) (string, []tui.Hit) {
+	th, l := m.theme, m.loc
+	text := func(i int, short, counts bool) string {
+		name, in, total := l.T("All"), s.curated(), len(s.chats)
+		if i > 0 {
+			t := s.tracks[i-1]
+			name, in, total = kindTitle(l, t.kind), t.in, t.total
+			if short {
+				name = kindShortName(l, t.kind)
+			}
+			if t.mode == vault.ScopeAll {
+				name = l.Tf("%s · all", name)
+			}
+		}
+		if counts || i == s.trackAt {
+			name += fmt.Sprintf(" %d/%d", in, total)
+		}
+		return "[" + name + "]"
+	}
+	var levels [][]string
+	for _, lv := range [][2]bool{{false, true}, {false, false}, {true, false}} {
+		var texts []string
+		for i := 0; i <= len(s.tracks); i++ {
+			texts = append(texts, text(i, lv[0], lv[1]))
+		}
+		levels = append(levels, texts)
+	}
+	return pills(th, w, s.trackAt, levels, func(i int) lipgloss.Style {
+		switch {
+		case i > 0 && s.tracks[i-1].mode == vault.ScopeAll:
+			return tui.Fg(th.Text)
+		case i > 0 && s.tracks[i-1].in > 0:
+			return tui.Fg(th.Brand)
+		}
+		return th.MutedStyle()
+	})
+}
+
+// presetName is which preset the account's scope matches: manual, direct
+// all, all chats, or custom.
 func (s *curateScreen) presetName(l loc) string {
 	if s.ss == nil {
 		return ""
 	}
-	if s.ss.Mode == vault.ScopeSelected {
-		return l.T("curated")
-	}
-	for _, mode := range s.ss.KindModes {
-		if mode == vault.ScopeSelected {
-			return l.T("custom")
+	switch s.preset() {
+	case vault.ScopePresetPick:
+		return l.T("manual")
+	case vault.ScopePresetCurated:
+		return l.T("direct all")
+	case vault.ScopePresetFull:
+		// "all chats" is also Search's kind filter, translated apart.
+		if !l.zh() {
+			return "all chats"
 		}
+		return l.T("all chats preset")
 	}
-	return l.T("full")
+	return l.T("custom")
 }
 
-// summary is the line under the funnel: how many chats are curated and
-// who follows them, the preset, the backfill to come and the cold
-// archives.
+// summary is the line under the pills: how many chats sync, the preset,
+// and, when any account has chats waiting, the prompt to press s.
 func (s *curateScreen) summary(m *uiModel, w int) string {
 	th, l := m.theme, m.loc
-	cold := 0
-	for i := range s.chats {
-		if s.chats[i].Kept() {
-			cold++
-		}
-	}
-	head := tui.Fg(th.Brand).Bold(true).Render(l.Tf("Curated %d / %d", s.curated(), len(s.chats)))
-	slogan := th.MutedStyle().Render(l.T(" active → Sync · TUI · MCP"))
-	var extra []string
+	sep := th.MutedStyle().Render(" · ")
+	line := tui.Fg(th.Brand).Bold(true).Render(l.Tf("Syncing %d / %d", s.curated(), len(s.chats)))
 	if p := s.presetName(l); p != "" {
-		extra = append(extra, l.Tf("preset %s", p))
+		line += sep + th.MutedStyle().Render(p)
 	}
-	if s.backfill > 0 {
-		extra = append(extra, th.WarnStyle().Render(l.Tf("backfill %d", s.backfill)))
-	}
-	if cold > 0 {
-		extra = append(extra, l.Tn(cold, "%d cold archive", "%d cold archives", cold))
-	}
-	tail := ""
-	if len(extra) > 0 {
-		tail = th.MutedStyle().Render(" · ") + strings.Join(extra, th.MutedStyle().Render(" · "))
-	}
-	line := head + slogan + tail
-	if ansi.StringWidth(line) > w {
-		line = head + tail
+	if n, accounts := s.pendingTotal(); n > 0 {
+		prompt := l.Tf("%d to sync (press s)", n)
+		if accounts > 1 {
+			prompt = l.Tf("%d to sync across %d accounts (press s)", n, accounts)
+		}
+		line += sep + th.WarnStyle().Bold(true).Render(prompt)
 	}
 	return ansi.Truncate(line, w, "…")
 }
 
 // sliceName is the slice u shows.
 func sliceName(l loc, n int) string {
-	switch n {
-	case sliceActive:
-		return l.T("active")
-	case sliceOut:
-		return l.T("out")
-	case sliceMarked:
-		return l.T("marked")
+	if n == sliceActive {
+		return l.T("selected")
 	}
 	return l.T("all")
 }
@@ -187,17 +227,16 @@ func (s *curateScreen) sliceLine(m *uiModel, w int) string {
 	return th.MutedStyle().Render(counts)
 }
 
-// chatGlyph is how a chat stands in the curated scope: ◆ included by hand,
-// ● in through its track, ◌ out but kept (a cold archive), · out and only
-// in the chat list.
+// chatGlyph is whether a chat syncs: ● it does, ○ it stopped and the vault
+// keeps its messages, · it never did.
 func chatGlyph(th tui.Theme, c *vault.ScopeChat) string {
 	switch {
 	case c.InScope && c.Mark == vault.MarkInclude:
-		return tui.Fg(th.Brand).Bold(true).Render("◆")
+		return tui.Fg(th.Brand).Bold(true).Render("●")
 	case c.InScope:
 		return tui.Fg(th.Text).Render("●")
 	case c.Kept():
-		return th.MutedStyle().Render("◌")
+		return th.MutedStyle().Render("○")
 	}
 	return tui.Fg(th.Faint).Render("·")
 }
@@ -237,12 +276,12 @@ func (s *curateScreen) row(m *uiModel, c *vault.ScopeChat, w int, cur bool) stri
 	}
 	amount := l.Tf("%d msgs", c.Count)
 	if c.Count == 0 {
-		amount = l.Tf("seen %d", c.Seen)
+		amount = l.Tf("~%d", c.Seen)
 	}
 	state := scopeStateName(l, scopeState(c))
 	stateW, amtW := 8, 8
 	if l.zh() {
-		stateW, amtW = 11, 7
+		stateW, amtW = 7, 10
 	}
 	padAmt := strings.Repeat(" ", max(0, amtW-ansi.StringWidth(amount))) + amount
 	right := tui.Fit(kindShortName(l, c.Kind), 4) + " " + tui.Fit(state, stateW) + " " + padAmt + " "
@@ -269,15 +308,8 @@ func (s *curateScreen) view(m *uiModel, w, h int) string {
 	return joinPanes(s.listView(m, sp.leftW, h, !s.card), s.cardView(m, sp.right, h, s.card))
 }
 
-// title is the desk's panel title: the account shown when the vault has
-// more than one.
-func (s *curateScreen) title(l loc) string {
-	t := l.T("Curate")
-	if s.has() && len(s.sources) > 1 {
-		t += " · " + sourceLabel(s.sources, s.src.ID)
-	}
-	return t
-}
+// title is the screen's panel title.
+func (s *curateScreen) title(l loc) string { return l.T("Curate") }
 
 func (s *curateScreen) listView(m *uiModel, w, h int, focused bool) string {
 	th, l := m.theme, m.loc
@@ -303,16 +335,17 @@ func (s *curateScreen) listView(m *uiModel, w, h int, focused bool) string {
 			wrapped(l.T("C stores the contacts and chat list of every configured account, no messages, so you can choose the chats to sync before the first sync."))...)
 		return p.Render(th, w, h)
 	}
+	if s.multi() {
+		accts, _ := s.accountPills(m, in-1)
+		p.Lines = append(p.Lines, " "+accts)
+	}
 	funnel, _ := s.funnel(m, in-1)
 	p.Lines = append(p.Lines, " "+funnel, " "+s.summary(m, in-1), " "+s.sliceLine(m, in-1))
-	if m.detailed {
-		p.Lines = append(p.Lines, muted(l.T("◆ curated by hand · ● in with its track · ◌ cold archive · · chat list only")))
-	}
 	switch {
 	case len(s.chats) == 0:
 		p.Lines = append(p.Lines, wrapped(l.T("No chat known yet: C stores the chat list, no messages."))...)
 	case len(s.shown) == 0:
-		p.Lines = append(p.Lines, muted(l.T("No chat here: ← → switch tracks, u the slice, esc clears the filter.")))
+		p.Lines = append(p.Lines, muted(l.T("No chat here: click another category, u lists every chat, esc clears the search.")))
 	}
 	for i, end := s.off(m), s.off(m)+s.rows(m); i < len(s.shown) && i < end; i++ {
 		p.Lines = append(p.Lines, s.row(m, &s.chats[s.shown[i]], in, i == s.cursor))
@@ -323,57 +356,40 @@ func (s *curateScreen) listView(m *uiModel, w, h int, focused bool) string {
 	return p.Render(th, w, h)
 }
 
-// why is the card's headline, optional muted suffix, explanation line and
-// headline style, from the account's scope.
-func (s *curateScreen) why(m *uiModel, c *vault.ScopeChat) (head, sub, why string, style lipgloss.Style) {
+// why is the card's headline, its action line and the headline's style.
+func (s *curateScreen) why(m *uiModel, c *vault.ScopeChat) (head, why string, style lipgloss.Style) {
 	th, l := m.theme, m.loc
-	kind := kindName(l, c.Kind)
 	reason := ""
 	if s.ss != nil {
 		_, reason = s.ss.Reason(c.Chat.Chat, c.Kind)
 	}
-	trackSelected := s.ss != nil && s.ss.EffectiveKindMode(c.Kind) == vault.ScopeSelected
 	switch {
-	case c.InScope && reason == vault.ScopeReasonChatInclude:
-		head, style = l.T("◆ Curated by hand"), tui.Fg(th.Brand).Bold(true)
-		if trackSelected {
-			sub = l.Tf(" · overrides the %s track's default (off)", kind)
-		}
-		why = l.T("i put it in; c clears the mark")
+	case scopeState(c) == "backfill":
+		head, style = l.T("● Waiting to sync · press s"), th.WarnStyle().Bold(true)
+	case c.InScope && (reason == vault.ScopeReasonKindAll || reason == vault.ScopeReasonSourceAll):
+		head, style = l.Tf("● Syncing (all %s)", kindName(l, c.Kind)), tui.Fg(th.Text).Bold(true)
 	case c.InScope:
-		head, style = l.Tf("● In with the %s track", kind), tui.Fg(th.Text).Bold(true)
-		why = l.Tf("the %s track takes every chat; x leaves this one out", kind)
-		if reason == vault.ScopeReasonSourceAll {
-			why = l.T("the account takes every chat; x leaves this one out")
-		}
+		head, style = l.T("● Syncing"), tui.Fg(th.Brand).Bold(true)
 	case c.Count > 0:
-		head, style = l.Tn(c.Count,
-			"◌ Cold archive · the vault keeps %d message, out of sync and MCP's default view",
-			"◌ Cold archive · the vault keeps %d messages, out of sync and MCP's default view", c.Count), th.MutedStyle().Bold(true)
-	case c.Seen > 0:
-		head, style = l.Tn(c.Seen,
-			"· Chat list only · about %d message upstream, not synced",
-			"· Chat list only · about %d messages upstream, not synced", c.Seen), tui.Fg(th.Faint).Bold(true)
+		head, style = l.Tn(c.Count, "○ Paused · %d local message kept", "○ Paused · %d local messages kept", c.Count), th.MutedStyle().Bold(true)
 	default:
-		head, style = l.T("· Chat list only · not synced"), tui.Fg(th.Faint).Bold(true)
+		head, style = l.Tf("· Not syncing · ~%d messages in app", c.Seen), tui.Fg(th.Faint).Bold(true)
 	}
-	if !c.InScope {
-		why = l.Tf("the %s track takes only picked chats; i puts this one in", kind)
-		if reason == vault.ScopeReasonChatExclude {
-			why = l.T("x left it out; c clears the mark")
-		}
+	why = l.T("space turns on")
+	if c.InScope {
+		why = l.T("space turns off")
 	}
-	return head, sub, why, style
+	return head, why, style
 }
 
-// cardView is the curator card: why the chat is in or out, who it is, and
+// cardView is the Details panel: whether the chat syncs, who it is, and
 // its latest messages.
 func (s *curateScreen) cardView(m *uiModel, w, h int, focused bool) string {
 	th, l := m.theme, m.loc
-	p := tui.Panel{Title: l.T("Curator card"), Focused: focused, Accent: th.Brand}
+	p := tui.Panel{Title: l.T("Details"), Focused: focused, Accent: th.Brand}
 	c := s.selected()
 	if c == nil {
-		p.Lines = []string{"", " " + th.MutedStyle().Render(l.T("Select a chat to see why it is in or out."))}
+		p.Lines = []string{"", " " + th.MutedStyle().Render(l.T("Select a chat to see whether it syncs."))}
 		return p.Render(th, w, h)
 	}
 	in := tui.Inner(w)
@@ -392,19 +408,11 @@ func (s *curateScreen) cardView(m *uiModel, w, h int, focused bool) string {
 	day := func(t int64) string { return time.Unix(t, 0).Format("2006-01-02") }
 	p.Title, p.Info = c.Name(), kindName(l, c.Kind)
 
-	head, sub, why, headStyle := s.why(m, c)
-	if sub != "" && ansi.StringWidth(head+sub) <= max(10, in-2) {
-		add(" " + headStyle.Render(head) + muted.Render(sub))
-	} else {
-		wrap(head+sub, headStyle)
-	}
-	if why != "" {
-		wrap(why, muted)
-	}
+	head, why, headStyle := s.why(m, c)
+	wrap(head, headStyle)
+	wrap(why, muted)
 	if scopeState(c) == "backfill" {
-		wrap(l.T("the next sync reads the account again to backfill it"), th.WarnStyle())
-	} else if c.Skipped && !c.InScope {
-		wrap(l.T("a sync left messages of it out; putting it in backfills them"), muted)
+		wrap(l.T("Press s to pull its messages now."), th.WarnStyle())
 	}
 	add("")
 	field(l.T("id"), c.Chat.Chat)
@@ -424,14 +432,11 @@ func (s *curateScreen) cardView(m *uiModel, w, h int, focused bool) string {
 	if names := s.history[vault.PrefID{SourceID: or64(c.SourceID, s.src.ID), Chat: c.Chat.Chat}]; len(names) > 0 {
 		field(l.T("Earlier names"), strings.Join(names, " · "))
 	}
-	if m.detailed {
-		add(" " + muted.Render(ansi.Truncate(l.T("a alias · f folder · t tags · N note"), max(1, in-1), "…")))
-	}
 
 	head2 := tui.Fg(th.Brand).Bold(true)
 	add("")
 	if c.Count == 0 {
-		wrap(l.T("The vault has no message of it: i puts it in and the next sync fetches them."), muted)
+		wrap(l.T("No local messages yet: space turns it on, then s pulls them."), muted)
 		return p.Render(th, w, h)
 	}
 	add(" " + head2.Render(l.T("Recent messages")))
@@ -478,8 +483,21 @@ func (s *curateScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 		return s.move(m, s.cursor+e.wheel*3)
 	}
 	s.card = false
-	switch e.y {
-	case 1: // the funnel
+	y := e.y
+	if s.multi() {
+		if y == 1 { // the account pills
+			_, hits := s.accountPills(m, tui.Inner(sp.leftW)-1)
+			for _, h := range hits {
+				if x := e.x - 2; x >= h.X0 && x < h.X1 {
+					return s.setSource(m, s.sources[h.Tab].ID)
+				}
+			}
+			return nil
+		}
+		y--
+	}
+	switch y {
+	case 1: // the category pills
 		_, hits := s.funnel(m, tui.Inner(sp.leftW)-1)
 		for _, h := range hits {
 			if x := e.x - 2; x >= h.X0 && x < h.X1 {
@@ -496,8 +514,7 @@ func (s *curateScreen) mouse(m *uiModel, e mouseEvent) tea.Cmd {
 	row := e.y - 1 - s.headerLines(m)
 	if i := s.off(m) + row; row >= 0 && i < len(s.shown) {
 		if i == s.cursor {
-			s.togglePick(s.chats[s.shown[i]].Chat.Chat)
-			return nil
+			return s.toggle(m)
 		}
 		return s.move(m, i)
 	}
@@ -519,10 +536,11 @@ func (s *curateScreen) help(m *uiModel) []tui.Hint {
 	if s.typingQ {
 		return []tui.Hint{{Text: l.T("enter keep"), Rank: 0}, {Text: l.T("esc clear"), Rank: 0}, {Text: l.T("words AND"), Rank: 1}, {Text: l.T("#tag"), Rank: 2}}
 	}
-	hs := []tui.Hint{{Text: l.T("← → track"), Rank: 0}, {Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("space pick"), Rank: 0},
-		{Text: l.T("i include"), Rank: 0}, {Text: l.T("x exclude"), Rank: 0}, {Text: l.T("c clear"), Rank: 1},
-		{Text: l.T("m track mode"), Rank: 1}, {Text: l.T("P preset"), Rank: 2}, {Text: l.T("u slice"), Rank: 2},
-		{Text: l.T("tab card"), Rank: 3}, {Text: l.T("/ filter"), Rank: 2}, {Text: l.T("a alias"), Rank: 4},
+	hs := []tui.Hint{{Text: l.T("space toggle"), Rank: 0}, {Text: l.T("s sync"), Rank: 0},
+		{Text: l.T("/ search"), Rank: 0}, {Text: l.T("m category"), Rank: 0}, {Text: l.T("P preset"), Rank: 0},
+		{Text: l.T("u selected"), Rank: 1}, {Text: l.T("ctrl+a pick all"), Rank: 2},
+		{Text: l.T("i on"), Rank: 2}, {Text: l.T("x off"), Rank: 2}, {Text: l.T("c reset"), Rank: 3},
+		{Text: l.T("tab details"), Rank: 3}, {Text: l.T("a alias"), Rank: 4},
 		{Text: l.T("f folder"), Rank: 5}, {Text: l.T("t tags"), Rank: 5}, {Text: l.T("N note"), Rank: 6},
 		{Text: l.T("C chat list"), Rank: 3}}
 	if s.onExport != nil {
@@ -532,19 +550,22 @@ func (s *curateScreen) help(m *uiModel) []tui.Hint {
 }
 
 func (s *curateScreen) guide(l loc) tui.Section {
-	return tui.Section{Title: l.T("Curate (the curated scope)"), Keys: []tui.Key{
-		{Keys: "← → [ ]", What: l.T("switch the track: all, direct, group, official, … (or click a pill)")},
-		{Keys: "u", What: l.T("cycle the slice: all, active (curated), out, marked")},
+	return tui.Section{Title: l.T("Curate (which chats sync)"), Keys: []tui.Key{
+		{Keys: "space", What: l.T("turn the chat under the cursor on or off (or click it again)")},
+		{Keys: "s", What: l.T("sync every account now: pulls the messages of the chats turned on")},
+		{Keys: "A", What: l.T("show the next account here (or click its pill); other screens keep theirs")},
+		{Keys: "← → [ ]", What: l.T("switch the category: all, direct, group, official, … (or click a pill)")},
+		{Keys: "m", What: l.T("switch the category between every chat and only the ones turned on")},
+		{Keys: "P", What: l.T("cycle the account's preset: manual, direct all, all chats")},
+		{Keys: "u", What: l.T("list every chat, or only the ones that sync")},
 		{Keys: "↑↓ j k g G", What: l.T("move through the chats, newest first")},
-		{Keys: "space / ctrl+a", What: l.T("pick a chat (or click it twice); ctrl+a picks every listed chat")},
-		{Keys: "i x c", What: l.T("include, exclude or clear the picked chats (or the one under the cursor)")},
-		{Keys: "m", What: l.T("switch the track between all chats and only picked ones")},
-		{Keys: "P", What: l.T("switch the account between the curated and the full preset")},
-		{Keys: "/", What: l.T("filter: every word must match a name, id or folder; #word matches a tag")},
+		{Keys: "ctrl+a", What: l.T("pick every listed chat, e.g. after a search")},
+		{Keys: "i x c", What: l.T("turn on, turn off or reset to the category the picked chats (or the one under the cursor)")},
+		{Keys: "/", What: l.T("search: every word must match a name, id or folder; #word matches a tag")},
 		{Keys: "a f t N", What: l.T("edit the chat's alias, folder, tags or note")},
-		{Keys: "tab / enter", What: l.T("show the curator card; enter opens a chat with messages")},
-		{Keys: "esc", What: l.T("drop the picks, then the filter, then the card")},
+		{Keys: "tab / enter", What: l.T("show the details; enter opens a chat with messages")},
+		{Keys: "esc", What: l.T("drop the picks, then the search, then the details")},
 		{Keys: "C / r", What: l.T("sync the chat list only, no messages (sync --catalog) / reload")},
-		{Keys: "", What: l.T("Curated chats are what sync stores, the TUI shows and MCP reads by default. Leaving one out keeps what the vault has (a cold archive); putting it back in backfills on the next sync.")},
+		{Keys: "", What: l.T("Chats turned on are what sync stores, the other screens show and MCP reads by default. Turning one off keeps the messages the vault has (paused); turning it back on pulls what it missed on the next sync.")},
 	}}
 }

@@ -23,10 +23,17 @@ import (
 // incrementally: state.json marks a database merged once read, and Merge
 // reads only the unmerged ones. It answers only for account "acct1" and
 // discovers nothing, so no sync can reach this machine's own archives.
+//
+// platform, account and self make it stand in for another platform's
+// account (the QQ one in the two-account test); discover makes Discover
+// report that account, so a sync of every account reaches it.
 type e2eDriver struct {
 	mu       sync.Mutex
 	dbs      map[string]map[string][]vault.Message // database → chat → messages
 	contacts []vault.UpstreamContact
+
+	platform, account, self string
+	discover                bool
 }
 
 type e2eState struct {
@@ -41,17 +48,23 @@ type e2eDBState struct {
 
 const e2eAccount = "acct1"
 
-func (d *e2eDriver) Platform() string    { return "wechat" }
-func (d *e2eDriver) DisplayName() string { return "WeChat (fake)" }
+func (d *e2eDriver) Platform() string    { return or(d.platform, "wechat") }
+func (d *e2eDriver) DisplayName() string { return d.Platform() + " (fake)" }
 func (d *e2eDriver) Root() string        { return "" }
+func (d *e2eDriver) acct() source.Account {
+	return source.Account{Platform: d.Platform(), ID: or(d.account, e2eAccount), Self: or(d.self, "wxid_me")}
+}
 func (d *e2eDriver) Discover() ([]source.Account, error) {
-	return nil, os.ErrNotExist
+	if !d.discover {
+		return nil, os.ErrNotExist
+	}
+	return []source.Account{d.acct()}, nil
 }
 func (d *e2eDriver) FindAccount(q string) (source.Account, error) {
-	if q != e2eAccount {
-		return source.Account{}, os.ErrNotExist
+	if a := d.acct(); q == a.ID {
+		return a, nil
 	}
-	return source.Account{Platform: "wechat", ID: e2eAccount, Self: "wxid_me"}, nil
+	return source.Account{}, os.ErrNotExist
 }
 func (d *e2eDriver) CheckLayout(source.Account) error             { return nil }
 func (d *e2eDriver) KeyForms() string                             { return "" }
@@ -77,7 +90,7 @@ func (d *e2eDriver) add(db, chat string, msg vault.Message) {
 }
 
 func (d *e2eDriver) statePath(v *vault.Vault, a source.Account) string {
-	return filepath.Join(v.SourceDir("wechat", a.ID), "state.json")
+	return filepath.Join(v.SourceDir(d.Platform(), a.ID), "state.json")
 }
 
 func (d *e2eDriver) load(path string) (*e2eState, error) {
@@ -174,11 +187,11 @@ func (d *e2eDriver) SyncMedia(context.Context, *vault.Vault, vault.Source, sourc
 	return source.MediaResult{}, nil
 }
 
-// e2eRegister puts d in place of the WeChat driver for the test and puts
-// the real one back when it ends.
+// e2eRegister puts d in place of its platform's driver for the test and
+// puts the real one back when it ends.
 func e2eRegister(t *testing.T, d *e2eDriver) {
 	t.Helper()
-	orig, ok := source.Get("wechat")
+	orig, ok := source.Get(d.Platform())
 	source.Register(d)
 	t.Cleanup(func() {
 		if ok {

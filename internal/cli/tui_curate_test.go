@@ -127,39 +127,42 @@ func TestCurateFunnelAndGlyphs(t *testing.T) {
 	m, s := curateFixture(t)
 	// The wide list pane shows counts on the current pill only.
 	got := curateView(t, m, s, 140, 24)
-	for _, want := range []string{"[All 1/3]", "[direct ●]", "[group ○]", "● alice", "◌ bob", "· room1@chatroom", "seen 3"} {
+	for _, want := range []string{"[All 1/3]", "[Direct · all]", "[Group]", "● alice", "○ bob", "· room1@chatroom", "~3", "syncing", "paused", "off"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("wide view lacks %q:\n%s", want, got)
 		}
 	}
 	// Narrow, the list has the whole width.
 	got = curateView(t, m, s, 95, 24)
-	for _, want := range []string{
-		"[All 1/3]", "[direct ● 1/2]", "[group ○ 0/1]",
-		"Curated 1 / 3 active → Sync · TUI · MCP", "preset curated", "1 cold archive",
-	} {
+	for _, want := range []string{"[All 1/3]", "[Direct · all 1/2]", "[Group 0/1]", "Syncing 1 / 3 · direct all"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("narrow view lacks %q:\n%s", want, got)
 		}
 	}
+	// No glyphs on category pills, no legend, no jargon.
+	for _, gone := range []string{"●]", "○ 0", "◐", "◆", "◌", "cold archive", "Curated", "→ Sync"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("narrow view still has %q:\n%s", gone, got)
+		}
+	}
 
-	// Including the group marks it ◆ and its track ◐.
+	// Including the group turns it on and asks for a sync.
 	curateCursorTo(t, m, s, "room1@chatroom")
 	curatePress(m, s, "i")
 	if c := curateFind(s, "room1@chatroom"); c == nil || !c.InScope || c.Mark != vault.MarkInclude {
 		t.Fatalf("room after i: %+v", c)
 	}
-	if !strings.Contains(m.status, "included 1 chat") || !strings.Contains(m.status, "backfill 1 chat") {
+	if !strings.Contains(m.status, "turned on 1 chat") || !strings.Contains(m.status, "1 to sync (press s)") {
 		t.Errorf("status after i: %q", m.status)
 	}
 	got = curateView(t, m, s, 95, 24)
-	for _, want := range []string{"[group ◐ 1/1]", "◆ room1@chatroom", "backfill 1"} {
+	for _, want := range []string{"[Group 1/1]", "● room1@chatroom", "to sync", "Syncing 2 / 3 · direct all · 1 to sync (press s)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("narrow view after i lacks %q:\n%s", want, got)
 		}
 	}
 	got = curateView(t, m, s, 140, 24)
-	for _, want := range []string{"◆ Curated by hand · overrides the group track's default (off)"} {
+	for _, want := range []string{"● Waiting to sync · press s", "space turns off", "Press s to pull its messages now."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("view after i lacks %q:\n%s", want, got)
 		}
@@ -182,19 +185,41 @@ func TestCurateDefaultsToFirstAccount(t *testing.T) {
 	if !s.has() || s.src.Platform != "wechat" || len(s.chats) != 2 {
 		t.Fatalf("two accounts, none picked: src %+v, %d chats", s.src, len(s.chats))
 	}
-	if got := curateView(t, m, s, 120, 20); !strings.Contains(got, "Curate · ") || !strings.Contains(got, "alice") {
-		t.Fatalf("title lacks the account:\n%s", got)
+	got := curateView(t, m, s, 120, 20)
+	for _, want := range []string{"[WeChat 2/2]", "[QQ 0/0]", "alice"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("account pills lack %q:\n%s", want, got)
+		}
 	}
 
-	// The account A picks is the one shown; switching drops the picks.
-	curatePress(m, s, "space")
-	m.acct.only = qq.ID
-	curateDrive(m, s, s.open(m))
-	if s.src.ID != qq.ID || len(s.chats) != 0 || len(s.picked) != 0 {
-		t.Fatalf("A on qq: src %+v, chats %d, picked %v", s.src, len(s.chats), s.picked)
+	// A switches the desk's own account only; switching drops the picks.
+	ctrlA := tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl}
+	curateKey(m, s, ctrlA)
+	if len(s.picked) == 0 {
+		t.Fatal("ctrl+a picked nothing")
+	}
+	curateDrive(m, s, s.nextSource(m)) // A, routed by the shell
+	if s.src.ID != qq.ID || len(s.chats) != 0 || len(s.picked) != 0 || m.acct.only != 0 {
+		t.Fatalf("A on qq: src %+v, chats %d, picked %v, only %d", s.src, len(s.chats), s.picked, m.acct.only)
 	}
 	if got := curateView(t, m, s, 120, 20); !strings.Contains(got, "No chat known yet") {
 		t.Fatalf("empty account:\n%s", got)
+	}
+	// A click on the WeChat pill goes back; the global filter never moves.
+	resize(m, 120, 20)
+	_, hits := s.accountPills(m, curateSplit(120).leftW-3)
+	if len(hits) != 2 {
+		t.Fatalf("account hits %v", hits)
+	}
+	curateDrive(m, s, s.mouse(m, mouseEvent{x: hits[0].X0 + 2, y: 1, click: true}))
+	if s.src.Platform != "wechat" || m.acct.only != 0 {
+		t.Fatalf("click on WeChat: src %+v, only %d", s.src, m.acct.only)
+	}
+	// A cycle of the global filter leaves the desk alone.
+	m.acct.only = qq.ID
+	curateDrive(m, s, s.open(m))
+	if s.src.Platform != "wechat" {
+		t.Fatalf("the global filter moved the desk: %+v", s.src)
 	}
 }
 
@@ -217,14 +242,14 @@ func TestCurateKeys(t *testing.T) {
 		t.Fatalf("back to all: %d, %v", s.trackAt, s.shown)
 	}
 
-	// m on every track only says what to do.
+	// m on every category only says what to do.
 	curatePress(m, s, "m")
-	if !strings.Contains(m.status, "pick a track first") {
+	if !strings.Contains(m.status, "m switches one category") {
 		t.Fatalf("m on all: %q", m.status)
 	}
 
-	// u: active, out, marked, all.
-	for _, want := range []int{1, 2, 1, 3} {
+	// u: selected, then all again.
+	for _, want := range []int{1, 3} {
 		curatePress(m, s, "u")
 		if len(s.shown) != want {
 			t.Fatalf("slice %d: shown %d, want %d", s.slice, len(s.shown), want)
@@ -234,11 +259,45 @@ func TestCurateKeys(t *testing.T) {
 		t.Fatalf("u did not come back to all: %d", s.slice)
 	}
 
-	// space picks and moves on; ctrl+a picks all, again none; esc drops picks.
-	curatePress(m, s, "g", "space")
-	if len(s.picked) != 1 || s.cursor != 1 {
-		t.Fatalf("space: picked %v, cursor %d", s.picked, s.cursor)
+	// space turns the chat under the cursor on and off in one step, with
+	// no mark left over, and the cursor stays on it.
+	curateCursorTo(t, m, s, "room1@chatroom")
+	at := s.cursor
+	curatePress(m, s, "space")
+	if c := curateFind(s, "room1@chatroom"); !c.InScope || c.Mark != vault.MarkInclude || s.selected().Chat.Chat != "room1@chatroom" {
+		t.Fatalf("space on the room: %+v, cursor %d (was %d)", c, s.cursor, at)
 	}
+	if !strings.Contains(m.status, "room1@chatroom turned on") {
+		t.Errorf("status after space: %q", m.status)
+	}
+	curatePress(m, s, "space")
+	if c := curateFind(s, "room1@chatroom"); c.InScope || c.Mark != "" || len(s.picked) != 0 {
+		t.Fatalf("space again on the room: %+v, picked %v", c, s.picked)
+	}
+	curateCursorTo(t, m, s, "alice")
+	curatePress(m, s, "space")
+	if c := curateFind(s, "alice"); c.InScope || c.Mark != vault.MarkExclude {
+		t.Fatalf("space on alice: %+v", c)
+	}
+	curatePress(m, s, "space")
+	if c := curateFind(s, "alice"); !c.InScope || c.Mark != "" {
+		t.Fatalf("space again on alice: %+v", c)
+	}
+	// In the selected view a chat turned off leaves; the cursor rests near.
+	curatePress(m, s, "u")
+	curateCursorTo(t, m, s, "alice")
+	curatePress(m, s, "space")
+	if len(s.shown) != 0 || s.cursor != 0 {
+		t.Fatalf("selected view after space: shown %v, cursor %d", s.shown, s.cursor)
+	}
+	curatePress(m, s, "u")
+	curateCursorTo(t, m, s, "alice")
+	curatePress(m, s, "space")
+	if c := curateFind(s, "alice"); !c.InScope || c.Mark != "" {
+		t.Fatalf("alice back on: %+v", c)
+	}
+
+	// ctrl+a picks all, again none; esc drops picks.
 	ctrlA := tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl}
 	curateKey(m, s, ctrlA)
 	if len(s.picked) != 3 {
@@ -248,7 +307,8 @@ func TestCurateKeys(t *testing.T) {
 	if len(s.picked) != 0 {
 		t.Fatalf("ctrl+a again: %v", s.picked)
 	}
-	curatePress(m, s, "space", "esc")
+	curateKey(m, s, ctrlA)
+	curatePress(m, s, "esc")
 	if len(s.picked) != 0 {
 		t.Fatalf("esc kept picks: %v", s.picked)
 	}
@@ -277,7 +337,7 @@ func TestCurateKeys(t *testing.T) {
 		t.Fatalf("esc did not clear the filter: %q", s.query.Value())
 	}
 
-	// m on the group track sets it to all, and again back.
+	// m on the group category sets it to all, and again back.
 	curatePress(m, s, "]", "]")
 	curatePress(m, s, "m")
 	ss, err := m.v.SyncScope(ctx, src)
@@ -287,7 +347,7 @@ func TestCurateKeys(t *testing.T) {
 	if ss.KindModes["group"] != vault.ScopeAll || !curateFind(s, "room1@chatroom").InScope {
 		t.Fatalf("m on group: %+v", ss.KindModes)
 	}
-	if !strings.Contains(m.status, "track group now takes all") {
+	if !strings.Contains(m.status, "group: every chat syncs") {
 		t.Errorf("status after m: %q", m.status)
 	}
 	curatePress(m, s, "m")
@@ -295,15 +355,35 @@ func TestCurateKeys(t *testing.T) {
 		t.Fatalf("m again: %+v", ss.KindModes)
 	}
 
-	// P switches to full and back to curated.
+	// P cycles direct all → all chats → manual → direct all.
 	curatePress(m, s, "P")
-	if ss, _ = m.v.SyncScope(ctx, src); ss.Mode != vault.ScopeAll || s.curated() != 2 {
+	if ss, _ = m.v.SyncScope(ctx, src); ss.Mode != vault.ScopeAll || s.curated() != 2 || s.preset() != vault.ScopePresetFull {
 		t.Fatalf("P: %+v, curated %d", ss, s.curated())
+	}
+	if !strings.Contains(m.status, "preset all chats") {
+		t.Errorf("status after P: %q", m.status)
+	}
+	curatePress(m, s, "P")
+	if ss, _ = m.v.SyncScope(ctx, src); ss.Mode != vault.ScopeSelected || len(ss.KindModes) != 0 || s.preset() != vault.ScopePresetPick {
+		t.Fatalf("P to manual: %+v", ss)
+	}
+	if got := curateView(t, m, s, 95, 24); !strings.Contains(got, "· manual") {
+		t.Errorf("summary lacks manual:\n%s", got)
 	}
 	curatePress(m, s, "P")
 	if ss, _ = m.v.SyncScope(ctx, src); ss.Mode != vault.ScopeSelected || ss.KindModes["direct"] != vault.ScopeAll {
 		t.Fatalf("P again: %+v", ss)
 	}
+	// From a custom scope P starts over at manual.
+	curatePress(m, s, "m") // still on the group category
+	if s.preset() != "" || !strings.Contains(curateView(t, m, s, 95, 24), "· custom") {
+		t.Fatalf("custom: preset %q", s.preset())
+	}
+	curatePress(m, s, "P")
+	if s.preset() != vault.ScopePresetPick {
+		t.Fatalf("P from custom: %q", s.preset())
+	}
+	curatePress(m, s, "P")
 
 	// x and c mark the picked chats, else the one under the cursor.
 	curatePress(m, s, "[", "[", "g")
@@ -364,21 +444,21 @@ func TestCurateCard(t *testing.T) {
 	m, s := curateFixture(t)
 	curateCursorTo(t, m, s, "alice")
 	got := curateView(t, m, s, 140, 24)
-	for _, want := range []string{"● In with the direct track", "the direct track takes every chat", "Recent messages", "hi from alice"} {
+	for _, want := range []string{"● Syncing (all direct)", "space turns off", "Recent messages", "hi from alice"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("alice's card lacks %q:\n%s", want, got)
 		}
 	}
 	curateCursorTo(t, m, s, "bob")
 	got = curateView(t, m, s, 140, 24)
-	for _, want := range []string{"◌ Cold archive · the vault keeps 1 message", "x left it out; c clears the mark", "hi from bob"} {
+	for _, want := range []string{"○ Paused · 1 local message kept", "space turns on", "hi from bob"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("bob's card lacks %q:\n%s", want, got)
 		}
 	}
 	curateCursorTo(t, m, s, "room1@chatroom")
 	got = curateView(t, m, s, 140, 24)
-	for _, want := range []string{"· Chat list only · about 3 messages upstream, not synced", "the group track takes only picked chats", "i puts it in and the next sync fetches them"} {
+	for _, want := range []string{"· Not syncing · ~3 messages in app", "space turns on", "No local messages yet"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("room's card lacks %q:\n%s", want, got)
 		}
@@ -401,9 +481,14 @@ func TestCurateCard(t *testing.T) {
 	m.loc = newLoc("zh_CN.UTF-8")
 	curateCursorTo(t, m, s, "room1@chatroom")
 	got = curateView(t, m, s, 140, 24) + curateView(t, m, s, 95, 24)
-	for _, want := range []string{"策展台", "已策展 1 / 3", "· 仅目录 · 上游约 3 条，未同步", "[群聊 ○ 0/1]"} {
+	for _, want := range []string{"策展", "已选 1 / 3 · 单聊全选", "· 未选 · 应用内约 3 条", "space 开启同步", "[群聊 0/1]", "[单聊·全选 1/2]", "约 3 条", "未选", "同步中", "已停"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("zh view lacks %q:\n%s", want, got)
+		}
+	}
+	for _, gone := range []string{"策展台", "人工精选", "随轨道纳入", "轨道模式", "切片", "待补全", "范围外·保留"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("zh view still has %q:\n%s", gone, got)
 		}
 	}
 }
@@ -414,9 +499,8 @@ func TestCurateHooksAndTargets(t *testing.T) {
 	if len(picked) != 0 || len(filtered) != 3 || n != 1 {
 		t.Fatalf("targets: %v %v %d", picked, filtered, n)
 	}
-	curateCursorTo(t, m, s, "bob")
-	curatePress(m, s, "space")
-	curatePress(m, s, "]") // direct: alice and bob
+	s.picked = map[string]bool{"bob": true} // as ctrl+a after a search
+	curatePress(m, s, "]")                  // direct: alice and bob
 	picked, filtered, _ = s.exportTargets()
 	if len(picked) != 1 || picked[0] != (export.ChatRef{SourceID: s.src.ID, Chat: "bob"}) || len(filtered) != 2 {
 		t.Fatalf("targets on direct: %v %v", picked, filtered)
@@ -485,19 +569,19 @@ func TestCurateMouse(t *testing.T) {
 	if s.slice != sliceActive {
 		t.Fatalf("click on the slice: %d", s.slice)
 	}
-	curatePress(m, s, "u", "u", "u")
-	// Rows: click moves, a second click picks.
-	row := 1 + s.headerLines(m) + 1
+	curatePress(m, s, "u")
+	// Rows: a click moves, a click on the cursor row toggles like space.
+	row := 1 + s.headerLines(m) + 2
 	curateDrive(m, s, s.mouse(m, mouseEvent{x: 5, y: row, click: true}))
-	if s.cursor != 1 || len(s.picked) != 0 {
-		t.Fatalf("click on row 1: cursor %d", s.cursor)
+	if c := s.selected(); s.cursor != 2 || c.Chat.Chat != "bob" || c.InScope {
+		t.Fatalf("click on row 2: cursor %d, %+v", s.cursor, c)
 	}
 	curateDrive(m, s, s.mouse(m, mouseEvent{x: 5, y: row, click: true}))
-	if len(s.picked) != 1 {
-		t.Fatalf("second click did not pick: %v", s.picked)
+	if c := s.selected(); c == nil || c.Chat.Chat != "bob" || !c.InScope || c.Mark != "" || len(s.picked) != 0 {
+		t.Fatalf("second click did not turn bob on: %+v, picked %v", c, s.picked)
 	}
-	curateDrive(m, s, s.mouse(m, mouseEvent{x: 5, y: row, wheel: 1}))
-	if s.cursor != 2 {
+	curateDrive(m, s, s.mouse(m, mouseEvent{x: 5, y: row, wheel: -1}))
+	if s.cursor != 0 {
 		t.Fatalf("wheel: cursor %d", s.cursor)
 	}
 	// A click on the card focuses it.
@@ -568,7 +652,7 @@ func TestUICurateTab(t *testing.T) {
 		t.Fatalf("navigation:\n%s", got)
 	}
 
-	// x moves alice to the cold archive: her message stays, the status says so.
+	// x pauses alice: her message stays, the status says so.
 	curateCursorTo(t, m, s, "alice")
 	press(m, "x")
 	sc, err := m.v.SyncScope(context.Background(), s.src.ID)
@@ -578,7 +662,7 @@ func TestUICurateTab(t *testing.T) {
 	if !sc.Exclude["alice"] || sc.InScope("alice", "") {
 		t.Fatalf("scope after x: %+v", sc)
 	}
-	if !strings.Contains(m.status, "keeps the 1 message") {
+	if !strings.Contains(m.status, "turned off 1 chat · 1 local message kept") {
 		t.Fatalf("status after x: %q", m.status)
 	}
 
@@ -646,14 +730,14 @@ func TestCurateCardSelfLabelAndWrapping(t *testing.T) {
 		t.Errorf("card should render self sender as me:\n%s", got)
 	}
 
-	// At 116 columns the cold-archive verdict wraps instead of truncating,
-	// and the list's out·kept column stays intact.
+	// At 116 columns the paused verdict and the list's state column stay
+	// intact.
 	curateCursorTo(t, m, s, "bob")
 	got = curateView(t, m, s, 116, 28)
-	if !strings.Contains(got, "MCP's default view") {
-		t.Errorf("116-col card truncated cold-archive verdict:\n%s", got)
+	if !strings.Contains(got, "○ Paused · 1 local message kept") {
+		t.Errorf("116-col card truncated the paused verdict:\n%s", got)
 	}
-	if !strings.Contains(got, "out·kept") {
-		t.Errorf("116-col list truncated out·kept:\n%s", got)
+	if !strings.Contains(got, "paused") {
+		t.Errorf("116-col list truncated paused:\n%s", got)
 	}
 }
