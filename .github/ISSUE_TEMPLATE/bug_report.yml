@@ -27,7 +27,7 @@ body:
     attributes:
       label: chatvault version
       description: Output of `chatvault version`.
-      placeholder: "chatvault 0.4.0"
+      placeholder: "chatvault 0.5.0"
     validations:
       required: true
 

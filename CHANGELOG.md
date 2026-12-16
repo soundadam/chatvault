@@ -6,11 +6,64 @@ All notable changes to chatvault are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+Curated lifecycle across Sync, TUI, MCP, and Export: one per-kind and per-chat
+curated policy (schema v9) drives what sync stores, what the TUI displays, what
+AI assistants read by default via MCP, and what ad-hoc or recurring exports
+write.
+
+### Added
+
+- **Per-kind sync scope & presets (schema v9)**: new `sync_scope_kinds` table
+  and `v_chat_scope.kind_mode` column; `chatvault scope kind <kind> all|selected|clear`
+  and `chatvault scope preset curated|full` (`curated` enables `direct=all`
+  while leaving groups, WeCom, and official accounts opt-in).
+- **1 Curate Desk**: new primary TUI tab with a per-kind **Track Funnel**
+  (`●`/`◐`/`○`), signal-coded chat list (`◆`/`●`/`◌`/`·`), intra-track slice
+  filter (`u`), `#tag` search, inline metadata editing (`a f t N`), multi-select
+  (`space`/`ctrl+a` + `i`/`x`/`c`), track/preset toggles (`m`/`P`), catalog
+  refresh (`C`), and a right-pane **Curator Card** explaining why each chat is
+  in or out alongside its recent messages.
+- **Flexible Export Drawer (`E`) & Reader Clipboard Copy (`y`)**: right-pane
+  export form accessible from `1 Curate`, `2 Chats`, and the message reader for
+  one-off ad-hoc exports (`enter`, with `o` to reveal in Finder) or saving
+  recurring targets (`S`); `y` in the reader copies the shown month as plain
+  text.
+- **Curated & filtered exports**: `export.Config` and `chatvault export add`
+  now support `--curated`, `--tag`, `--folder`, `--chat`, `--since-month`, and
+  `--until-month`, with incremental target diffing when scope or tags change.
+- **Curated-first onboarding**: first-run setup promotes curated mode (`C`) with
+  a fast `--catalog` chat-list sync before syncing messages.
+- **Web demo upgrade**: `web-demo/` now opens on `1 Curate` with per-kind
+  tracks, catalog-only chats, and the 7-tab tour.
+
 ### Changed
 
-- The TUI tabs are now `1 Curate · 2 Chats · 3 Contacts · 4 Media · 5 Search · 6 Sources · 7 Storage` and the TUI opens on Curate; the old `5 Scope` tab is retired into `1 Curate` (track funnel, curator card, `i`/`x`/`c`, `m`, `P`, `u`, `C`, `a f t N`).
-- Browsing tabs and MCP's `list_chats`, `find_contacts` and `search_messages` show the curated set by default; `V` in the TUI and `include_out_of_scope` in MCP add the cold archive.
-- Docs updated for schema v9 (`sync_scope_kinds`, `v_chat_scope.kind_mode`), `scope kind` / `scope preset`, the export drawer (`E`), reader `y`, onboarding curated mode and the new `export add` filters (`--curated`, `--tag`, `--folder`, `--chat`, `--since-month`, `--until-month`).
+- **Curated-by-default MCP retrieval**: `list_chats`, `find_contacts`, and
+  `search_messages` return the curated active set by default; pass
+  `include_out_of_scope: true` to drill into the append-only cold archive.
+  `list_sources` and `chatvault://overview` report `kind_policies`,
+  `active_chats`, and `cold_archive_chats`, and empty searches note when matches
+  exist in the cold archive.
+- **TUI tab order & cold-archive toggle (`V`)**: tabs are now
+  `1 Curate · 2 Chats · 3 Contacts · 4 Media · 5 Search · 6 Sources · 7 Storage`
+  (retiring `5 Scope` into `1 Curate`). `2 Chats`, `3 Contacts`, `4 Media`, and
+  `5 Search` default to the curated active set, with `V` toggling the cold
+  archive; `2 Chats` and `3 Contacts` also support multi-select curation
+  (`space`/`ctrl+a` + `i`/`x`/`c`).
+- Updated Mintlify docs, READMEs, screenshots, and guided tour for schema v9
+  and the curated lifecycle.
+
+### Fixed
+
+- Multi-account curated exports from `1 Curate` and single-account `2 Chats`
+  now scope `CuratedOnly` targets to the active account so displayed counts and
+  exported files match.
+- Clearing a chat's scope mark (`c`) in `2 Chats` no longer flips the cold
+  archive view on when the chat falls out of scope.
+- `scripts/capture-screenshots.py` VT emulator now handles CSI `I` (CHT) and
+  `Z` (CBT) sequences emitted by Bubble Tea v2.
 
 ## [0.4.0] - 2026-12-14
 
@@ -119,7 +172,8 @@ documentation. A release candidate, `v0.4.0-rc.1`, was tagged earlier on
   under `~/Documents/ChatVault`, with incremental Markdown and JSONL exports.
 - Release pipeline, Homebrew cask and project page on soundadam.com.
 
-[Unreleased]: https://github.com/soundadam/chatvault/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/soundadam/chatvault/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/soundadam/chatvault/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/soundadam/chatvault/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soundadam/chatvault/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/soundadam/chatvault/compare/v0.1.0...v0.2.0
