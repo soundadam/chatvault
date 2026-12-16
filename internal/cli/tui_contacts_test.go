@@ -24,7 +24,7 @@ func contactsModel(t *testing.T, w, h int) (*uiModel, *contactsScreen) {
 	t.Cleanup(func() { v.Close() })
 	m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
 	resize(m, w, h)
-	press(m, "2")
+	press(m, "3")
 	return m, m.screens[scrContacts].(*contactsScreen)
 }
 

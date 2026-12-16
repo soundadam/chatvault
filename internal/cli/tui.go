@@ -68,18 +68,20 @@ func newUIModel(ctx context.Context, app *App, v *vault.Vault) *uiModel {
 	m.filter = newInput("/ ", "")
 	m.view.kindFilter = newChatsFilter()
 	m.input = newInput("", "")
-	m.screens = []screen{chatsScreen{}, newContactsScreen(), &mediaScreen{}, newSearchScreen(), &scopeScreen{}, &sourcesScreen{}, &storageScreen{}}
+	cur := &curateScreen{onOpenChat: (*uiModel).openCurated, onExport: (*uiModel).exportCurated}
+	m.screens = []screen{cur, chatsScreen{}, newContactsScreen(), &mediaScreen{}, newSearchScreen(), &sourcesScreen{}, &storageScreen{}}
 	m.relabel()
 	return m
 }
 
-// The workspace's screens, in tab order: browsing (1-4), then control (5-7).
+// The workspace's screens, in tab order: the curate desk (1), browsing
+// (2-5), then control (6-7).
 const (
-	scrChats = iota
+	scrCurate = iota
+	scrChats
 	scrContacts
 	scrMedia
 	scrSearch
-	scrScope
 	scrSources
 	scrStorage
 )
@@ -119,6 +121,14 @@ type uiModel struct {
 	onboard          *onboarding
 	onboardDismissed bool // never offer onboarding again this session
 	onboardProbed    bool // the first load looked at the local apps
+	// pendingCurated is the "<platform>:<account>" onboarding's C chose
+	// curated mode for while the vault had no source for it yet: the
+	// next sync to finish applies the preset (applyCuratedPreset) once
+	// it made the source.
+	pendingCurated string
+
+	// xd is the export drawer E opens over a screen's right pane.
+	xd exportDrawer
 
 	// Chats: the list
 	mode     uiMode
@@ -158,7 +168,7 @@ type uiModel struct {
 }
 
 func (m *uiModel) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.load(), m.updater.Init(), tea.RequestBackgroundColor, m.indexSearch()}
+	cmds := []tea.Cmd{m.load(), m.curate().open(m), m.updater.Init(), tea.RequestBackgroundColor, m.indexSearch()}
 	if m.demo != nil && m.app != nil {
 		// A demo has no saved hints of its own: $CHATVAULT_UI_HINTS, else
 		// quiet (runUI sets the real vault's before its program starts).
@@ -172,8 +182,12 @@ func (m *uiModel) Init() tea.Cmd {
 
 func (m *uiModel) setStatus(s string, isErr bool) { m.status, m.statusErr = s, isErr }
 
-// typing reports whether a text input has the keys.
-func (m *uiModel) typing() bool { return m.screens[m.active].typing(m) }
+// typing reports whether a text input has the keys: the export drawer's,
+// else the shown screen's.
+func (m *uiModel) typing() bool { return m.xd.typing() || m.screens[m.active].typing(m) }
+
+// curate is the Curate desk.
+func (m *uiModel) curate() *curateScreen { return m.screens[scrCurate].(*curateScreen) }
 
 // switchTo shows screen i, loading it afresh.
 func (m *uiModel) switchTo(i int) tea.Cmd {
@@ -181,6 +195,7 @@ func (m *uiModel) switchTo(i int) tea.Cmd {
 		return nil
 	}
 	m.active = i
+	m.xd.close()
 	return m.screens[i].open(m)
 }
 
@@ -188,6 +203,11 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if !m.typing() {
 		m.updater, cmd = m.updater.Update(msg)
+	}
+	// The export drawer's results may arrive after it closed: it sees
+	// every message first.
+	if c, ok := m.xd.update(m, msg); ok {
+		return m, tea.Batch(cmd, c)
 	}
 	var next tea.Cmd
 	switch msg := msg.(type) {
@@ -249,6 +269,9 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.onboard != nil {
 		return m.onboardKey(msg)
+	}
+	if m.xd.active() {
+		return m.xd.key(m, msg)
 	}
 	if len(k) == 5 && strings.HasPrefix(k, "alt+") && k[4] >= '1' && k[4] <= '9' {
 		return m.switchTo(int(k[4] - '1'))
@@ -342,7 +365,7 @@ func (m *uiModel) handleMouse(mo tea.Mouse, wheel int, click bool) tea.Cmd {
 		return m.tourMouse(mo, click)
 	}
 	y := mo.Y - tui.NavHeight - m.tourHeight()
-	if y >= m.bodyHeight() {
+	if y >= m.bodyHeight() || m.xd.active() {
 		return nil
 	}
 	return m.screens[m.active].mouse(m, mouseEvent{x: mo.X, y: y, wheel: wheel, click: click})
@@ -401,6 +424,8 @@ func (m *uiModel) View() tea.View {
 		nav, _ := m.nav()
 		var help []tui.Hint
 		switch {
+		case m.xd.active():
+			help = m.xd.help(m)
 		case m.typing():
 			help = s.help(m)
 		case !m.detailed:
@@ -418,7 +443,7 @@ func (m *uiModel) View() tea.View {
 		if t := m.tourView(w); t != "" {
 			out += t + "\n"
 		}
-		out += s.view(m, w, m.bodyHeight()) + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
+		out += m.body(w, m.bodyHeight()) + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 	}
 	if m.guide {
 		out = tui.Modal(m.theme, m.loc.T("Keyboard guide"), m.guideSections(), m.loc.T("esc, enter or ? closes · I hints · L 中文/English"), out, w, h)
@@ -429,6 +454,53 @@ func (m *uiModel) View() tea.View {
 	return v
 }
 
+// body is the shown screen, w × h; with the export drawer open, the drawer
+// takes the right pane (the whole body on a narrow screen).
+func (m *uiModel) body(w, h int) string {
+	s := m.screens[m.active]
+	if !m.xd.active() {
+		return s.view(m, w, h)
+	}
+	acc := m.theme.Accent(m.active)
+	if w < splitWide {
+		return m.xd.view(m, w, h, acc)
+	}
+	dw := min(64, max(44, w*2/5))
+	return joinPanes(s.view(m, w-dw, h), m.xd.view(m, dw, h, acc))
+}
+
+// openExport opens the export drawer over the shown screen.
+func (m *uiModel) openExport(req exportDrawerOpen) tea.Cmd {
+	req.VaultDir = m.v.Dir
+	m.xd.open(m.loc, req)
+	m.setStatus("", false)
+	return nil
+}
+
+// exportCurated is Curate's E: the picked chats, those listed and the
+// curated set of the account shown.
+func (m *uiModel) exportCurated(picked, filtered []export.ChatRef, curatedCount int) tea.Cmd {
+	return m.openExport(exportDrawerOpen{Title: m.loc.T("Curate"), Picked: picked, Filtered: filtered, CuratedCount: curatedCount})
+}
+
+// openCurated is Curate's enter on a chat with messages: Chats, reading it.
+func (m *uiModel) openCurated(c vault.Chat) tea.Cmd {
+	if c.SourceID == 0 {
+		c.SourceID = m.curate().src.ID
+	}
+	if !m.acct.has(c.SourceID) {
+		m.acct.only = 0
+	}
+	m.xd.close()
+	m.filter.Blur()
+	m.filter.SetValue("")
+	m.view.focus = false
+	// selectID lists the chat even in the cold archive (applyFilter).
+	m.active, m.mode, m.selectID = scrChats, modeChat, c.Chat
+	m.setStatus("", false)
+	return tea.Batch(m.load(), m.openChat(c))
+}
+
 // guideSections are the global keys and then the shown screen's.
 func (m *uiModel) guideSections() []tui.Section {
 	l := m.loc
@@ -436,8 +508,10 @@ func (m *uiModel) guideSections() []tui.Section {
 		return []tui.Section{onboardGuide(l)}
 	}
 	global := tui.Section{Title: l.T("Everywhere"), Keys: []tui.Key{
-		{Keys: "1 2 3 4", What: l.T("browse: Chats, Contacts, Media, Search")},
-		{Keys: "5 6 7", What: l.T("control: Scope (what sync stores), Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)")},
+		{Keys: "1", What: l.T("curate: choose the chats sync stores, the TUI shows and MCP reads")},
+		{Keys: "2 3 4 5", What: l.T("browse: Chats, Contacts, Media, Search")},
+		{Keys: "6 7", What: l.T("control: Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)")},
+		{Keys: "E", What: l.T("export the picked, listed or curated chats once, or save them as a target (Curate, Chats, reader)")},
 		{Keys: "alt+1-7", What: l.T("switch screens while typing")},
 		{Keys: "ctrl+k", What: l.T("search messages")},
 		{Keys: "click", What: l.T("a tab, a row or a pane; the wheel scrolls")},

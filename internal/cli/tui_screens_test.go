@@ -17,7 +17,7 @@ func TestUIMediaScreen(t *testing.T) {
 	t.Cleanup(func() { openPath, revealPath = oldOpen, oldReveal })
 
 	resize(m, 120, 24)
-	press(m, "3")
+	press(m, "4")
 	s := m.screens[scrMedia].(*mediaScreen)
 	if len(s.items) != 4 || s.items[0].Variant != "std" {
 		t.Fatalf("media screen loaded %d, newest %+v", len(s.items), s.items)

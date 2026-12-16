@@ -59,6 +59,7 @@ func demoModel(t *testing.T, lang string, w, h int) *uiModel {
 	m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
 	m.demo = &demoState{dir: v.Dir, dataLang: demo.Lang(v.Dir)}
 	m.setLoc(newLoc(lang))
+	m.active = scrChats // most demo tests look at Chats; TestDemoOpensOnCurate checks the first screen
 	resize(m, w, h)
 	settle(m, m.load())
 	return m
@@ -137,7 +138,7 @@ func TestDemoFitsEverySizeInBothLanguages(t *testing.T) {
 				checkFits(t, m)
 				press(m, "esc")
 			}
-			press(m, "1")
+			press(m, "2")
 			press(m, "enter")
 			checkFits(t, m)
 			press(m, "esc")
@@ -168,13 +169,12 @@ func TestDemoTourEveryStop(t *testing.T) {
 					if c := m.selected(); c == nil || c.Chat != demo.ChatLinXia {
 						t.Errorf("%s %v: the Chats stop shows %+v, want Lin Xia", lang, size, c)
 					}
-				case scrScope:
-					if !strings.Contains(plain(m), map[string]string{"en": "Old office banter", "zh": "旧公司闲聊"}[lang]) && size[1] >= 24 {
-						t.Errorf("%s %v: the Scope stop does not show the excluded group:\n%s", lang, size, plain(m))
-					}
-				case scrSources:
 					if m.acct.only != 0 {
-						t.Errorf("%s %v: the account the Scope stop picked is still shown", lang, size)
+						t.Errorf("%s %v: the account the Curate stop picked is still shown", lang, size)
+					}
+				case scrCurate:
+					if !strings.Contains(plain(m), map[string]string{"en": "Old office banter", "zh": "旧公司闲聊"}[lang]) && size[1] >= 24 {
+						t.Errorf("%s %v: the Curate stop does not show the archived group:\n%s", lang, size, plain(m))
 					}
 				case scrSearch:
 					if s := m.screens[scrSearch].(*searchScreen); len(s.hits) < 2 {
@@ -203,12 +203,12 @@ func TestTourKeysAndBodyHeight(t *testing.T) {
 	}
 	press(m, ".")
 	press(m, ">")
-	if m.tour.step != 2 || m.active != scrMedia {
+	if m.tour.step != 2 || m.active != scrContacts {
 		t.Fatalf("after two steps: step %d on screen %d", m.tour.step, m.active)
 	}
 	press(m, ",")
 	press(m, "<")
-	if m.tour.step != 0 || m.active != scrChats {
+	if m.tour.step != 0 || m.active != scrCurate {
 		t.Fatalf("after two steps back: step %d on screen %d", m.tour.step, m.active)
 	}
 	press(m, ",") // no stop before the first
@@ -242,7 +242,8 @@ func TestDemoTourSearchAfterLangToggle(t *testing.T) {
 		m := demoModel(t, startLang, 116, 32)
 		settle(m, m.startTour())
 		press(m, "L") // flip UI language away from demo data language
-		// Step from Chats (0) -> Contacts (1) -> Media (2) -> Search (3).
+		// Step from Curate (0) -> Chats (1) -> Contacts (2) -> Media (3) -> Search (4).
+		press(m, ".")
 		press(m, ".")
 		press(m, ".")
 		press(m, ".")
@@ -365,7 +366,7 @@ func TestUIScreensFitInChinese(t *testing.T) {
 			checkFits(t, m)
 			press(m, ".")
 		}
-		press(m, "1")
+		press(m, "2")
 		press(m, "enter")
 		checkFits(t, m)
 		press(m, "esc")
@@ -429,6 +430,33 @@ func TestRunDemoCleansUp(t *testing.T) {
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), demoTempPrefix) {
 			t.Fatalf("the demo left %s behind", e.Name())
+		}
+	}
+}
+
+// TestDemoOpensOnCurate: the demo's first screen is 1 Curate, filled in
+// (the WeChat account's chats, the archived office group among them).
+func TestDemoOpensOnCurate(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		dir := filepath.Join(t.TempDir(), "demo")
+		if _, err := demo.Build(context.Background(), dir, lang); err != nil {
+			t.Fatal(err)
+		}
+		v := openVault(t, dir)
+		m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
+		m.demo = &demoState{dir: v.Dir, dataLang: demo.Lang(v.Dir)}
+		m.setLoc(newLoc(lang))
+		resize(m, 120, 32)
+		settle(m, m.Init())
+		got := plain(m)
+		l := newLoc(lang)
+		if m.active != scrCurate || !m.curate().has() || len(m.curate().chats) == 0 {
+			t.Fatalf("%s: first screen %d, desk has %v:\n%s", lang, m.active, m.curate().has(), got)
+		}
+		for _, want := range []string{"1 " + l.T("Curate"), "2 " + l.T("Chats"), map[string]string{"en": "Old office banter", "zh": "旧公司闲聊"}[lang]} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: first screen lacks %q:\n%s", lang, want, got)
+			}
 		}
 	}
 }

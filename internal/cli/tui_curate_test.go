@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	appkit "github.com/soundadam/appkit/go"
 
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
@@ -15,8 +16,8 @@ import (
 )
 
 // curateDrive feeds the desk (and, for a sync, the model) what cmd and what
-// follows produce. The screen is not a tab yet, so its messages go to it
-// directly.
+// follows produce. The desk may be a standalone one (curateFixture), so its
+// messages go to it directly.
 func curateDrive(m *uiModel, s *curateScreen, cmd tea.Cmd) {
 	if cmd == nil {
 		return
@@ -548,5 +549,66 @@ func TestCurateCatalogSync(t *testing.T) {
 	curatePress(m, s, "C")
 	if len(got) != 1 || !got[0].Catalog || got[0].Account != "acct" || got[0].Platform != "wechat" {
 		t.Fatalf("C ran %+v", got)
+	}
+}
+
+// TestUICurateTab drives the desk as the first tab of the shell: what the
+// retired Scope screen's tests covered (marks keep history, the empty
+// vault's hint) through the model's own key and message routing.
+func TestUICurateTab(t *testing.T) {
+	m := testModel(t)
+	m = newUIModel(m.ctx, m.app, m.v) // a fresh shell: testModel starts on Chats
+	resize(m, 120, 24)
+	settle(m, m.Init())
+	s := m.curate()
+	if m.active != scrCurate || !s.has() || len(s.chats) != 2 {
+		t.Fatalf("first tab: active %d, has %v, %+v", m.active, s.has(), s.chats)
+	}
+	if got := plain(m); !strings.Contains(got, "1 Curate") || !strings.Contains(got, "2 Chats") {
+		t.Fatalf("navigation:\n%s", got)
+	}
+
+	// x moves alice to the cold archive: her message stays, the status says so.
+	curateCursorTo(t, m, s, "alice")
+	press(m, "x")
+	sc, err := m.v.SyncScope(context.Background(), s.src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sc.Exclude["alice"] || sc.InScope("alice", "") {
+		t.Fatalf("scope after x: %+v", sc)
+	}
+	if !strings.Contains(m.status, "keeps the 1 message") {
+		t.Fatalf("status after x: %q", m.status)
+	}
+
+	// E opens the export drawer over the desk; esc closes it.
+	press(m, "E")
+	if !m.xd.active() || !strings.Contains(plain(m), "enter export") {
+		t.Fatalf("E did not open the drawer:\n%s", plain(m))
+	}
+	press(m, "esc")
+	if m.xd.active() {
+		t.Fatal("esc did not close the drawer")
+	}
+
+	// 2 shows Chats; a sync done reloads the desk without leaving it.
+	press(m, "2")
+	if m.active != scrChats {
+		t.Fatalf("2 showed tab %d", m.active)
+	}
+}
+
+func TestUICurateEmptyVault(t *testing.T) {
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { v.Close() })
+	m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
+	resize(m, 100, 20)
+	settle(m, m.Init())
+	if got := plain(m); m.active != scrCurate || !strings.Contains(got, "no account yet") || !strings.Contains(got, "C stores the contacts") {
+		t.Fatalf("empty vault desk:\n%s", got)
 	}
 }

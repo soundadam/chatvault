@@ -145,6 +145,11 @@ func (m *uiModel) cycleAccount() tea.Cmd {
 	if m.active != scrChats {
 		cmds = append(cmds, m.screens[m.active].open(m))
 	}
+	if m.active != scrCurate {
+		// The desk shows the account A picks even while another screen
+		// is shown.
+		cmds = append(cmds, m.curate().reload(m))
+	}
 	return tea.Batch(cmds...)
 }
 

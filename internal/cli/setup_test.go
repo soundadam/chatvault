@@ -60,6 +60,7 @@ func TestUIEmptyVaultSaysWhatToDo(t *testing.T) {
 	t.Cleanup(func() { v.Close() })
 	app := &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}
 	m := newUIModel(ctx, app, v)
+	m.active = scrChats
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m.Update(loadedMsg{setup: setup{step: stepKeys}})
 	// Quiet (the default): one line saying where to go.

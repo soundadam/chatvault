@@ -21,7 +21,7 @@ func settle(m *uiModel, cmd tea.Cmd) {
 			settle(m, c)
 		}
 	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, contactsLoadedMsg, contactDetailMsg,
-		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg, scopeLoadedMsg,
+		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg, curateLoadedMsg, curatePreviewMsg,
 		sourcesLoadedMsg, storageLoadedMsg, storageCleanedMsg, onboardPlatformsMsg, setupFinishedMsg:
 		_, next := m.Update(msg)
 		settle(m, next)
@@ -71,7 +71,7 @@ func TestUIScreensFitWideAndNarrow(t *testing.T) {
 			checkFits(t, m)
 			press(m, "esc")
 		}
-		press(m, "1")
+		press(m, "2")
 		press(m, "enter") // the reader, beside the list or instead of it
 		checkFits(t, m)
 		press(m, "esc")
@@ -120,6 +120,7 @@ func TestUITabSwitchingByKeyAndMouse(t *testing.T) {
 		}
 	}
 	// alt+n switches even while the filter has the keys; plain digits type.
+	press(m, "2")
 	press(m, "/")
 	press(m, "3")
 	if m.active != scrChats || m.filter.Value() != "3" {
@@ -217,7 +218,7 @@ func TestUIKeyboardGuide(t *testing.T) {
 			t.Fatalf("%s did not open the guide:\n%s", open, plain(m))
 		}
 		// Keys do not reach the screen while it is open.
-		press(m, "2")
+		press(m, "3")
 		if m.active != scrChats {
 			t.Fatal("key went through the guide")
 		}

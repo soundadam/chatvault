@@ -432,7 +432,7 @@ func (s *sourcesScreen) detailLines(m *uiModel, w int) []string {
 		}
 	}
 	if a.Configured && a.OnDisk {
-		keys = append(keys, l.T("s sync this account"), l.T("C chat list only (for 5 Scope)"))
+		keys = append(keys, l.T("s sync this account"), l.T("C chat list only (for 1 Curate)"))
 	}
 	if len(keys) > 0 && !quiet {
 		lines = append(lines, "")
@@ -523,7 +523,7 @@ func (s *sourcesScreen) guide(l loc) tui.Section {
 		{Keys: "enter", What: l.T("narrow: show the details (esc back); on an account not set up: set it up")},
 		{Keys: "K", What: l.T("set up the account, or run its setup again (runs in this terminal)")},
 		{Keys: "s", What: l.T("sync the selected account (one set up and on this machine)")},
-		{Keys: "C", What: l.T("sync its contacts and chat list only, to choose chats in 5 Scope")},
+		{Keys: "C", What: l.T("sync its contacts and chat list only, to choose chats in 1 Curate")},
 		{Keys: "i", What: l.T("show or hide the setup walkthrough")},
 		{Keys: "pgup pgdn", What: l.T("scroll the details")},
 		{Keys: "r", What: l.T("check the apps, versions and accounts again")},

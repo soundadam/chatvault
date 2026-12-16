@@ -25,6 +25,7 @@ func twoAccountModel(t *testing.T, w, h int) (*uiModel, vault.Source, vault.Sour
 	t.Cleanup(func() { v.Close() })
 	a, b := seedTwoAccounts(t, v)
 	m := newUIModel(ctx, &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
+	m.active = scrChats
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	m.Update(m.load()())
 	return m, a, b
@@ -41,7 +42,7 @@ func TestUISingleAccountHasNoSelector(t *testing.T) {
 			}
 		}
 	}
-	press(m, "1")
+	press(m, "2")
 	press(m, "A")
 	if m.acct.only != 0 || len(m.shown) != 2 || m.status != "" {
 		t.Fatalf("A on one account: only %d, %d shown, status %q", m.acct.only, len(m.shown), m.status)
@@ -101,7 +102,7 @@ func TestUIAccountSelector(t *testing.T) {
 	}
 
 	// Contacts follow the account, reloading when it changes.
-	press(m, "2")
+	press(m, "3")
 	cs := m.screens[scrContacts].(*contactsScreen)
 	sources := func() map[int64]bool {
 		out := map[int64]bool{}
@@ -120,7 +121,7 @@ func TestUIAccountSelector(t *testing.T) {
 	}
 
 	// So does Media.
-	press(m, "3")
+	press(m, "4")
 	ms := m.screens[scrMedia].(*mediaScreen)
 	if len(ms.items) != 2 {
 		t.Fatalf("media of account A: %d items, want 2", len(ms.items))
@@ -138,7 +139,7 @@ func TestUIAccountSelector(t *testing.T) {
 	checkFits(t, m)
 
 	// Search follows the account selector and jumpTo reveals filtered kinds.
-	press(m, "4")
+	press(m, "5")
 	ss := m.screens[scrSearch].(*searchScreen)
 	ss.input.SetValue("hi from")
 	press(m, "enter")

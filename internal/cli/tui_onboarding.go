@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
-	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
@@ -29,23 +28,9 @@ type onboarding struct {
 	scroll    int            // the setup pane's first line
 	seq       int            // drops platform checks overtaken by another
 	loading   bool
-
-	// pendingCuratedRef is the "<platform>:<account>" C chose curated mode
-	// for while the vault had no source row for it yet (a first sync has
-	// not run): the preset is applied once the catalog sync C starts has
-	// made the row; see applyCuratedPreset.
-	pendingCuratedRef string
 	// nextRows maps lines of the setup pane to the next-step key they
 	// offer ("C", "s", "enter"), so a click on one runs it.
 	nextRows map[int]string
-}
-
-// pendingCurated is the account ref C left curated mode pending for, or "".
-func (o *onboarding) pendingCurated() string {
-	if o == nil {
-		return ""
-	}
-	return o.pendingCuratedRef
 }
 
 // scopeUntouched reports whether a source's sync scope was never set: the
@@ -251,7 +236,7 @@ func (m *uiModel) setupFinished(msg setupFinishedMsg) tea.Cmd {
 	case m.onboard != nil:
 		m.setStatus(l.Tf("%s is set up · C choose chats · s sync now · enter workspace", what), false)
 	default:
-		m.setStatus(l.Tf("%s is set up · C syncs its chat list for 5 Scope · s syncs it · T takes the tour", what), false)
+		m.setStatus(l.Tf("%s is set up · C syncs its chat list for 1 Curate · s syncs it · T takes the tour", what), false)
 	}
 	if o := m.onboard; o != nil {
 		if msg.Err == nil {
@@ -311,7 +296,7 @@ func setupRefusal(l loc, p PlatformOverview, a AccountStatus) string {
 	return s
 }
 
-// onboardNext runs the next step after setup: the chat list for Scope
+// onboardNext runs the next step after setup: the chat list for Curate
 // (catalog, in curated mode) or a full sync, leaving for the screen that
 // shows it.
 func (m *uiModel) onboardNext(catalog bool) tea.Cmd {
@@ -338,10 +323,12 @@ func (m *uiModel) onboardNext(catalog bool) tea.Cmd {
 		return nil
 	}
 	if !found {
-		o.pendingCuratedRef = ref
+		// The first sync makes the source; updateSync applies the
+		// preset once it did (applyPendingCurated).
+		m.pendingCurated = ref
 	}
-	sync := m.onboardCatalog(a.Platform, a.ID, o.pendingCurated())
-	leave := m.leaveOnboarding(scrScope)
+	sync := m.startSyncFor(a.Platform, a.ID, true)
+	leave := m.leaveOnboarding(scrCurate)
 	switch {
 	case !found || applied:
 		m.setStatus(m.loc.Tf("curated mode for %s: one-to-one chats in, the rest waits for you to pick · syncing the chat list", name), false)
@@ -349,29 +336,6 @@ func (m *uiModel) onboardNext(catalog bool) tea.Cmd {
 		m.setStatus(m.loc.Tf("%s keeps its own sync scope · syncing the chat list", name), false)
 	}
 	return tea.Batch(sync, leave)
-}
-
-// onboardCatalog syncs an account's chat list only, as startSyncFor does;
-// with pending set (an account ref the vault had no source for), it then
-// applies the curated preset to the source the sync made, so the chats
-// open in Scope already sorted into in and waiting.
-func (m *uiModel) onboardCatalog(platform, account, pending string) tea.Cmd {
-	if pending == "" {
-		return m.startSyncFor(platform, account, true)
-	}
-	opt := m.syncOptions()
-	opt.Platform, opt.Account, opt.Catalog = or(platform, "wechat"), account, true
-	cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
-		rep, err := tuiSync(ctx, v, opt, progress)
-		// Even a sync that failed part way may have made the source: the
-		// choice of curated mode stands either way.
-		if _, _, perr := applyCuratedPreset(ctx, v, pending); perr != nil && err == nil {
-			err = perr
-		}
-		return rep, err
-	})
-	m.syncLine = m.loc.Tf("starting · %s · chat list only", account)
-	return cmd
 }
 
 func (m *uiModel) onboardKey(k tea.KeyPressMsg) tea.Cmd {
@@ -392,7 +356,7 @@ func (m *uiModel) onboardKey(k tea.KeyPressMsg) tea.Cmd {
 	case "d":
 		return m.enterDemo()
 	case "esc":
-		return m.leaveOnboarding(scrChats)
+		return m.leaveOnboarding(scrCurate)
 	case "1", "2", "3", "4", "5", "6", "7":
 		return m.leaveOnboarding(int(s[0] - '1'))
 	case "up", "k":
@@ -419,7 +383,7 @@ func (m *uiModel) onboardKey(k tea.KeyPressMsg) tea.Cmd {
 		return o.reload(m)
 	case "enter":
 		if o.configured() != nil {
-			return m.leaveOnboarding(scrChats)
+			return m.leaveOnboarding(scrCurate)
 		}
 		return m.onboardSetup()
 	case "C":
@@ -542,14 +506,14 @@ func (m *uiModel) onboardRight(w int) (lines []string, start int) {
 		lines = append(lines, " "+th.Title(acc).Render(tui.Fit(l.T("Start in curated mode (recommended)"), max(1, w-1))))
 		key := th.OKStyle().Bold(true)
 		next("C", append(
-			wrapLines(l.T("choose which chats to archive (syncs the chat list only, then opens 5 Scope)"), w,
+			wrapLines(l.T("choose which chats to archive (syncs the chat list only, then opens 1 Curate)"), w,
 				" "+key.Render("C")+"      ", "        ", lineStyle(th)),
 			wrapLines(curatedTracks(l, r.Platform), w, "        ", "        ", muted)...))
 		if m.detailed {
 			next("C", wrapLines(l.T("only the chat list is read now, in seconds; messages sync once chats are picked. Back to everything any time: chatvault scope preset full"),
 				w, "        ", "        ", muted))
 		}
-		next("s", wrapLines(l.T("sync everything now and open 1 Chats"), w, " s      ", "        ", lineStyle(th)))
+		next("s", wrapLines(l.T("sync everything now and open 2 Chats"), w, " s      ", "        ", lineStyle(th)))
 		next("enter", wrapLines(l.T("open the workspace"), w, " enter  ", "        ", lineStyle(th)))
 	}
 	lines = append(lines, "")
@@ -609,7 +573,7 @@ func (m *uiModel) onboardNextKey(i int) tea.Cmd {
 	case "s":
 		return m.onboardNext(false)
 	case "enter":
-		return m.leaveOnboarding(scrChats)
+		return m.leaveOnboarding(scrCurate)
 	}
 	return nil
 }
@@ -693,9 +657,9 @@ func onboardGuide(l loc) tui.Section {
 		{Keys: "↑↓ j k", What: l.T("pick a messaging app (or click it)")},
 		{Keys: "tab [ ]", What: l.T("pick an account on this Mac (or click it)")},
 		{Keys: "enter", What: l.T("set up the account: setup runs in this terminal, then the screen comes back")},
-		{Keys: "C", What: l.T("once set up: sync the chat list only and choose chats in 5 Scope")},
+		{Keys: "C", What: l.T("once set up: sync the chat list only and choose chats in 1 Curate")},
 		{Keys: "", What: l.T("recommended: curated mode, one-to-one chats in and groups and the rest picked by you")},
-		{Keys: "s", What: l.T("once set up: sync now and open 1 Chats")},
+		{Keys: "s", What: l.T("once set up: sync now and open 2 Chats")},
 		{Keys: "d", What: l.T("try the demo: a sample vault in a temporary folder, with a guided tour; q comes back here")},
 		{Keys: "L", What: l.T("中文 / English: switch the screen's language (saved)")},
 		{Keys: "I", What: l.T("toggle quiet view / detailed hints (saved)")},

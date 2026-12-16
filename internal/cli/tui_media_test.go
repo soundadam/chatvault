@@ -462,7 +462,7 @@ func TestMediaColdArchiveToggle(t *testing.T) {
 	m := testModel(t)
 	seedMedia(t, m.v)
 	resize(m, 120, 24)
-	press(m, "3")
+	press(m, "4")
 	ms := m.screens[scrMedia].(*mediaScreen)
 	all := len(ms.items)
 	if all == 0 || !strings.Contains(plain(m), "V curated") {
@@ -476,8 +476,8 @@ func TestMediaColdArchiveToggle(t *testing.T) {
 	if err := m.v.MarkChats(ctx, src.ID, vault.MarkExclude, []string{"alice"}); err != nil {
 		t.Fatal(err)
 	}
-	press(m, "1")
-	press(m, "3")
+	press(m, "2")
+	press(m, "4")
 	if len(ms.items) != 0 || ms.showCold {
 		t.Fatalf("curated media lists %d from the cold chat", len(ms.items))
 	}

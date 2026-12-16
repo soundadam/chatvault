@@ -61,8 +61,8 @@ func (m *uiModel) relabel() {
 	if s, ok := m.screens[scrMedia].(*mediaScreen); ok && s.query.Prompt != "" {
 		s.query.Placeholder = l.T("file name, message or chat")
 	}
-	if s, ok := m.screens[scrScope].(*scopeScreen); ok && s.query.Prompt != "" {
-		s.query.Placeholder = l.T("name or id")
+	if s, ok := m.screens[scrCurate].(*curateScreen); ok && s.query.Prompt != "" {
+		s.query.Placeholder = l.T("words, #tag")
 	}
 }
 

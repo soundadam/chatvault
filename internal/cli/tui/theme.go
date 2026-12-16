@@ -15,7 +15,7 @@ import (
 type Theme struct {
 	Dark bool
 
-	Brand       color.Color // teal: the brand and the Chats screen
+	Brand       color.Color // teal: the brand and the Curate screen
 	Text        color.Color
 	Muted       color.Color // secondary text, unfocused borders
 	Faint       color.Color // separators
@@ -48,11 +48,11 @@ func NewTheme(dark bool) Theme {
 		Err:     c("#CF222E", "#F85149"),
 		Pending: c("#8250DF", "#A371F7"),
 		Accents: []color.Color{
-			teal,
+			teal,                    // Curate
+			c("#8250DF", "#BC8CFF"), // Chats
 			c("#BF3989", "#F778BA"), // Contacts
 			c("#BC4C00", "#F0883E"), // Media
 			c("#7D4E00", "#E3B341"), // Search
-			c("#8250DF", "#BC8CFF"), // Scope
 			c("#0969DA", "#58A6FF"), // Sources
 			c("#2F7A4A", "#7EE787"), // Storage
 		},

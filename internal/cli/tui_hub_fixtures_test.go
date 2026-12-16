@@ -170,6 +170,7 @@ func emptyModel(t *testing.T, w, h int) *uiModel {
 	}
 	t.Cleanup(func() { v.Close() })
 	m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
+	m.active = scrChats
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	drive(m, m.load())
 	return m

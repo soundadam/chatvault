@@ -150,6 +150,7 @@ func (m *uiModel) updateSync(msg tea.Msg) tea.Cmd {
 		case msg.rep != nil:
 			m.setStatus(syncSummary(l, msg.rep, msg.kind == syncMedia), false)
 		}
+		m.applyPendingCurated()
 		cmds := []tea.Cmd{m.load()}
 		if m.chat != nil && len(m.months) > 0 {
 			// Show what the sync archived where the reader is.
@@ -158,9 +159,32 @@ func (m *uiModel) updateSync(msg tea.Msg) tea.Cmd {
 		if m.active != scrChats {
 			cmds = append(cmds, m.screens[m.active].open(m))
 		}
+		if m.active != scrCurate {
+			// The desk's counts and backfill follow every sync, the
+			// catalog sync C starts included.
+			cmds = append(cmds, m.curate().reload(m))
+		}
 		return tea.Batch(cmds...)
 	}
 	return nil
+}
+
+// applyPendingCurated puts the account onboarding's C chose curated mode
+// for on the curated preset once a sync made its source; until then the
+// choice stays pending. It is safe to call after every sync: the preset is
+// applied only to a scope never set (applyCuratedPreset).
+func (m *uiModel) applyPendingCurated() {
+	ref := m.pendingCurated
+	if ref == "" {
+		return
+	}
+	_, found, err := applyCuratedPreset(m.ctx, m.v, ref)
+	switch {
+	case err != nil:
+		m.setStatus(m.loc.Tf("curated mode for %s: %s", ref, oneLine(err.Error())), true)
+	case found:
+		m.pendingCurated = ""
+	}
 }
 
 // progressLine is one sync event as "media 1200/5000 (24%) · image".

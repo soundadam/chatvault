@@ -48,6 +48,9 @@ func testModel(t *testing.T) *uiModel {
 	}
 	app := &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}
 	m := newUIModel(ctx, app, v)
+	// The shell opens on Curate; most tests drive the Chats list, so they
+	// start there (TestUICurateTab checks the first screen).
+	m.active = scrChats
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	m.Update(m.load()())
 	return m

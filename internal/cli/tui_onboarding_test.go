@@ -36,7 +36,7 @@ func TestUIOnboardingTriggersOnANewVault(t *testing.T) {
 			t.Errorf("onboarding lacks %q", want)
 		}
 	}
-	if strings.Contains(got, "The vault is empty") || strings.Contains(got, "1 Chats") {
+	if strings.Contains(got, "The vault is empty") || strings.Contains(got, "1 Curate") {
 		t.Errorf("onboarding shows the workspace")
 	}
 	if t.Failed() {
@@ -108,7 +108,7 @@ func TestUIOnboardingSkipped(t *testing.T) {
 		t.Fatal("no onboarding")
 	}
 	press(m3, "esc")
-	if m3.onboard != nil || !m3.onboardDismissed || m3.active != scrChats {
+	if m3.onboard != nil || !m3.onboardDismissed || m3.active != scrCurate {
 		t.Fatalf("esc: onboard %v dismissed %v screen %d", m3.onboard, m3.onboardDismissed, m3.active)
 	}
 	m3.onboardProbed = false
@@ -116,7 +116,7 @@ func TestUIOnboardingSkipped(t *testing.T) {
 	if m3.onboard != nil {
 		t.Fatal("onboarding came back after it was dismissed")
 	}
-	if got := plain(m3); !strings.Contains(got, "1 Chats") || !strings.Contains(got, "7 Storage") {
+	if got := plain(m3); !strings.Contains(got, "1 Curate") || !strings.Contains(got, "7 Storage") {
 		t.Fatalf("workspace after esc:\n%s", got)
 	}
 }
@@ -218,16 +218,16 @@ func TestUIOnboardingSetupSuccessThenCatalog(t *testing.T) {
 	}
 	checkFits(t, m)
 
-	// C: the chat list only, then 5 Scope.
+	// C: the chat list only, then 1 Curate.
 	pressDrive(m, "C")
-	if m.onboard != nil || m.active != scrScope {
+	if m.onboard != nil || m.active != scrCurate {
 		t.Fatalf("C: onboard %v screen %d", m.onboard, m.active)
 	}
 	if len(*syncs) != 1 || !(*syncs)[0].Catalog || (*syncs)[0].Platform != "wechat" || (*syncs)[0].Account != "wxid_first_1111" {
 		t.Fatalf("C ran %+v", *syncs)
 	}
-	if got := plain(m); !strings.Contains(got, "5 Scope") && !strings.Contains(got, "Scope") {
-		t.Fatalf("not on Scope:\n%s", got)
+	if got := plain(m); !strings.Contains(got, "1 Curate") {
+		t.Fatalf("not on Curate:\n%s", got)
 	}
 }
 
@@ -272,7 +272,7 @@ func TestUIOnboardingEnterWhenReadyAndDigits(t *testing.T) {
 	m := emptyModel(t, 120, 40)
 	pressDrive(m, "enter") // set up
 	pressDrive(m, "enter") // then into the workspace
-	if m.onboard != nil || m.active != scrChats {
+	if m.onboard != nil || m.active != scrCurate {
 		t.Fatalf("enter when ready: onboard %v screen %d", m.onboard, m.active)
 	}
 
@@ -449,15 +449,18 @@ func TestOnboardCuratedStartPath(t *testing.T) {
 func TestOnboardCuratedPendingSource(t *testing.T) {
 	m := readyOnboarding(t, 140, 50)
 	syncs := stubCatalogSyncs(t)
-	o := m.onboard
 	if srcs, _ := m.v.Sources(context.Background()); len(srcs) != 0 {
 		t.Fatalf("a fresh vault has sources %+v", srcs)
 	}
-	pressDrive(m, "C")
-	if o.pendingCurated() != "wechat:wxid_first_1111" {
-		t.Fatalf("pending curated ref %q", o.pendingCurated())
+	_, cmd := m.Update(key("C"))
+	if m.pendingCurated != "wechat:wxid_first_1111" {
+		t.Fatalf("pending curated ref %q", m.pendingCurated)
 	}
-	if m.onboard != nil || m.active != scrScope {
+	drive(m, cmd)
+	if m.pendingCurated != "" {
+		t.Fatalf("the sync made the source, yet %q is still pending", m.pendingCurated)
+	}
+	if m.onboard != nil || m.active != scrCurate {
 		t.Fatalf("C: onboard %v screen %d", m.onboard, m.active)
 	}
 	if len(*syncs) != 1 || !(*syncs)[0].Catalog || (*syncs)[0].Account != "wxid_first_1111" || (*syncs)[0].Platform != "wechat" {
@@ -465,9 +468,6 @@ func TestOnboardCuratedPendingSource(t *testing.T) {
 	}
 	if sc := sourceScope(t, m.v, "wechat:wxid_first_1111"); !isCurated(sc) {
 		t.Fatalf("the source the catalog sync made is not curated: %+v", sc)
-	}
-	if (*onboarding)(nil).pendingCurated() != "" {
-		t.Fatal("no onboarding has a pending ref")
 	}
 }
 
@@ -479,14 +479,13 @@ func TestOnboardCuratedExistingSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := m.onboard
 	_, cmd := m.Update(key("C"))
 	if !strings.Contains(m.status, "curated mode for wxid_first_1111") || m.statusErr {
 		t.Fatalf("status %q", m.status)
 	}
 	drive(m, cmd)
-	if o.pendingCurated() != "" {
-		t.Fatalf("a source the vault has is pending: %q", o.pendingCurated())
+	if m.pendingCurated != "" {
+		t.Fatalf("a source the vault has is pending: %q", m.pendingCurated)
 	}
 	if sc := sourceScope(t, m.v, src.Ref()); !isCurated(sc) {
 		t.Fatalf("not curated: %+v", sc)
@@ -540,7 +539,7 @@ func TestOnboardNextStepsByMouse(t *testing.T) {
 			x, y := screenAt(t, m, "choose which chats to archive")
 			_, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 			drive(m, cmd)
-			if m.onboard != nil || m.active != scrScope || len(*syncs) != 1 || !(*syncs)[0].Catalog {
+			if m.onboard != nil || m.active != scrCurate || len(*syncs) != 1 || !(*syncs)[0].Catalog {
 				t.Fatalf("click C: onboard %v screen %d syncs %+v", m.onboard, m.active, *syncs)
 			}
 			if sc := sourceScope(t, m.v, "wechat:wxid_first_1111"); !isCurated(sc) {
@@ -553,7 +552,7 @@ func TestOnboardNextStepsByMouse(t *testing.T) {
 			x, y := screenAt(t, m, "one-to-one chats are in")
 			_, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 			drive(m, cmd)
-			if m.active != scrScope || len(*syncs) != 1 || !(*syncs)[0].Catalog {
+			if m.active != scrCurate || len(*syncs) != 1 || !(*syncs)[0].Catalog {
 				t.Fatalf("click the C note: screen %d syncs %+v", m.active, *syncs)
 			}
 		})
@@ -572,7 +571,7 @@ func TestOnboardNextStepsByMouse(t *testing.T) {
 			syncs := stubSyncs(t)
 			x, y := screenAt(t, m, "open the workspace")
 			click(m, x, y)
-			if m.onboard != nil || m.active != scrChats || len(*syncs) != 0 {
+			if m.onboard != nil || m.active != scrCurate || len(*syncs) != 0 {
 				t.Fatalf("click enter: onboard %v screen %d syncs %+v", m.onboard, m.active, *syncs)
 			}
 		})

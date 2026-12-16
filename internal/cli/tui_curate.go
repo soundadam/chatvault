@@ -718,3 +718,62 @@ func (s *curateScreen) save(m *uiModel, c *vault.ScopeChat, p vault.Pref, done s
 	}
 	return s.load(m, nil, false)
 }
+
+// scopeNote is what a change did and means for the next sync: messages kept
+// of chats now out of scope, a backfill to come.
+func scopeNote(l loc, ctx context.Context, v *vault.Vault, src vault.Source, did string, ids []string) (string, error) {
+	chats, err := v.ScopeChats(ctx, src.ID)
+	if err != nil {
+		return "", err
+	}
+	in := map[string]bool{}
+	for _, id := range ids {
+		in[id] = true
+	}
+	kept := 0
+	for i := range chats {
+		if chats[i].Kept() && (ids == nil || in[chats[i].Chat.Chat]) {
+			kept += chats[i].Count
+		}
+	}
+	if kept > 0 {
+		did += l.Tn(kept, "; the vault keeps the %d message it has of them (append-only)",
+			"; the vault keeps the %d messages it has of them (append-only)", kept)
+	}
+	if n, err := v.PendingBackfill(ctx, src.ID); err != nil {
+		return "", err
+	} else if n > 0 {
+		did += l.Tn(n, "; the next sync reads the account again to backfill %d chat",
+			"; the next sync reads the account again to backfill %d chats", n)
+	}
+	return did, nil
+}
+
+// syncCatalog stores the contacts and chat list of the account shown (or of
+
+// scopeModeName is a scope mode as the screen names it.
+func scopeModeName(l loc, mode string) string {
+	switch mode {
+	case vault.ScopeAll:
+		return l.T("all")
+	case vault.ScopeSelected:
+		return l.T("selected")
+	}
+	return mode
+}
+
+// scopeStateName is a chat's scope column, as scopeState, in the screen's
+// language.
+func scopeStateName(l loc, state string) string {
+	switch state {
+	case "backfill":
+		return l.T("backfill")
+	case "in":
+		return l.T("in")
+	case "out·kept":
+		return l.T("out·kept")
+	case "out":
+		return l.T("out")
+	}
+	return state
+}

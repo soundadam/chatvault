@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
+	"github.com/soundadam/chatvault/internal/export"
 )
 
 // screen is one tab of the workspace. The shell draws the navigation bar
@@ -83,12 +84,29 @@ func (chatsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	case modeEdit:
 		return m.updateEdit(k)
 	case modeChat:
+		if k.String() == "E" && m.chat != nil {
+			return m.exportReader()
+		}
 		return m.updateChat(k)
 	}
 	if m.view.focus {
 		return m.filterKey(k)
 	}
+	if k.String() == "E" {
+		picked, filtered, n := m.chatsExportTargets()
+		return m.openExport(exportDrawerOpen{Title: m.loc.T("Chats"), Picked: picked, Filtered: filtered, CuratedCount: n})
+	}
 	return m.updateList(k)
+}
+
+// exportReader is the reader's E: the drawer locked to the chat shown, the
+// month shown preselected.
+func (m *uiModel) exportReader() tea.Cmd {
+	req := exportDrawerOpen{Title: m.chat.Name(), FixedChat: &export.ChatRef{SourceID: m.chat.SourceID, Chat: m.chat.Chat}}
+	if len(m.months) > 0 {
+		req.DefaultMonth = m.months[m.month].Month.Format("2006-01")
+	}
+	return m.openExport(req)
 }
 
 func (chatsScreen) help(m *uiModel) []tui.Hint {
@@ -106,19 +124,21 @@ func (chatsScreen) help(m *uiModel) []tui.Hint {
 		}
 		return []tui.Hint{{Text: l.T("↑↓ scroll"), Rank: scroll}, {Text: l.T("[ ] month"), Rank: 4}, {Text: l.T("tab media"), Rank: tab},
 			{Text: l.T("enter open"), Rank: open}, {Text: l.T("O reveal"), Rank: reveal}, {Text: l.T("o export"), Rank: 6},
+			readerCopyHint(l), {Text: l.T("E export"), Rank: 6},
 			{Text: l.T("M rescan media"), Rank: 7}, {Text: l.T("esc back"), Rank: 0}}
 	}
 	if m.view.focus {
 		return m.view.help(l)
 	}
-	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open"), Rank: 0}, {Text: l.T("o files"), Rank: 3},
+	hs := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open"), Rank: 0}, {Text: l.T("o files"), Rank: 3},
 		{Text: l.T("/ filter"), Rank: 4}, {Text: l.T("F kinds"), Rank: 4}, {Text: l.T("a alias"), Rank: 5}, {Text: l.T("f folder"), Rank: 6}, {Text: l.T("h hide"), Rank: 7},
-		{Text: l.T("H hidden"), Rank: 8}, {Text: m.acct.syncHint(l), Rank: 2}, {Text: l.T("M media rescan"), Rank: 9}, {Text: m.quitHint(), Rank: 0}}
+		{Text: l.T("H hidden"), Rank: 8}, {Text: m.acct.syncHint(l), Rank: 2}, {Text: l.T("M media rescan"), Rank: 9}, {Text: m.quitHint(), Rank: 0}, {Text: l.T("E export"), Rank: 3}}
+	return append(hs, chatsCurateHints(l)...)
 }
 
 func (chatsScreen) guide(l loc) tui.Section {
 	fg := filterGuide(l)
-	return tui.Section{Title: l.T("Chats"), Keys: []tui.Key{
+	return tui.Section{Title: l.T("Chats"), Keys: append([]tui.Key{
 		{Keys: "↑↓ j k", What: l.T("move in the list, scroll in the reader")},
 		{Keys: "enter / tab", What: l.T("open the chat (focus the reader)")},
 		{Keys: "esc", What: l.T("back to the list (clears a selected attachment first)")},
@@ -130,7 +150,8 @@ func (chatsScreen) guide(l loc) tui.Section {
 		{Keys: "[ ]", What: l.T("previous / next month")},
 		{Keys: "tab shift+tab", What: l.T("in the reader: step through attachments")},
 		{Keys: "enter / O", What: l.T("open the attachment / reveal it in Finder")},
-	}}
+		{Keys: "E", What: l.T("export: the ticked or listed chats; in the reader, this chat")},
+	}, chatsCurateGuide(l)...)}
 }
 
 // joinPanes puts two panels of the same height side by side.

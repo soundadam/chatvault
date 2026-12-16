@@ -75,7 +75,7 @@ func drive(m *uiModel, cmd tea.Cmd) {
 			drive(m, c)
 		}
 	case storageLoadedMsg, storageCleanedMsg, sourcesLoadedMsg, onboardPlatformsMsg, setupFinishedMsg,
-		tuiCacheClearedMsg, syncEventMsg, syncDoneMsg, loadedMsg, monthMsg, scopeLoadedMsg:
+		tuiCacheClearedMsg, syncEventMsg, syncDoneMsg, loadedMsg, monthMsg, curateLoadedMsg, curatePreviewMsg:
 		_, next := m.Update(msg)
 		drive(m, next)
 	}

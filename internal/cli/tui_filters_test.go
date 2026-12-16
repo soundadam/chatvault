@@ -17,7 +17,7 @@ func chatsModel(t *testing.T, v *vault.Vault, w, h int) *uiModel {
 	t.Helper()
 	m := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, v)
 	resize(m, w, h)
-	press(m, "1")
+	press(m, "2")
 	return m
 }
 
@@ -234,7 +234,7 @@ func TestUIContactsScopePills(t *testing.T) {
 	// The next session opens with group-only speakers left out.
 	m2 := newUIModel(context.Background(), &App{Identity: appkit.App{Name: "chatvault", Version: "dev"}}, m.v)
 	resize(m2, 120, 30)
-	press(m2, "2")
+	press(m2, "3")
 	s2 := m2.screens[scrContacts].(*contactsScreen)
 	if len(s2.shown) != 3 || !s2.kf.off["member"] {
 		t.Fatalf("saved scope not applied: %d %+v", len(s2.shown), s2.kf.off)

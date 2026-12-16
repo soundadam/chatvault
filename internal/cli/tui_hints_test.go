@@ -228,8 +228,8 @@ func TestUIHintsTogglePreservesPlace(t *testing.T) {
 	}
 	press(m, "esc")
 
-	// Contacts, Scope and Sources keep their cursors.
-	press(m, "2")
+	// Contacts, Curate and Sources keep their cursors.
+	press(m, "3")
 	c := m.screens[scrContacts].(*contactsScreen)
 	press(m, "j")
 	cc := c.cursor
@@ -237,13 +237,13 @@ func TestUIHintsTogglePreservesPlace(t *testing.T) {
 	if m.active != scrContacts || c.cursor != cc {
 		t.Fatalf("I on contacts: active %d, cursor %d→%d", m.active, cc, c.cursor)
 	}
-	press(m, "5")
-	s := scopeScr(m)
+	press(m, "1")
+	s := m.curate()
 	press(m, "j")
 	sc, off := s.cursor, s.off(m)
 	press(m, "I")
-	if m.active != scrScope || s.cursor != sc || s.off(m) != off {
-		t.Fatalf("I on scope: active %d, cursor %d→%d, off %d→%d", m.active, sc, s.cursor, off, s.off(m))
+	if m.active != scrCurate || s.cursor != sc || s.off(m) != off {
+		t.Fatalf("I on curate: active %d, cursor %d→%d, off %d→%d", m.active, sc, s.cursor, off, s.off(m))
 	}
 	for _, scr := range []string{"1", "2", "3", "4", "5", "6", "7"} {
 		show(m, scr)
@@ -252,46 +252,6 @@ func TestUIHintsTogglePreservesPlace(t *testing.T) {
 		if m.active != active || m.guide {
 			t.Fatalf("I on screen %s: active %d→%d, guide %v", scr, active, m.active, m.guide)
 		}
-	}
-}
-
-// TestUIHintsScopeMouse clicks a scope row in both modes: the quiet header
-// is a line shorter, and the click lands on the row drawn there.
-func TestUIHintsScopeMouse(t *testing.T) {
-	m := testModel(t)
-	resize(m, 120, 24)
-	press(m, "5")
-	s := scopeScr(m)
-	for _, detailed := range []bool{false, true} {
-		m.detailed = detailed
-		s.cursor = 0
-		head := s.headerLines(m)
-		if want := map[bool]int{false: 2, true: 3}[detailed]; head != want {
-			t.Fatalf("detailed %v: header %d lines, want %d", detailed, head, want)
-		}
-		y := tui.NavHeight + 1 + head + 1 // the second row
-		lines := strings.Split(plain(m), "\n")
-		if !strings.Contains(lines[y], "bob") {
-			t.Fatalf("detailed %v: line %d is %q, not bob's row:\n%s", detailed, y, lines[y], plain(m))
-		}
-		click(m, 5, y)
-		if s.cursor != 1 || s.selected().Chat.Chat != "bob" {
-			t.Fatalf("detailed %v: click on bob's row selected %d", detailed, s.cursor)
-		}
-		if s.rows(m) != tui.InnerRows(m.bodyHeight())-head {
-			t.Fatalf("detailed %v: rows %d", detailed, s.rows(m))
-		}
-	}
-	// A note (here: nothing included) keeps the third line in quiet too.
-	m.detailed = false
-	press(m, "m")
-	if s.mode() != vault.ScopeSelected || s.headerLines(m) != 3 || !strings.Contains(plain(m), "nothing included: no messages sync") {
-		t.Fatalf("quiet scope with nothing included: header %d\n%s", s.headerLines(m), plain(m))
-	}
-	s.cursor = 0
-	click(m, 5, tui.NavHeight+1+3+1)
-	if s.cursor != 1 {
-		t.Fatalf("click under a note selected %d", s.cursor)
 	}
 }
 
@@ -332,9 +292,9 @@ func TestUIHintsEveryScreen(t *testing.T) {
 		scr        string
 		keep, hide []string
 	}{
-		{"2", []string{"alias"}, []string{"none: press a"}},
-		{"4", []string{"Type to search messages and filenames."}, nil},
-		{"5", []string{"mode all", "2 known · 2 in scope · 0 marked"}, []string{"m switches"}},
+		{"1", []string{"space pick", "i include"}, []string{"◆ curated by hand", "a alias · f folder"}},
+		{"3", []string{"alias"}, []string{"none: press a"}},
+		{"5", []string{"Type to search messages and filenames."}, nil},
 		{"6", []string{"× Compatibility", "an unusually long detail that has to wrap"}, []string{"K re-run setup"}},
 		{"7", []string{"protected · never deleted", "Vault overview"}, []string{"Append-only plaintext SQLite vault", "s sync now · M rescan media"}},
 	} {
@@ -445,7 +405,7 @@ func TestUIHintsQuietForms(t *testing.T) {
 	// Media: a stored attachment has no key line when quiet; one not
 	// stored keeps its warning; no match is one short line.
 	seedMedia(t, m.v)
-	show(m, "3")
+	show(m, "4")
 	s := m.screens[scrMedia].(*mediaScreen)
 	if len(s.items) == 0 {
 		t.Fatal("no media")
@@ -484,7 +444,7 @@ func TestUIHintsQuietForms(t *testing.T) {
 	// Search: an empty preview is a bare frame when quiet; no match is
 	// one short line.
 	const preview = "The selected message's day shows here"
-	show(m, "4")
+	show(m, "5")
 	if got := folded(plain(m)); strings.Contains(got, preview) || !strings.Contains(got, "Type to search messages and filenames.") {
 		t.Fatalf("quiet empty search:\n%s", plain(m))
 	}
@@ -496,7 +456,7 @@ func TestUIHintsQuietForms(t *testing.T) {
 	fastSearch(t)
 	press(m, "/")
 	if !m.typing() {
-		press(m, "4")
+		press(m, "5")
 	}
 	typeIn(m, "zzzqqq")
 	press(m, "esc")
