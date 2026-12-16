@@ -122,22 +122,22 @@ func (chatsScreen) help(m *uiModel) []tui.Hint {
 		return []tui.Hint{{Text: l.T("enter keep"), Rank: 0}, {Text: l.T("esc clear"), Rank: 0}, {Text: l.T("words AND"), Rank: 1}}
 	case modeChat:
 		// With an attachment selected, its keys matter more.
-		scroll, tab, open, reveal := 1, 2, 3, 5
+		tab, open, reveal := 1, 2, 3
 		if m.selecting() {
-			scroll, tab, open, reveal = 4, 3, 1, 2
+			tab, open, reveal = 1, 0, 1
 		}
-		return []tui.Hint{{Text: l.T("↑↓ scroll"), Rank: scroll}, {Text: l.T("[ ] month"), Rank: 4}, {Text: l.T("tab media"), Rank: tab},
-			{Text: l.T("enter open"), Rank: open}, {Text: l.T("O reveal"), Rank: reveal}, {Text: l.T("o export"), Rank: 6},
-			readerCopyHint(l), {Text: l.T("E export"), Rank: 6},
-			{Text: l.T("M rescan media"), Rank: 7}, {Text: l.T("esc back"), Rank: 0}}
+		return []tui.Hint{{Text: l.T("esc back"), Rank: 0}, {Text: l.T("enter open"), Rank: open}, {Text: l.T("[ ] month"), Rank: 0},
+			readerCopyHint(l), {Text: l.T("E export"), Rank: 0}, {Text: l.T("tab media"), Rank: tab},
+			{Text: l.T("O reveal"), Rank: reveal}, {Text: l.T("o export"), Rank: 4}, {Text: l.T("M rescan media"), Rank: 5}}
 	}
 	if m.view.focus {
 		return m.view.help(l)
 	}
-	hs := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open"), Rank: 0}, {Text: l.T("o files"), Rank: 3},
-		{Text: l.T("/ filter"), Rank: 4}, {Text: l.T("F kinds"), Rank: 4}, {Text: l.T("a alias"), Rank: 5}, {Text: l.T("f folder"), Rank: 6}, {Text: l.T("h hide"), Rank: 7},
-		{Text: l.T("H hidden"), Rank: 8}, {Text: m.acct.syncHint(l), Rank: 2}, {Text: l.T("M media rescan"), Rank: 9}, {Text: m.quitHint(), Rank: 0}, {Text: l.T("E export"), Rank: 3}}
-	return append(hs, chatsCurateHints(l)...)
+	hs := []tui.Hint{{Text: l.T("enter open"), Rank: 0}, {Text: l.T("/ filter"), Rank: 0}, {Text: l.T("E export"), Rank: 0},
+		{Text: m.acct.syncHint(l), Rank: 0}, {Text: l.T("F kinds"), Rank: 2}, {Text: l.T("o files"), Rank: 3},
+		{Text: l.T("a alias"), Rank: 4}, {Text: l.T("f folder"), Rank: 5}, {Text: l.T("h hide"), Rank: 6},
+		{Text: l.T("H hidden"), Rank: 7}, {Text: l.T("M media rescan"), Rank: 9}}
+	return append(append(hs, chatsCurateHints(l)...), tui.Hint{Text: m.quitHint(), Rank: 0})
 }
 
 func (chatsScreen) guide(l loc) tui.Section {

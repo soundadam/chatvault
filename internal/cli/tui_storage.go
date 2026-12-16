@@ -634,7 +634,12 @@ func (s *storageScreen) overviewLines(m *uiModel, w int) []string {
 		if r.Finished > 0 {
 			took = (time.Duration(r.Finished-r.Started) * time.Second).String()
 		}
-		lines = append(lines, " "+time.Unix(r.Started, 0).Format("01-02 15:04")+"  "+
+		// On a vault of several accounts, each run names its account.
+		who := ""
+		if m.acct.multi() {
+			who = sourceLabel(m.acct.sources, r.SourceID) + " · "
+		}
+		lines = append(lines, " "+time.Unix(r.Started, 0).Format("01-02 15:04")+"  "+who+
 			l.Tf("+%d new · %d revised", r.Added, r.Revised)+" · "+muted.Render(took))
 	}
 	if !m.detailed { // the footer and the guide name these keys
@@ -677,20 +682,20 @@ func (s *storageScreen) view(m *uiModel, w, h int) string {
 func (s *storageScreen) help(m *uiModel) []tui.Hint {
 	l := m.loc
 	if s.detail && !storageSplit(m).wide {
-		return []tui.Hint{{Text: l.T("↑↓ scroll"), Rank: 0}, {Text: l.T("esc back"), Rank: 0}, {Text: l.T("d clean"), Rank: 1}}
+		return []tui.Hint{{Text: l.T("esc back"), Rank: 0}, {Text: l.T("d clean"), Rank: 1}}
 	}
-	h := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}}
+	var h []tui.Hint
 	if !storageSplit(m).wide {
 		h = append(h, tui.Hint{Text: l.T("enter details"), Rank: 0})
 	}
 	if e := s.selected(); e != nil && !e.Protected && e.Cleanable && !entryEmpty(*e) {
 		h = append(h, tui.Hint{Text: l.T("d clean"), Rank: 0})
 	}
-	h = append(h, tui.Hint{Text: l.T("X clean safe"), Rank: 1})
+	h = append(h, tui.Hint{Text: l.T("X clean safe"), Rank: 0}, tui.Hint{Text: m.acct.syncHint(l), Rank: 0})
 	if s.d != nil && len(s.d.exports) > 0 {
 		h = append(h, tui.Hint{Text: l.T("e export"), Rank: 2})
 	}
-	return append(h, tui.Hint{Text: m.acct.syncHint(l), Rank: 2}, tui.Hint{Text: l.T("r refresh"), Rank: 3}, tui.Hint{Text: m.quitHint(), Rank: 0})
+	return append(h, tui.Hint{Text: l.T("r refresh"), Rank: 3}, tui.Hint{Text: m.quitHint(), Rank: 0})
 }
 
 func (s *storageScreen) guide(l loc) tui.Section {

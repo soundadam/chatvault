@@ -73,8 +73,8 @@ func TestUIHintsToggleSavesAndToasts(t *testing.T) {
 	if _, has := uiHintsPref(t, m); has {
 		t.Fatal("ui.hints saved before I")
 	}
-	if got := plain(m); !strings.Contains(got, "I details") || strings.Contains(got, "I quiet") {
-		t.Fatalf("quiet footer:\n%s", got)
+	if got := footerLine(m); strings.Contains(got, "I details") || strings.Contains(got, "I quiet") {
+		t.Fatalf("quiet footer names I:\n%s", got)
 	}
 
 	press(m, "I")
@@ -114,7 +114,7 @@ func TestUIHintsToggleSavesAndToasts(t *testing.T) {
 	if m.detailed || m.status != "已切至简洁视图 · 按 I 显示说明" {
 		t.Fatalf("zh I: detailed %v, status %q", m.detailed, m.status)
 	}
-	if got := plain(m); !strings.Contains(got, "I 说明") {
+	if got := footerLine(m); strings.Contains(got, "I 说明") || strings.Contains(got, "I 简洁") || !strings.Contains(got, "? 按键") {
 		t.Fatalf("zh quiet footer:\n%s", got)
 	}
 	press(m, "I")
@@ -151,10 +151,16 @@ func TestUIHintsQuietFooterKeepsRankZero(t *testing.T) {
 		lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 		return lines[len(lines)-1]
 	}
-	for _, want := range []string{"? keys", "I details"} {
-		if !strings.Contains(footer(quiet), want) {
-			t.Errorf("quiet footer lacks %q: %q", want, footer(quiet))
+	if !strings.Contains(footer(quiet), "? keys") {
+		t.Errorf("quiet footer lacks %q: %q", "? keys", footer(quiet))
+	}
+	for _, no := range []string{"I details", "I quiet", "L 中文"} {
+		if strings.Contains(footer(quiet), no) {
+			t.Errorf("quiet footer shows %q: %q", no, footer(quiet))
 		}
+	}
+	if !strings.Contains(footer(detailed), "I quiet") || strings.Contains(footer(detailed), "L 中文") {
+		t.Errorf("detailed footer: %q", footer(detailed))
 	}
 	for _, no := range []string{"A account"} {
 		if strings.Contains(footer(quiet), no) {
@@ -190,7 +196,7 @@ func TestUIHintsKeyInGuideAndOnboarding(t *testing.T) {
 	}
 	const keys = "r recheck · d try the demo · esc skip to the workspace · q quit"
 	got = folded(plain(o))
-	if strings.Contains(got, keys) || !strings.Contains(got, "I details") {
+	if strings.Contains(got, keys) || footerLine(o) != "enter set up · d demo · esc skip · ? keys · q quit" {
 		t.Fatalf("quiet onboarding:\n%s", plain(o))
 	}
 	// Quiet onboarding keeps the checks and the walkthrough.
@@ -278,9 +284,16 @@ func TestUIHintsEveryScreen(t *testing.T) {
 			if n, d := len(strings.Fields(quiet)), len(strings.Fields(detailed)); n > d {
 				t.Errorf("%s screen %d: quiet has %d words, detailed %d", lang, i+1, n, d)
 			}
-			chip := map[string][2]string{"en": {"I details", "I quiet"}, "zh": {"I 说明", "I 简洁"}}[lang]
-			if !strings.Contains(quiet, chip[0]) || !strings.Contains(detailed, chip[1]) {
-				t.Errorf("%s screen %d lacks the I chip", lang, i+1)
+			// I shows in the footer only to turn details off; L only at the
+			// top right.
+			chip := map[string][2]string{"en": {"I quiet", "L 中文"}, "zh": {"I 简洁", "L English"}}[lang]
+			if strings.Contains(quiet, chip[0]) || !strings.Contains(detailed, chip[0]) {
+				t.Errorf("%s screen %d: I quiet shows in the wrong mode", lang, i+1)
+			}
+			for _, page := range []string{quiet, detailed} {
+				if n := strings.Count(page, chip[1]); n != 1 {
+					t.Errorf("%s screen %d shows the L chip %d times", lang, i+1, n)
+				}
 			}
 		}
 	}
@@ -313,6 +326,70 @@ func TestUIHintsEveryScreen(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Fatalf("last screen:\n%s", plain(m))
+	}
+}
+
+// footerLine is the bottom line of m's screen.
+func footerLine(m *uiModel) string {
+	lines := strings.Split(strings.TrimRight(plain(m), "\n"), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// TestUIFooterDeclutter pins the quiet footers of screens 2-7 and the
+// reader: a few action keys, ? for the rest, and none of the keys the
+// screen shows on its own (↑↓, the screen numbers, L, I).
+func TestUIFooterDeclutter(t *testing.T) {
+	stubPlatforms(t, fixturePlatforms())
+	m := testModel(t)
+	seedMedia(t, m.v)
+	m.Update(m.load()())
+	resize(m, 160, 40)
+	for _, c := range []struct{ scr, want string }{
+		{"2", "enter open · / filter · E export · s sync · ? keys · q quit"},
+		{"3", "a alias · / search · space pick · ? keys · q quit"},
+		{"4", "enter open · f status · t kind · ? keys · q quit"},
+		{"5", "enter open · / edit · c kind · ? keys · q quit"},
+		{"6", "s sync this · C chat list · ? keys · q quit"},
+		{"7", "X clean safe · s sync · ? keys · q quit"},
+	} {
+		show(m, c.scr)
+		if got := footerLine(m); got != c.want {
+			t.Errorf("screen %s footer %q, want %q", c.scr, got, c.want)
+		}
+	}
+	show(m, "2")
+	press(m, "enter")
+	if got, want := footerLine(m), "esc back · [ ] month · y copy · E export · ? keys"; got != want {
+		t.Errorf("reader footer %q, want %q", got, want)
+	}
+	press(m, "esc")
+
+	for _, lang := range []string{"en", "zh"} {
+		if m.loc.code() != lang {
+			press(m, "L")
+		}
+		for _, scr := range []string{"2", "3", "4", "5", "6", "7"} {
+			show(m, scr)
+			for _, detailed := range []bool{false, true} {
+				m.detailed = detailed
+				got := footerLine(m)
+				for _, no := range []string{"↑↓", "1-7", "L 中文", "L English", "I details", "I 说明"} {
+					if strings.Contains(got, no) {
+						t.Errorf("%s screen %s (detailed %v) footer shows %q: %q", lang, scr, detailed, no, got)
+					}
+				}
+			}
+			m.detailed = false
+		}
+	}
+
+	// Too narrow for the chip at the top right: the footer names L instead,
+	// still once.
+	press(m, "L") // back to English, whose tabs need more room
+	resize(m, 100, 30)
+	show(m, "2")
+	if got := plain(m); strings.Count(got, "L 中文") != 1 || !strings.Contains(footerLine(m), "L 中文") {
+		t.Errorf("narrow screen shows L %d times, footer %q", strings.Count(got, "L 中文"), footerLine(m))
 	}
 }
 

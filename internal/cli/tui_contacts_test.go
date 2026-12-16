@@ -300,7 +300,7 @@ func TestContactsColdArchiveToggle(t *testing.T) {
 	}
 	settle(m, s.open(m))
 	// The curated view leaves the cold chat out and says so.
-	if got := plain(m); strings.Contains(got, "BobNick") || !strings.Contains(got, "V curated") {
+	if got := plain(m); strings.Contains(got, "BobNick") || !strings.Contains(got, "V paused") {
 		t.Fatalf("curated contacts:\n%s", got)
 	}
 	press(m, "V")
@@ -314,17 +314,17 @@ func TestContactsColdArchiveToggle(t *testing.T) {
 	if strings.Contains(rowOf(m, "AliceR"), "◌") {
 		t.Fatal("active row marked cold")
 	}
-	if !strings.Contains(plain(m), "V +cold") {
-		t.Fatalf("status line lacks V +cold:\n%s", plain(m))
+	if !strings.Contains(plain(m), "V hide paused") {
+		t.Fatalf("status line lacks V hide paused:\n%s", plain(m))
 	}
 	selectContact(t, m, s, "wxid_bob")
 	settle(m, s.loadDetail(m))
-	if got := folded(plain(m)); !strings.Contains(got, "curation ◌ cold archive: history kept") {
+	if got := folded(plain(m)); !strings.Contains(got, "curation ○ paused: history kept") {
 		t.Fatalf("cold card:\n%s", plain(m))
 	}
 	selectContact(t, m, s, "wxid_alice")
 	settle(m, s.loadDetail(m))
-	if got := folded(plain(m)); !strings.Contains(got, "curation ● active (x excludes)") {
+	if got := folded(plain(m)); !strings.Contains(got, "curation ● syncing (x pauses)") {
 		t.Fatalf("active card:\n%s", plain(m))
 	}
 	selectContact(t, m, s, "wxid_lurker")
@@ -333,7 +333,7 @@ func TestContactsColdArchiveToggle(t *testing.T) {
 		t.Fatalf("group-only card:\n%s", plain(m))
 	}
 	// The guide and help name the toggle.
-	if g := sectionText(s.guide(m.loc)); !strings.Contains(g, "V: the active curated set, or also the cold archive") {
+	if g := sectionText(s.guide(m.loc)); !strings.Contains(g, "V: the chats being synced, or also paused chats") {
 		t.Fatalf("guide lacks V: %s", g)
 	}
 	checkFits(t, m)
@@ -415,7 +415,7 @@ func TestContactsCurate(t *testing.T) {
 	}
 	selectContact(t, m, s, "wxid_alice")
 	settle(m, s.loadDetail(m))
-	if got := folded(plain(m)); !strings.Contains(got, "◆ active, included by hand") {
+	if got := folded(plain(m)); !strings.Contains(got, "◆ syncing, picked by hand") {
 		t.Fatalf("included card:\n%s", plain(m))
 	}
 	press(m, "c")

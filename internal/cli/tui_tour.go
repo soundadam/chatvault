@@ -39,9 +39,9 @@ var tourStops = []tourStop{
 		func(l loc) string { return l.T("Curate: what sync stores, the TUI shows and MCP reads") },
 		func(l loc, d bool) string {
 			if d {
-				return l.T("The old office group is in the cold archive: sync no longer stores it, the TUI and MCP leave it out, and its history stays. x archives, i includes, space picks several, E exports.")
+				return l.T("The old office group is paused: sync no longer stores it, the TUI and MCP leave it out, and its history stays. x pauses, i turns it back on, space picks several, E exports.")
 			}
-			return l.T("Choose the chats sync stores, the TUI shows and MCP reads: every chat, or only the curated set (P). Archiving a chat keeps what is already in the vault.")
+			return l.T("Choose the chats sync stores, the TUI shows and MCP reads: every chat, or only the curated set (P). Pausing a chat keeps what is already in the vault.")
 		},
 		func(m *uiModel) tea.Cmd {
 			// Curation is per account: in the demo, show the WeChat one,
@@ -75,7 +75,7 @@ var tourStops = []tourStop{
 		func(l loc) string { return l.T("Contacts: people and groups, with their earlier names") },
 		func(l loc, d bool) string {
 			if d {
-				return l.T("Lin Xia shows her earlier names (Xia, then Summer). She is also on QQ: the note says it is the same person. Add aliases, tags and notes here; space picks, i and x curate their chats, V shows the cold archive.")
+				return l.T("Lin Xia shows her earlier names (Xia, then Summer). She is also on QQ: the note says it is the same person. Add aliases, tags and notes here; space picks, i and x curate their chats, V shows paused chats.")
 			}
 			return l.T("Everyone you have chatted with, their earlier names, and the groups you share. Add aliases, tags and notes; / searches all of them, space picks, i and x curate their chats.")
 		}, nil},

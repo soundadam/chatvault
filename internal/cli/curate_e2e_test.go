@@ -420,10 +420,10 @@ func TestCurateE2E(t *testing.T) {
 			t.Fatalf("curated Chats: %s", shown)
 		}
 		e2eKeys(m, "V")
-		if !m.view.showCold || !strings.Contains(shownChats(m), "wxid_bob") || !strings.Contains(m.status, "including cold archive") {
+		if !m.view.showCold || !strings.Contains(shownChats(m), "wxid_bob") || !strings.Contains(m.status, "including paused") {
 			t.Fatalf("V: showCold %v, chats %s, status %q", m.view.showCold, shownChats(m), m.status)
 		}
-		if !strings.Contains(panelTitle(m), "+cold") {
+		if !strings.Contains(panelTitle(m), "+paused") {
 			t.Errorf("V: panel title %q", panelTitle(m))
 		}
 		e2eKeys(m, "V")
@@ -445,7 +445,7 @@ func TestCurateE2E(t *testing.T) {
 			t.Fatalf("curated Contacts: %s", got)
 		}
 		e2eKeys(m, "V")
-		if got := names(); !cs.showCold || !strings.Contains(got, "wxid_bob") || !strings.Contains(plain(m), "V +cold") {
+		if got := names(); !cs.showCold || !strings.Contains(got, "wxid_bob") || !strings.Contains(plain(m), "V hide paused") {
 			t.Fatalf("V: showCold %v, contacts %s\n%s", cs.showCold, got, plain(m))
 		}
 		e2eKeys(m, "V")

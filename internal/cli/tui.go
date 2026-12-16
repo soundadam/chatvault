@@ -401,9 +401,20 @@ func (m *uiModel) nav() (string, []tui.Hit) {
 	return tui.NavWith(m.theme, bar, tabs, m.active, w)
 }
 
-// langChip is the language chip and hint: the other language, named in its
-// own script so a user who cannot read this one still finds it.
+// langChip is the language chip at the top right: the other language,
+// named in its own script so a user who cannot read this one still finds
+// it.
 func (m *uiModel) langChip() string { return "L " + m.loc.other().native() }
+
+// hasHit reports whether the bar drew the extra tab (as tui.HitLang).
+func hasHit(hits []tui.Hit, tab int) bool {
+	for _, h := range hits {
+		if h.Tab == tab {
+			return true
+		}
+	}
+	return false
+}
 
 // quitHint is the key help for q: in a demo opened from onboarding, q
 // leaves the demo instead of quitting.
@@ -421,7 +432,7 @@ func (m *uiModel) View() tea.View {
 		out = m.onboardView(w)
 	} else {
 		s := m.screens[m.active]
-		nav, _ := m.nav()
+		nav, hits := m.nav()
 		var help []tui.Hint
 		switch {
 		case m.xd.active():
@@ -429,15 +440,27 @@ func (m *uiModel) View() tea.View {
 		case m.typing():
 			help = s.help(m)
 		case !m.detailed:
-			// Quiet: the screen's first keys, then how to learn the rest
-			// (the panel titles still name the account A shows).
-			help = append(quietHelp(s.help(m)), tui.Hint{Text: m.loc.T("? keys"), Rank: 0},
-				tui.Hint{Text: m.hintsChip(), Rank: 0}, tui.Hint{Text: m.langChip(), Rank: 1})
+			// Quiet: the screen's action keys and ? for the rest (the panel
+			// titles still name the account A shows; L is the chip at the
+			// top right).
+			help = m.chromeHints(quietHelp(s.help(m)))
 		default:
-			help = append(s.help(m), tui.Hint{Text: m.loc.T("? keys"), Rank: 1}, tui.Hint{Text: m.hintsChip(), Rank: 1},
-				tui.Hint{Text: m.langChip(), Rank: 1}, tui.Hint{Text: m.loc.Tf("1-%d screens", len(m.screens)), Rank: 6})
-			// A picks what the lists show and what s syncs, so every screen names it.
-			help = append(help, m.acct.hint(m.loc)...)
+			help = m.chromeHints(s.help(m))
+			// A picks what the lists show and what s syncs, so every screen
+			// names it, ahead of the screen's own rank-2 keys.
+			for _, h := range m.acct.hint(m.loc) {
+				h.Rank = min(h.Rank, 1)
+				help = append(help, h)
+			}
+		}
+		if !m.xd.active() && !m.typing() && !hasHit(hits, tui.HitLang) {
+			// The bar had no room for the L chip: the footer names L instead,
+			// after the A hint when details are on.
+			rank := 1
+			if m.detailed {
+				rank = 2
+			}
+			help = append(help, tui.Hint{Text: m.langChip(), Rank: rank})
 		}
 		out = nav + "\n"
 		if t := m.tourView(w); t != "" {

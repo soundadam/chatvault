@@ -637,18 +637,22 @@ func (m *uiModel) onboardView(w int) string {
 		body = tui.Panel{Title: title, Lines: lines[o.scroll:], Focused: true, Accent: acc}.Render(th, w, h)
 	}
 
-	help := []tui.Hint{{Text: l.T("↑↓ platform"), Rank: 1}}
-	if p := o.platform(); p != nil && len(p.Accounts) > 1 {
-		help = append(help, tui.Hint{Text: l.T("tab account"), Rank: 2})
-	}
+	// The action keys; ↑↓ and L are plain on screen and in the guide.
+	var help []tui.Hint
 	if o.configured() != nil {
 		help = append(help, tui.Hint{Text: l.T("C choose chats"), Rank: 0}, tui.Hint{Text: l.T("s sync now"), Rank: 0}, tui.Hint{Text: l.T("enter workspace"), Rank: 1})
 	} else {
 		help = append(help, tui.Hint{Text: l.T("enter set up"), Rank: 0})
 	}
-	help = append(help, tui.Hint{Text: l.T("d demo"), Rank: 1}, tui.Hint{Text: m.langChip(), Rank: 0}, tui.Hint{Text: l.T("r recheck"), Rank: 3},
-		tui.Hint{Text: l.T("esc skip"), Rank: 0}, tui.Hint{Text: l.T("? keys"), Rank: 4}, tui.Hint{Text: m.hintsChip(), Rank: 4},
-		tui.Hint{Text: l.T("q quit"), Rank: 1})
+	help = append(help, tui.Hint{Text: l.T("d demo"), Rank: 0}, tui.Hint{Text: l.T("esc skip"), Rank: 0})
+	if p := o.platform(); p != nil && len(p.Accounts) > 1 {
+		help = append(help, tui.Hint{Text: l.T("tab account"), Rank: 2})
+	}
+	help = append(help, tui.Hint{Text: l.T("r recheck"), Rank: 3}, tui.Hint{Text: l.T("q quit"), Rank: 0})
+	if !m.detailed {
+		help = quietHelp(help)
+	}
+	help = m.chromeHints(help)
 	return nav + "\n" + body + "\n" + strings.Join(m.footer(tui.FitHelp(w, help...)), "\n")
 }
 

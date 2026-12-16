@@ -468,7 +468,7 @@ func (s *searchScreen) listPanel(m *uiModel, w, h int) string {
 				hint = l.T("No messages match. c, t and H change the filters.")
 			}
 			if s.coldHas {
-				hint = l.T("No messages match in the curated set, but the cold archive has some: V shows them.")
+				hint = l.T("No messages match in the chats being synced, but paused chats have some: V shows them.")
 			}
 		}
 		for _, t := range tui.Wrap(hint, max(10, in-2)) {
@@ -577,11 +577,11 @@ func highlight(s string, terms []string, st lipgloss.Style) string {
 func (s *searchScreen) help(m *uiModel) []tui.Hint {
 	l := m.loc
 	if s.focus {
-		return []tui.Hint{{Text: l.T("enter results"), Rank: 0}, {Text: l.T("esc results"), Rank: 1}, {Text: l.T("alt+1-7 screens"), Rank: 2}}
+		return []tui.Hint{{Text: l.T("enter results"), Rank: 0}, {Text: l.T("esc results"), Rank: 1}}
 	}
-	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open in chat"), Rank: 0}, {Text: l.T("/ edit"), Rank: 1},
-		{Text: l.T("c chat kind"), Rank: 2}, {Text: l.T("t media"), Rank: 3}, {Text: l.T("H hidden"), Rank: 4},
-		{Text: coldToggle(l, s.showCold), Rank: 2}, {Text: m.quitHint(), Rank: 0}}
+	return []tui.Hint{{Text: l.T("enter open"), Rank: 0}, {Text: l.T("/ edit"), Rank: 0}, {Text: l.T("c kind"), Rank: 0},
+		{Text: coldToggle(l, s.showCold), Rank: 2}, {Text: l.T("t media"), Rank: 3}, {Text: l.T("H hidden"), Rank: 4},
+		{Text: m.quitHint(), Rank: 0}}
 }
 
 func (s *searchScreen) guide(l loc) tui.Section {
@@ -592,7 +592,7 @@ func (s *searchScreen) guide(l loc) tui.Section {
 		{Keys: "enter", What: l.T("open the message in Chats, at its month")},
 		{Keys: l.T("/ or tab"), What: l.T("back to the input")},
 		{Keys: "c / t / H", What: l.T("chat kind, media kind, include hidden chats")},
-		{Keys: "V", What: l.T("search the active curated set, or also the cold archive (chats out of scope, history kept)")},
+		{Keys: "V", What: l.T("search the chats being synced, or also paused chats (out of sync, history kept)")},
 		{Keys: "r", What: l.T("search again")},
 	}}
 }
