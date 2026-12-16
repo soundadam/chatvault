@@ -189,3 +189,141 @@ func TestKindModeBackfill(t *testing.T) {
 		t.Fatal("group not backfilled")
 	}
 }
+
+func kindRows(t *testing.T, v *Vault, sourceID int64) int {
+	t.Helper()
+	var n int
+	if err := v.DB.QueryRow("SELECT count(*) FROM sync_scope_kinds WHERE source_id = ?", sourceID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestPickPreset: pick is mode selected with every kind row gone, marks
+// kept; going curated→pick narrows (nothing new to backfill, an included
+// chat stays pending) and pick→full widens (what pick left out is pending).
+func TestPickPreset(t *testing.T) {
+	ctx := context.Background()
+	v, src := scopeVault(t)
+
+	// pick on a source never configured: selected, no kinds, nothing in.
+	if err := v.ApplyScopePreset(ctx, src.ID, ScopePresetPick); err != nil {
+		t.Fatal(err)
+	}
+	s, err := v.SyncScope(ctx, src.ID)
+	if err != nil || s.Mode != ScopeSelected || len(s.KindModes) != 0 || s.InScope("alice", "direct") {
+		t.Fatalf("pick on a fresh source = %+v, %v", s, err)
+	}
+
+	// curated with extra tracks set, then one sync: direct chats in, the
+	// group skipped.
+	if err := v.ApplyScopePreset(ctx, src.ID, ScopePresetCurated); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetScopeKindMode(ctx, src.ID, "official", ScopeAll); err != nil {
+		t.Fatal(err)
+	}
+	fixture := scopeFixture()
+	fixture["carol"] = []Message{{ServerID: 10, LocalType: 1, Time: 1700000500, Sender: "carol", Content: []byte("c1")}}
+	ingestAll(t, ctx, v, src, fixture)
+	if countMessages(t, v, "carol") != 1 || countMessages(t, v, "team@chatroom") != 0 {
+		t.Fatal("curated did not sync direct chats only")
+	}
+	if err := v.MarkChats(ctx, src.ID, MarkInclude, []string{"alice", "team@chatroom"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.MarkChats(ctx, src.ID, MarkExclude, []string{"bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 1 {
+		t.Fatalf("pending under curated = %d, want 1 (team)", n)
+	}
+
+	// curated → pick: kind rows gone, marks kept, only the included chats in.
+	if err := v.ApplyScopePreset(ctx, src.ID, ScopePresetPick); err != nil {
+		t.Fatal(err)
+	}
+	if n := kindRows(t, v, src.ID); n != 0 {
+		t.Fatalf("pick left %d sync_scope_kinds rows", n)
+	}
+	s, err = v.SyncScope(ctx, src.ID)
+	if err != nil || s.Mode != ScopeSelected || len(s.KindModes) != 0 ||
+		!s.Include["alice"] || !s.Include["team@chatroom"] || !s.Exclude["bob"] || len(s.Include) != 2 || len(s.Exclude) != 1 {
+		t.Fatalf("scope after pick = %+v, %v", s, err)
+	}
+	for chat, want := range map[string]bool{"alice": true, "team@chatroom": true, "bob": false, "carol": false} {
+		if got := s.InScope(chat, ChatKindFor(src.Platform, chat)); got != want {
+			t.Errorf("pick: %s in scope = %v, want %v", chat, got, want)
+		}
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 1 {
+		t.Fatalf("pending after curated→pick = %d, want 1 (team still included)", n)
+	}
+	chats, err := v.ScopeChats(ctx, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range chats {
+		if c.KindMode != "" || c.EffectiveMode() != ScopeSelected {
+			t.Errorf("%s under pick: kind mode %q, effective %q", c.Chat.Chat, c.KindMode, c.EffectiveMode())
+		}
+		if c.Chat.Chat == "carol" && (c.InScope || !c.Kept()) {
+			t.Errorf("carol under pick = %+v, want out with its message kept", c)
+		}
+	}
+
+	// A sync under pick backfills the included group and leaves carol's
+	// new message out.
+	fixture["carol"] = append(fixture["carol"], Message{ServerID: 11, LocalType: 1, Time: 1700000600, Sender: "carol", Content: []byte("c2")})
+	ingestAll(t, ctx, v, src, fixture)
+	if err := v.ClearSkipped(ctx, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if countMessages(t, v, "team@chatroom") != 1 || countMessages(t, v, "carol") != 1 {
+		t.Fatal("pick sync: want the group backfilled and carol's new message left out")
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 0 {
+		t.Fatalf("pending after pick sync = %d, want 0", n)
+	}
+
+	// Applying pick again changes nothing.
+	if err := v.ApplyScopePreset(ctx, src.ID, ScopePresetPick); err != nil {
+		t.Fatal(err)
+	}
+	if s2, _ := v.SyncScope(ctx, src.ID); s2.Mode != ScopeSelected || len(s2.KindModes) != 0 || len(s2.Include) != 2 || len(s2.Exclude) != 1 {
+		t.Fatalf("pick twice = %+v", s2)
+	}
+
+	// pick → full: carol is pending, bob stays excluded, marks kept.
+	if err := v.ApplyScopePreset(ctx, src.ID, ScopePresetFull); err != nil {
+		t.Fatal(err)
+	}
+	s, err = v.SyncScope(ctx, src.ID)
+	if err != nil || s.Mode != ScopeAll || len(s.KindModes) != 0 || len(s.Include) != 2 || !s.Exclude["bob"] {
+		t.Fatalf("scope after pick→full = %+v, %v", s, err)
+	}
+	if n, _ := v.PendingBackfill(ctx, src.ID); n != 1 {
+		t.Fatalf("pending after pick→full = %d, want 1 (carol)", n)
+	}
+	ingestAll(t, ctx, v, src, fixture)
+	if countMessages(t, v, "carol") != 2 || countMessages(t, v, "bob") != 1 {
+		t.Fatal("full did not backfill carol, or synced the excluded bob")
+	}
+}
+
+func TestScopePresetsList(t *testing.T) {
+	want := []string{ScopePresetPick, ScopePresetCurated, ScopePresetFull}
+	if len(ScopePresets) != len(want) {
+		t.Fatalf("ScopePresets = %v", ScopePresets)
+	}
+	for i := range want {
+		if ScopePresets[i] != want[i] {
+			t.Fatalf("ScopePresets = %v, want %v", ScopePresets, want)
+		}
+	}
+	v, src := scopeVault(t)
+	err := v.ApplyScopePreset(context.Background(), src.ID, "loose")
+	if err == nil || err.Error() != `scope preset "loose": want "pick", "curated" or "full"` {
+		t.Fatalf("bad preset error = %v", err)
+	}
+}
