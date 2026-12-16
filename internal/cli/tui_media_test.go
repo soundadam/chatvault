@@ -457,3 +457,44 @@ func TestUIOpenVoiceTranscodesOnDemand(t *testing.T) {
 		t.Fatalf("revealed %q, want %q", revealed, wantOrig)
 	}
 }
+
+func TestMediaColdArchiveToggle(t *testing.T) {
+	m := testModel(t)
+	seedMedia(t, m.v)
+	resize(m, 120, 24)
+	press(m, "3")
+	ms := m.screens[scrMedia].(*mediaScreen)
+	all := len(ms.items)
+	if all == 0 || !strings.Contains(plain(m), "V curated") {
+		t.Fatalf("media: %d items\n%s", all, plain(m))
+	}
+	ctx := context.Background()
+	src, err := m.v.EnsureSource(ctx, "wechat", "acct", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.v.MarkChats(ctx, src.ID, vault.MarkExclude, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	press(m, "1")
+	press(m, "3")
+	if len(ms.items) != 0 || ms.showCold {
+		t.Fatalf("curated media lists %d from the cold chat", len(ms.items))
+	}
+	m.detailed = true
+	if got := folded(plain(m)); !strings.Contains(got, "V adds the cold") {
+		t.Fatalf("empty curated media:\n%s", plain(m))
+	}
+	press(m, "V")
+	if !ms.showCold || len(ms.items) != all || !strings.Contains(plain(m), "V +cold") {
+		t.Fatalf("V: showCold %v, %d items, want %d\n%s", ms.showCold, len(ms.items), all, plain(m))
+	}
+	if g := sectionText(ms.guide(m.loc)); !strings.Contains(g, "V: the active curated set's attachments") {
+		t.Fatalf("guide lacks V: %s", g)
+	}
+	checkFits(t, m)
+	press(m, "V")
+	if ms.showCold || len(ms.items) != 0 {
+		t.Fatalf("V again: showCold %v, %d items", ms.showCold, len(ms.items))
+	}
+}

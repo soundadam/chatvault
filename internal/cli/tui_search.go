@@ -40,6 +40,9 @@ type searchScreen struct {
 	focus      bool // the input has the keys
 	kind, role int  // indexes into searchKinds, mediaRoles
 	hidden     bool // also search hidden chats
+	// showCold also searches the cold archive: chats out of scope, history
+	// kept. V toggles it.
+	showCold bool
 
 	hits      []vault.SearchHit
 	cursor    int
@@ -47,6 +50,9 @@ type searchScreen struct {
 	searching bool
 	err       error
 	seq       int // drops results overtaken by a newer request
+	// coldHas is set when nothing in the curated set matched but the cold
+	// archive has matches: the empty list says V shows them.
+	coldHas bool
 
 	pv searchPreview
 
@@ -66,9 +72,10 @@ type searchPreview struct {
 type (
 	searchTickMsg   struct{ seq int }
 	searchResultMsg struct {
-		seq  int
-		hits []vault.SearchHit
-		err  error
+		seq     int
+		hits    []vault.SearchHit
+		coldHas bool // no hits in scope, some in the cold archive
+		err     error
 	}
 	searchPreviewMsg struct {
 		pv searchPreview
@@ -108,19 +115,19 @@ func (m *uiModel) openSearch() tea.Cmd {
 
 // request names what the hits are for: the query, filters and account.
 func (s *searchScreen) request(m *uiModel) string {
-	return fmt.Sprintf("%s|%d|%d|%v|%d", strings.Join(s.terms(), " "), s.kind, s.role, s.hidden, m.acct.only)
+	return fmt.Sprintf("%s|%d|%d|%v|%v|%d", strings.Join(s.terms(), " "), s.kind, s.role, s.hidden, s.showCold, m.acct.only)
 }
 
 // run starts the search now.
 func (s *searchScreen) run(m *uiModel) tea.Cmd {
 	s.seq++
 	s.ran = s.request(m)
-	q := vault.SearchQuery{Query: s.input.Value(), SourceID: m.acct.only, Role: mediaRoles[s.role], IncludeHidden: s.hidden, Limit: searchLimit}
+	q := vault.SearchQuery{Query: s.input.Value(), SourceID: m.acct.only, Role: mediaRoles[s.role], IncludeHidden: s.hidden, InScopeOnly: !s.showCold, Limit: searchLimit}
 	if k := searchKinds[s.kind]; k != "" {
 		q.ChatKinds = []string{k}
 	}
 	if len(s.terms()) == 0 && q.Role == "" {
-		s.hits, s.err, s.searching, s.cursor = nil, nil, false, 0
+		s.hits, s.err, s.searching, s.cursor, s.coldHas = nil, nil, false, 0, false
 		s.pv = searchPreview{}
 		return nil
 	}
@@ -128,7 +135,14 @@ func (s *searchScreen) run(m *uiModel) tea.Cmd {
 	seq, v, ctx := s.seq, m.v, m.ctx
 	return func() tea.Msg {
 		hits, err := v.Search(ctx, q)
-		return searchResultMsg{seq: seq, hits: hits, err: err}
+		msg := searchResultMsg{seq: seq, hits: hits, err: err}
+		if err == nil && len(hits) == 0 && q.InScopeOnly {
+			// Nothing in the curated set: say if the cold archive has it.
+			q.InScopeOnly, q.Limit = false, 1
+			cold, err := v.Search(ctx, q)
+			msg.coldHas = err == nil && len(cold) > 0
+		}
+		return msg
 	}
 }
 
@@ -155,7 +169,7 @@ func (s *searchScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 		if h := s.selected(); h != nil {
 			keep = h.MessageID
 		}
-		s.hits, s.err, s.searching, s.cursor = msg.hits, msg.err, false, 0
+		s.hits, s.err, s.searching, s.cursor, s.coldHas = msg.hits, msg.err, false, 0, msg.coldHas
 		for i := range s.hits {
 			if s.hits[i].MessageID == keep {
 				s.cursor = i
@@ -368,6 +382,9 @@ func (s *searchScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	case "H":
 		s.hidden = !s.hidden
 		return s.run(m)
+	case "V":
+		s.showCold = !s.showCold
+		return s.run(m)
 	case "r":
 		return s.run(m)
 	case "enter", "right", "l":
@@ -413,7 +430,7 @@ func (s *searchScreen) view(m *uiModel, w, h int) string {
 	return joinPanes(s.listPanel(m, sp.leftW, h), s.previewPanel(m, sp.right, h))
 }
 
-// status is what the search found or is doing, then the filters.
+// status is what the search found or is doing, in what, then the filters.
 func (s *searchScreen) status(l loc) string {
 	var st []string
 	switch {
@@ -437,7 +454,9 @@ func (s *searchScreen) status(l loc) string {
 	if r := mediaRoles[s.role]; r != "" {
 		role = roleName(l, r)
 	}
-	st = append(st, "c "+kind, "t "+role, hidden)
+	// The cold toggle says what the count covers, so it comes before the
+	// filters a narrow line cuts off.
+	st = append(st, coldToggle(l, s.showCold), "c "+kind, "t "+role, hidden)
 	if s.indexing && s.idxAll > 0 {
 		st = append(st, l.Tf("indexing %d%%", s.idxDone*100/s.idxAll))
 	}
@@ -463,6 +482,9 @@ func (s *searchScreen) listPanel(m *uiModel, w, h int) string {
 			hint = l.T("No messages match.")
 			if m.detailed {
 				hint = l.T("No messages match. c, t and H change the filters.")
+			}
+			if s.coldHas {
+				hint = l.T("No messages match in the curated set, but the cold archive has some: V shows them.")
 			}
 		}
 		for _, t := range tui.Wrap(hint, max(10, in-2)) {
@@ -574,7 +596,8 @@ func (s *searchScreen) help(m *uiModel) []tui.Hint {
 		return []tui.Hint{{Text: l.T("enter results"), Rank: 0}, {Text: l.T("esc results"), Rank: 1}, {Text: l.T("alt+1-7 screens"), Rank: 2}}
 	}
 	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open in chat"), Rank: 0}, {Text: l.T("/ edit"), Rank: 1},
-		{Text: l.T("c chat kind"), Rank: 2}, {Text: l.T("t media"), Rank: 3}, {Text: l.T("H hidden"), Rank: 4}, {Text: m.quitHint(), Rank: 0}}
+		{Text: l.T("c chat kind"), Rank: 2}, {Text: l.T("t media"), Rank: 3}, {Text: l.T("H hidden"), Rank: 4},
+		{Text: coldToggle(l, s.showCold), Rank: 2}, {Text: m.quitHint(), Rank: 0}}
 }
 
 func (s *searchScreen) guide(l loc) tui.Section {
@@ -585,6 +608,7 @@ func (s *searchScreen) guide(l loc) tui.Section {
 		{Keys: "enter", What: l.T("open the message in Chats, at its month")},
 		{Keys: l.T("/ or tab"), What: l.T("back to the input")},
 		{Keys: "c / t / H", What: l.T("chat kind, media kind, include hidden chats")},
+		{Keys: "V", What: l.T("search the active curated set, or also the cold archive (chats out of scope, history kept)")},
 		{Keys: "r", What: l.T("search again")},
 	}}
 }

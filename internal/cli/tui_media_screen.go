@@ -35,6 +35,9 @@ type mediaScreen struct {
 	seq          int             // drops results of a load overtaken by another
 	query        textinput.Model // / searches file names, messages and chats
 	searching    bool            // the query has the keys
+	// showCold also lists the cold archive's attachments: chats out of
+	// scope, history kept. V toggles it.
+	showCold bool
 }
 
 type mediaLoadedMsg struct {
@@ -50,7 +53,7 @@ func (s *mediaScreen) open(m *uiModel) tea.Cmd { return s.reload(m) }
 func (s *mediaScreen) reload(m *uiModel) tea.Cmd {
 	s.seq++
 	seq, v, ctx := s.seq, m.v, m.ctx
-	q := vault.MediaQuery{Status: mediaStatuses[s.status], Role: mediaRoles[s.role], Query: strings.TrimSpace(s.query.Value()), Limit: mediaLimit, SourceID: m.acct.only}
+	q := vault.MediaQuery{Status: mediaStatuses[s.status], Role: mediaRoles[s.role], Query: strings.TrimSpace(s.query.Value()), Limit: mediaLimit, SourceID: m.acct.only, InScopeOnly: !s.showCold}
 	return func() tea.Msg {
 		items, err := v.MediaItems(ctx, q)
 		return mediaLoadedMsg{seq: seq, items: items, err: err}
@@ -159,6 +162,9 @@ func (s *mediaScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		return s.reload(m)
 	case "r":
 		return s.reload(m)
+	case "V":
+		s.showCold = !s.showCold
+		return s.reload(m)
 	case "enter":
 		if !wide && !s.detail {
 			s.detail = s.selected() != nil
@@ -228,7 +234,7 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	if r := mediaRoles[s.role]; r != "" {
 		role = roleName(l, r)
 	}
-	filter := fmt.Sprintf("f %s · t %s", status, role)
+	filter := fmt.Sprintf("f %s · t %s · %s", status, role, coldToggle(l, s.showCold))
 	if s.loaded {
 		filter += " · " + l.Tf("%d shown", len(s.items))
 		if len(s.items) == mediaLimit {
@@ -248,6 +254,9 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		empty := l.T("No matching attachments.")
 		if m.detailed {
 			empty = l.T("No attachments match. f and t change the filters, / searches; M rescans.")
+			if !s.showCold {
+				empty = l.T("No attachments match. f and t change the filters, / searches; V adds the cold archive, M rescans.")
+			}
 		}
 		for _, t := range tui.Wrap(empty, max(10, in-2)) {
 			lines = append(lines, " "+th.MutedStyle().Render(t))
@@ -330,7 +339,7 @@ func (s *mediaScreen) help(m *uiModel) []tui.Hint {
 	}
 	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open"), Rank: 0}, {Text: l.T("O reveal"), Rank: 2},
 		{Text: l.T("f status"), Rank: 1}, {Text: l.T("t kind"), Rank: 1}, {Text: l.T("/ search"), Rank: 2}, {Text: l.T("tab pane"), Rank: 4},
-		{Text: l.T("M rescan"), Rank: 3}, {Text: m.quitHint(), Rank: 0}}
+		{Text: l.T("M rescan"), Rank: 3}, {Text: coldToggle(l, s.showCold), Rank: 2}, {Text: m.quitHint(), Rank: 0}}
 }
 
 func (s *mediaScreen) guide(l loc) tui.Section {
@@ -339,6 +348,7 @@ func (s *mediaScreen) guide(l loc) tui.Section {
 		{Keys: "f", What: l.T("filter by status: all, stored, missing, pending")},
 		{Keys: "t", What: l.T("filter by kind: all, image, video, file, voice")},
 		{Keys: "/", What: l.T("search file names, message text and chat names (esc clears)")},
+		{Keys: "V", What: l.T("the active curated set's attachments, or also the cold archive's")},
 		{Keys: "enter", What: l.T("open in its app (narrow: show details first)")},
 		{Keys: "O", What: l.T("reveal in Finder")},
 		{Keys: "tab / esc", What: l.T("switch to / leave the detail pane")},
