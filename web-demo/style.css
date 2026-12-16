@@ -2,7 +2,7 @@
 :root {
   --text: #1F2328; --muted: #6E7781; --faint: #D0D7DE; --border: #AFB8C1;
   --selBg: #D8F3F1; --selFg: #0B4F50; --ok: #1A7F37; --warn: #9A6700; --err: #CF222E; --pend: #8250DF;
-  --a1: #0F8B8D; --a2: #BF3989; --a3: #BC4C00; --a4: #7D4E00; --a5: #8250DF; --a6: #0969DA; --a7: #2F7A4A;
+  --a1: #0F8B8D; --a2: #8250DF; --a3: #BF3989; --a4: #BC4C00; --a5: #7D4E00; --a6: #0969DA; --a7: #2F7A4A;
   --chip: #FFFFFF; --bg: #FFFFFF; --page: #F6F8FA; --hl: #FFF1B8; --shadow: 0 18px 50px rgba(31, 35, 40, .18);
   --acc: var(--a1);
   --mono: ui-monospace, "SF Mono", Menlo, "JetBrains Mono", "PingFang SC", "Hiragino Sans GB", monospace;
@@ -11,7 +11,7 @@
 :root[data-theme=dark] {
   --text: #E6EDF3; --muted: #8B949E; --faint: #30363D; --border: #3D444D;
   --selBg: #173B3A; --selFg: #B8F2EC; --ok: #3FB950; --warn: #D29922; --err: #F85149; --pend: #A371F7;
-  --a1: #2EC4B6; --a2: #F778BA; --a3: #F0883E; --a4: #E3B341; --a5: #BC8CFF; --a6: #58A6FF; --a7: #7EE787;
+  --a1: #2EC4B6; --a2: #BC8CFF; --a3: #F778BA; --a4: #F0883E; --a5: #E3B341; --a6: #58A6FF; --a7: #7EE787;
   --chip: #0D1117; --bg: #0D1117; --page: #010409; --hl: #5C4A12; --shadow: 0 18px 50px rgba(0, 0, 0, .55);
   color-scheme: dark;
 }
