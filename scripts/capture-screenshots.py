@@ -88,15 +88,19 @@ class Scene:
 
 def scenes_for(lang: str) -> list[Scene]:
     term = SEARCH_TERM[lang]
+    # Order matters: the status line survives a tab switch, so the scenes that
+    # leave one (Curate's space, I) run after the clean ones.
     return [
-        # The TUI opens on Curate: kind tracks, chat rows and the curator card.
-        Scene("curate", ["1", 0.3, "<down>"], "1 Curate: the curated set, track by track"),
         Scene("chats", ["2", 0.3, "<down>"], "2 Chats: list + live preview"),
-        # I toggles the quiet / detailed hints (a no-op on builds without it).
-        Scene("chats-detailed", ["2", "I", 0.3], "2 Chats with detailed hints (I)"),
         # Search focuses its input on open: type the word, then step into the hits.
         Scene("search", ["5", 0.3, term, 0.8, "<down>"], "5 Search across WeChat and QQ"),
         Scene("storage", ["7", 0.3], "7 Storage hub"),
+        # Curate's cursor starts on the first chat, which is off. space turns it
+        # on, so the picture shows the "to sync (press s)" summary, the account
+        # pill's pending count and the Details card of a chat waiting to sync.
+        Scene("curate", ["1", 0.3, "<space>"], "1 Curate: pick the chats that sync"),
+        # I toggles the quiet / detailed hints; its own status replaces Curate's.
+        Scene("chats-detailed", ["2", "I", 0.3], "2 Chats with detailed hints (I)"),
     ]
 
 
@@ -831,6 +835,15 @@ def render_svg(grid: list, theme_name: str, title: str) -> str:
             deco = [d for d, on in (("underline", cell.style.underline), ("line-through", cell.style.strike)) if on]
             if deco:
                 attrs.append(f'text-decoration="{" ".join(deco)}"')
+            yv = f"{oy + y * CELL_H + base:.1f}"
+            if any(char_width(c[0]) == 2 for c in chars):
+                # Full-width glyphs (about 1em) are narrower than their two cells.
+                # rsvg-convert uses only the first value of an x list and lays out
+                # the rest at the font's own advance, which squeezes CJK runs and
+                # leaves gaps after them in the PNGs, so give each glyph a tspan.
+                spans = "".join(f'<tspan x="{xv}">{escape(c)}</tspan>' for c, xv in zip(chars, xs))
+                out.append(f'<text y="{yv}" {" ".join(attrs)}>{spans}</text>')
+                continue
             # One x per glyph (combining marks ride on their base glyph).
             text = "".join(chars)
             if any(len(c) > 1 for c in chars):
