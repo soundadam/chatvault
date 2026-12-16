@@ -174,8 +174,17 @@ func TestUIAccountSelector(t *testing.T) {
 	m.guide = false
 }
 
-func TestUISyncSelectedSource(t *testing.T) {
-	m, a, _ := twoAccountModel(t, 120, 30)
+// TestUISyncAlwaysSyncsAllSources is the multi-account sync trap of #24:
+// A narrows what the browsing screens list, and must never narrow what the
+// global s syncs, on whichever screen s is pressed.
+func TestUISyncAlwaysSyncsAllSources(t *testing.T) {
+	m, a, b := twoAccountModel(t, 120, 30)
+	ctx := context.Background()
+	q, err := m.v.EnsureSource(ctx, "qq", "10001", "10001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(m.load()())
 	var got []pipeline.Options
 	old := tuiSync
 	t.Cleanup(func() { tuiSync = old })
@@ -183,45 +192,60 @@ func TestUISyncSelectedSource(t *testing.T) {
 		got = append(got, opt)
 		return &pipeline.Report{Added: 1}, nil
 	}
+	syncsAll := func(where string) {
+		t.Helper()
+		_, cmd := m.Update(key("s"))
+		if strings.Contains(m.syncLine, "only") {
+			t.Fatalf("%s: sync line %q names one source", where, m.syncLine)
+		}
+		drive(m, cmd)
+		if len(got) == 0 {
+			t.Fatalf("%s: s ran no sync", where)
+		}
+		opt := got[len(got)-1]
+		if opt.Platform != "" || opt.Account != "" || opt.Catalog || opt.ToolVersion != "dev" {
+			t.Fatalf("%s: s ran %+v, want every configured source", where, opt)
+		}
+		if m.syncing || m.statusErr {
+			t.Fatalf("%s: after sync: syncing %v, status %q", where, m.syncing, m.status)
+		}
+		got = nil
+	}
 
-	// The detailed footer names the source s syncs; quiet leaves it to the
-	// panel title.
+	// The detailed footer would name a single source s syncs; it must not.
 	m.detailed = true
-	// All sources shown: s syncs every configured one.
-	pressDrive(m, "s")
-	if len(got) != 1 || got[0].Platform != "" || got[0].Account != "" || got[0].ToolVersion != "dev" {
-		t.Fatalf("s on all sources ran %+v", got)
+	syncsAll("Chats, all sources")
+	for i, want := range []int64{a.ID, b.ID, q.ID} {
+		press(m, "2")
+		press(m, "A")
+		if m.acct.only != want {
+			t.Fatalf("A #%d showed %d, want %d", i+1, m.acct.only, want)
+		}
+		if p := plain(m); strings.Contains(p, "s sync wxid") || strings.Contains(p, "s sync QQ") {
+			t.Fatalf("help names one source for s:\n%s", p)
+		}
+		syncsAll("Chats, " + m.acct.name(m.loc))
+		if m.acct.only != want {
+			t.Fatalf("s changed the account shown: %d, want %d", m.acct.only, want)
+		}
+		press(m, "7")
+		syncsAll("Storage, " + m.acct.name(m.loc))
+		press(m, "1")
+		syncsAll("Curate, " + m.acct.name(m.loc))
 	}
-	if strings.Contains(plain(m), "s sync wxid") {
-		t.Fatalf("all-sources help names one source:\n%s", plain(m))
-	}
+}
 
-	// A picks one: s syncs it alone, and the help says so.
-	press(m, "A")
-	if m.acct.only != a.ID {
-		t.Fatalf("A showed %d, want %d", m.acct.only, a.ID)
+func TestProgressLineAccount(t *testing.T) {
+	l := loc{}
+	if got := progressLine(l, pipeline.Event{Account: "qq", Stage: pipeline.StageMerge, Done: 1, Total: 1}); got != "qq · merge 1/1 (100%)" {
+		t.Fatalf("multi-account progress %q", got)
 	}
-	if !strings.Contains(plain(m), "s sync wxid_a_1111") {
-		t.Fatalf("help does not name the source s syncs:\n%s", plain(m))
+	if got := progressLine(l, pipeline.Event{Stage: pipeline.StageParse, Done: 1, Total: 2}); got != "parse 1/2 (50%)" {
+		t.Fatalf("shared-stage progress %q", got)
 	}
-	_, cmd := m.Update(key("s"))
-	if !strings.Contains(m.syncLine, "wxid_a_1111 only") {
-		t.Fatalf("sync line %q", m.syncLine)
-	}
-	drive(m, cmd)
-	if len(got) != 2 || got[1].Platform != "wechat" || got[1].Account != "wxid_a_1111" {
-		t.Fatalf("s on one source ran %+v", got[1:])
-	}
-	if m.syncing || m.statusErr {
-		t.Fatalf("after sync: syncing %v, status %q", m.syncing, m.status)
-	}
-
-	// Back to all of them.
-	press(m, "A")
-	press(m, "A")
-	pressDrive(m, "s")
-	if len(got) != 3 || got[2].Account != "" {
-		t.Fatalf("s after cycling back ran %+v", got[2:])
+	long := strings.Repeat("x", 40)
+	if got := progressLine(l, pipeline.Event{Account: long, Stage: pipeline.StageDecrypt}); !strings.HasSuffix(got, "… · decrypt") || len(got) > 40 {
+		t.Fatalf("long account %q", got)
 	}
 }
 

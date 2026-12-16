@@ -190,7 +190,6 @@ var zhCatalog = map[string]string{
 	"all sources":                  "全部来源",
 	"all accounts":                 "全部账号",
 	"show one %s, then the next, then all again; s syncs the one shown": "逐个显示%s，最后回到全部；s 同步当前显示的那个",
-	"s sync %s":     "s 同步 %s",
 	"s sync":        "s 同步",
 	"showing %s":    "正在显示 %s",
 	"%s failed: %s": "%s 失败：%s",

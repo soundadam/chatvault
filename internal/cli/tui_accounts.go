@@ -127,14 +127,9 @@ func (a accountSel) guideKey(l loc) []tui.Key {
 	return []tui.Key{{Keys: "A", What: l.Tf("show one %s, then the next, then all again; s syncs the one shown", a.noun(l))}}
 }
 
-// syncHint is the key help for s: "s sync", or with one source shown,
-// "s sync <it>".
-func (a accountSel) syncHint(l loc) string {
-	if _, ok := a.selected(); ok {
-		return l.Tf("s sync %s", ansi.Truncate(sourceLabel(a.sources, a.only), 16, "…"))
-	}
-	return l.T("s sync")
-}
+// syncHint is the key help for s, which syncs every configured source
+// whatever A shows.
+func (a accountSel) syncHint(l loc) string { return l.T("s sync") }
 
 // cycleAccount shows the next account and refilters what is on screen.
 func (m *uiModel) cycleAccount() tea.Cmd {

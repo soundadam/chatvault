@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
@@ -43,25 +44,19 @@ var tuiExport = func(ctx context.Context, v *vault.Vault, _ string, progress fun
 	return rep, err
 }
 
-// syncOptions are what s syncs: the source A shows, or with all of them
-// shown, every configured one.
+// syncOptions are what s syncs: every configured source, whatever A shows.
+// A only filters what the browsing screens list; syncing one account alone
+// is Sources' s and C (startSyncFor).
 func (m *uiModel) syncOptions() pipeline.Options {
-	opt := pipeline.Options{ToolVersion: m.app.Identity.Version}
-	if src, ok := m.acct.selected(); ok {
-		opt.Platform, opt.Account = or(src.Platform, "wechat"), src.Account
-	}
-	return opt
+	return pipeline.Options{ToolVersion: m.app.Identity.Version}
 }
 
+// startSync syncs every configured source, as `chatvault sync` does.
 func (m *uiModel) startSync() tea.Cmd {
 	opt := m.syncOptions()
-	cmd := m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
+	return m.runSync(syncFull, func(ctx context.Context, v *vault.Vault, _ string, progress func(pipeline.Event)) (*pipeline.Report, error) {
 		return tuiSync(ctx, v, opt, progress)
 	})
-	if opt.Account != "" {
-		m.syncLine = m.loc.Tf("starting · %s only", m.acct.name(m.loc))
-	}
-	return cmd
 }
 
 // startSyncFor syncs one account, or with catalog only its contacts and
@@ -187,9 +182,13 @@ func (m *uiModel) applyPendingCurated() {
 	}
 }
 
-// progressLine is one sync event as "media 1200/5000 (24%) · image".
+// progressLine is one sync event as "media 1200/5000 (24%) · image", led
+// by the account it is on when a sync covers several: "qq · merge 1/1".
 func progressLine(l loc, e pipeline.Event) string {
 	s := stageName(l, e.Stage)
+	if e.Account != "" {
+		s = ansi.Truncate(e.Account, 24, "…") + " · " + s
+	}
 	if e.Total > 0 {
 		unit := ""
 		if e.Stage == pipeline.StageBackup {
