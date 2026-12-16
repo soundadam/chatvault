@@ -47,13 +47,20 @@ func TestExportBundle(t *testing.T) {
 			if !slices.Equal(accounts, []string{WeChatAccount, QQAccount}) {
 				t.Errorf("accounts %v", accounts)
 			}
-			if len(l.Chats) != 6 {
-				t.Fatalf("%d chats, want 6", len(l.Chats))
+			if len(l.Chats) != 8 {
+				t.Fatalf("%d chats, want 8 (6 synced, 2 chat list only)", len(l.Chats))
 			}
 			chat := map[string]ExportChat{}
 			for _, c := range l.Chats {
 				chat[c.Chat] = c
-				if n := len(l.Messages[c.Key]); n != c.MessageCount || n == 0 {
+				n := len(l.Messages[c.Key])
+				if c.Catalog {
+					if ms, ok := l.Messages[c.Key]; !ok || ms == nil || n != 0 || c.MessageCount != 0 {
+						t.Errorf("catalog chat %s: %d messages exported, count %d", c.Key, n, c.MessageCount)
+					}
+					continue
+				}
+				if n != c.MessageCount || n == 0 {
 					t.Errorf("chat %s: %d messages exported, count %d", c.Key, n, c.MessageCount)
 				}
 			}
@@ -67,8 +74,9 @@ func TestExportBundle(t *testing.T) {
 				t.Errorf("Lin Xia: in scope %v, mark %q; want in by kind", c.InScope, c.ScopeMark)
 			}
 			for _, c := range []string{ChatAds, ChatSupport} {
-				if _, ok := chat[c]; ok {
-					t.Errorf("catalog-only %s exported as a chat with messages", c)
+				ec, ok := chat[c]
+				if !ok || !ec.Catalog || ec.Seen == 0 || ec.InScope || ec.MessageCount != 0 || ec.Name == "" {
+					t.Errorf("catalog-only %s: %+v; want exported as chat list only, out of scope", c, ec)
 				}
 			}
 			for _, s := range l.Sources {
@@ -169,8 +177,8 @@ func TestExportBundle(t *testing.T) {
 					t.Errorf("tour stop %d: %+v", i+1, s)
 				}
 			}
-			if l.Tour[0].Chat != chat[ChatLinXia].Key || l.Tour[3].Query != w.query || l.Tour[4].Source != chat[ChatOldOffic].SourceID {
-				t.Errorf("tour stops 1, 4, 5: %+v %+v %+v", l.Tour[0], l.Tour[3], l.Tour[4])
+			if l.Tour[0].Source != chat[ChatOldOffic].SourceID || l.Tour[1].Chat != chat[ChatLinXia].Key || l.Tour[4].Query != w.query {
+				t.Errorf("tour stops 1, 2, 5: %+v %+v %+v", l.Tour[0], l.Tour[1], l.Tour[4])
 			}
 		})
 	}

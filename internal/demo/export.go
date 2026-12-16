@@ -38,7 +38,10 @@ package demo
 // sender, sender_name, self, kind, text, recalled, quote, attachments}, a
 // quote is {sender_name, self, text} and an attachment is {role, variant,
 // status, filename, ext, size}; empty fields are left out. All times
-// ("time", "*_time", "first", "last") are the minutes described above.
+// ("time", "*_time", "first", "last") are the minutes described above. A
+// chat only in the chat list (sync offered it, stored nothing) has
+// "catalog": true, "seen" (about how many messages it has upstream) and an
+// empty message list.
 
 import (
 	"bytes"
@@ -125,11 +128,16 @@ type ExportChat struct {
 	Tags         []string `json:"tags"`
 	Note         string   `json:"note"`
 	MessageCount int      `json:"message_count"`
-	InScope      bool     `json:"in_scope"`
-	ScopeMark    string   `json:"scope_mark"`
-	Skipped      bool     `json:"skipped"`
-	FirstTime    int64    `json:"first_time"`
-	LastTime     int64    `json:"last_time"`
+	// Catalog is a chat only in the chat list (chat_catalog): sync offered
+	// it but stored none of its messages. Seen is about how many messages
+	// it has upstream. Its Messages entry is empty.
+	Catalog   bool   `json:"catalog,omitempty"`
+	Seen      int    `json:"seen,omitempty"`
+	InScope   bool   `json:"in_scope"`
+	ScopeMark string `json:"scope_mark"`
+	Skipped   bool   `json:"skipped"`
+	FirstTime int64  `json:"first_time"`
+	LastTime  int64  `json:"last_time"`
 }
 
 // ExportMessage is one message (keys: see the package comment).
@@ -246,9 +254,9 @@ type ExportTourStop struct {
 	Screen int    `json:"screen"` // 1-7
 	Title  string `json:"title"`
 	Body   string `json:"body"`
-	Chat   string `json:"chat,omitempty"`   // stop 1: the chat it opens (an ExportChat.Key)
-	Query  string `json:"query,omitempty"`  // stop 4: the search it fills in
-	Source int64  `json:"source,omitempty"` // stop 5: the account Scope shows
+	Source int64  `json:"source,omitempty"` // stop 1: the account Curate shows
+	Chat   string `json:"chat,omitempty"`   // stop 2: the chat it opens (an ExportChat.Key)
+	Query  string `json:"query,omitempty"`  // stop 5: the search it fills in
 }
 
 // Export builds both demo vaults under a temporary folder and returns the
@@ -428,6 +436,30 @@ func exportLang(ctx context.Context, dir, lang string) (*ExportLocale, error) {
 			}
 			out.Messages[ec.Key] = msgs
 		}
+		// Chats only in the chat list: offered by a sync, no message stored.
+		// The Curate desk lists them (·); the other screens do not.
+		have := map[string]bool{}
+		for i := range chats {
+			if chats[i].SourceID == s.ID {
+				have[chats[i].Chat] = true
+			}
+		}
+		for i := range scope {
+			sc := &scope[i]
+			if have[sc.Chat.Chat] || sc.Count > 0 {
+				continue
+			}
+			p := prefs[vault.PrefID{SourceID: s.ID, Chat: sc.Chat.Chat}]
+			ec := ExportChat{
+				Key: fmt.Sprintf("%d:%s", s.ID, sc.Chat.Chat), SourceID: s.ID, Platform: s.Platform,
+				Chat: sc.Chat.Chat, Name: sc.Name(), ContactName: sc.ContactName, Kind: sc.Kind, Folder: sc.Folder,
+				Hidden: sc.Hidden, Alias: sc.Alias, Tags: splitTags(p.Tags), Note: p.Note,
+				Catalog: true, Seen: sc.Seen, InScope: sc.InScope, ScopeMark: sc.Mark, Skipped: sc.Skipped,
+				FirstTime: wall(sc.First), LastTime: wall(sc.Last),
+			}
+			out.Chats = append(out.Chats, ec)
+			out.Messages[ec.Key] = []ExportMessage{}
+		}
 	}
 	// Chats in the order the Chats screen lists them: newest first, then
 	// source and chat (vault.Chats' own order, kept).
@@ -557,26 +589,26 @@ func tourStops(l *ExportLocale, zh bool) []ExportTourStop {
 		}
 	}
 	return []ExportTourStop{
-		{Screen: 1, Chat: fmt.Sprintf("%d:%s", wx, ChatLinXia),
+		{Screen: 1, Source: wx,
+			Title: t("Curate: what sync stores, the TUI shows and MCP reads", "策展台：同步保存、TUI 显示、MCP 读取什么"),
+			Body: t("The old office group is in the cold archive: sync no longer stores it, the TUI and MCP leave it out, and its history stays. x archives, i includes, space picks several, E exports.",
+				"“旧公司闲聊”群在冷归档里：同步不再保存它，TUI 和 MCP 也不显示它，历史记录仍保留。x 归档，i 纳入，空格 多选，E 导出。")},
+		{Screen: 2, Chat: fmt.Sprintf("%d:%s", wx, ChatLinXia),
 			Title: t("Chats: every account in one list", "会话：所有账号，一个列表"),
 			Body: t("Lin Xia's chat is open: she recalled a message, and the vault kept it (marked recalled). There is a quote, a file and a missing one too. / filters, enter reads, A switches account.",
 				"已打开林夏的会话：她撤回了一条消息，存档库仍保留着（标记为已撤回）。还有一条引用、一个文件和一个缺失的文件。/ 筛选，enter 阅读，A 切换账号。")},
-		{Screen: 2,
-			Title: t("Contacts: people and groups, with their earlier names", "联系人：人和群，以及他们曾用的名字"),
-			Body: t("Lin Xia shows her earlier names (Xia, then Summer). She is also on QQ: the note says it is the same person. Add aliases, tags and notes here.",
-				"林夏显示了她曾用的名字（先是小夏，后来是夏天）。她也在 QQ 上：备注里写明是同一个人。可以在这里添加备注名、标签和备注。")},
 		{Screen: 3,
+			Title: t("Contacts: people and groups, with their earlier names", "联系人：人和群，以及他们曾用的名字"),
+			Body: t("Lin Xia shows her earlier names (Xia, then Summer). She is also on QQ: the note says it is the same person. Add aliases, tags and notes here; space picks, i and x curate their chats, V shows the cold archive.",
+				"林夏显示了她曾用的名字（先是小夏，后来是夏天）。她也在 QQ 上：备注里写明是同一个人。可以在这里添加备注名、标签和备注；空格 选择，i 和 x 策展所选联系人的会话，V 显示冷归档。")},
+		{Screen: 4,
 			Title: t("Media: every file, image and voice note", "媒体：所有文件、图片和语音"),
 			Body: t("One file is missing and one HD image is pending: their rows say so. enter opens a stored file; in your own vault M looks for missing ones again.",
 				"有一个文件缺失、一张高清图片待解码：对应的行会标明。enter 打开已保存的文件；在你自己的存档库里，M 会重新查找缺失的文件。")},
-		{Screen: 4, Query: t("checklist", "清单"),
+		{Screen: 5, Query: t("checklist", "清单"),
 			Title: t("Search: words across every chat", "搜索：在所有会话里找文字"),
 			Body: t("The search below found the checklist on both WeChat and QQ. / types a new search; enter jumps to the message.",
 				"下面的搜索在微信和 QQ 上都找到了装备清单。/ 输入新的搜索；enter 跳到该消息。")},
-		{Screen: 5, Source: wx,
-			Title: t("Scope: what sync stores", "范围：同步保存什么"),
-			Body: t("This account is curated: one-to-one chats are in, groups and the rest wait to be picked. Weekend hikers was picked; the old office group was not, so its new messages are not stored and its history stays (the vault never deletes). x excludes, i includes.",
-				"这个账号已精选：私聊默认纳入，群聊等其他类型等你挑选。“周末徒步群”已选入；“旧公司闲聊”没有，新消息不再保存，历史记录仍保留（存档库从不删除）。x 排除，i 包含。")},
 		{Screen: 6,
 			Title: t("Sources: apps and accounts", "来源：应用和账号"),
 			Body: t("In the demo these accounts are made up. In your own vault this screen checks WeChat and QQ, sets accounts up (K) and syncs them (s).",
