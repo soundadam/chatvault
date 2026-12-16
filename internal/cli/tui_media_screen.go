@@ -255,7 +255,7 @@ func (s *mediaScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		if m.detailed {
 			empty = l.T("No attachments match. f and t change the filters, / searches; M rescans.")
 			if !s.showCold {
-				empty = l.T("No attachments match. f and t change the filters, / searches; V adds the cold archive, M rescans.")
+				empty = l.T("No attachments match. f and t change the filters, / searches; V adds paused chats, M rescans.")
 			}
 		}
 		for _, t := range tui.Wrap(empty, max(10, in-2)) {
@@ -337,9 +337,9 @@ func (s *mediaScreen) help(m *uiModel) []tui.Hint {
 	if s.searching {
 		return []tui.Hint{{Text: l.T("enter keep"), Rank: 0}, {Text: l.T("esc clear"), Rank: 0}}
 	}
-	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("enter open"), Rank: 0}, {Text: l.T("O reveal"), Rank: 2},
-		{Text: l.T("f status"), Rank: 1}, {Text: l.T("t kind"), Rank: 1}, {Text: l.T("/ search"), Rank: 2}, {Text: l.T("tab pane"), Rank: 4},
-		{Text: l.T("M rescan"), Rank: 3}, {Text: coldToggle(l, s.showCold), Rank: 2}, {Text: m.quitHint(), Rank: 0}}
+	return []tui.Hint{{Text: l.T("enter open"), Rank: 0}, {Text: l.T("f status"), Rank: 0}, {Text: l.T("t kind"), Rank: 0},
+		{Text: l.T("/ search"), Rank: 1}, {Text: l.T("O reveal"), Rank: 2}, {Text: coldToggle(l, s.showCold), Rank: 2},
+		{Text: l.T("M rescan"), Rank: 3}, {Text: l.T("tab pane"), Rank: 4}, {Text: m.quitHint(), Rank: 0}}
 }
 
 func (s *mediaScreen) guide(l loc) tui.Section {
@@ -348,7 +348,7 @@ func (s *mediaScreen) guide(l loc) tui.Section {
 		{Keys: "f", What: l.T("filter by status: all, stored, missing, pending")},
 		{Keys: "t", What: l.T("filter by kind: all, image, video, file, voice")},
 		{Keys: "/", What: l.T("search file names, message text and chat names (esc clears)")},
-		{Keys: "V", What: l.T("the active curated set's attachments, or also the cold archive's")},
+		{Keys: "V", What: l.T("attachments of the chats being synced, or also of paused chats")},
 		{Keys: "enter", What: l.T("open in its app (narrow: show details first)")},
 		{Keys: "O", What: l.T("reveal in Finder")},
 		{Keys: "tab / esc", What: l.T("switch to / leave the detail pane")},

@@ -40,10 +40,10 @@ func TestChatColdArchiveHiddenUntilV(t *testing.T) {
 	if got := shownChats(m); strings.Contains(got, "room1@chatroom") || len(m.shown) != 2 {
 		t.Fatalf("cold chat listed by default: %s", got)
 	}
-	if !strings.Contains(plain(m), "1 cold (V)") {
+	if !strings.Contains(plain(m), "1 paused (V)") {
 		t.Fatalf("count line should say a cold chat is left out:\n%s", plain(m))
 	}
-	if strings.Contains(panelTitle(m), "+cold") || strings.Contains(plain(m), "◌") {
+	if strings.Contains(panelTitle(m), "+paused") || strings.Contains(plain(m), "◌") {
 		t.Fatalf("no cold marks before V:\n%s", plain(m))
 	}
 
@@ -51,18 +51,18 @@ func TestChatColdArchiveHiddenUntilV(t *testing.T) {
 	if !m.view.showCold || len(m.shown) != 3 {
 		t.Fatalf("V should list the cold archive too: %s", shownChats(m))
 	}
-	if !strings.Contains(panelTitle(m), "+cold") {
-		t.Fatalf("title should say +cold: %s", panelTitle(m))
+	if !strings.Contains(panelTitle(m), "+paused") {
+		t.Fatalf("title should say +paused: %s", panelTitle(m))
 	}
-	if !strings.Contains(plain(m), "◌ WorkGroup") || strings.Contains(plain(m), "cold (V)") {
+	if !strings.Contains(plain(m), "◌ WorkGroup") || strings.Contains(plain(m), "paused (V)") {
 		t.Fatalf("cold row should be marked ◌:\n%s", plain(m))
 	}
-	if m.status != "showing all chats (including cold archive)" {
+	if m.status != "showing all chats (including paused)" {
 		t.Fatalf("status %q", m.status)
 	}
 
 	press(m, "V")
-	if m.view.showCold || len(m.shown) != 2 || m.status != "showing curated chats only" {
+	if m.view.showCold || len(m.shown) != 2 || m.status != "hiding paused chats" {
 		t.Fatalf("second V should hide the cold archive: %s, %q", shownChats(m), m.status)
 	}
 }
@@ -148,10 +148,10 @@ func TestChatTickAllThenExcludeAndInclude(t *testing.T) {
 			t.Fatalf("%s should be excluded: %v", c, marks)
 		}
 	}
-	if len(m.shown) != 0 || len(m.pickedChats()) != 0 || !strings.Contains(plain(m), "3 cold (V)") {
+	if len(m.shown) != 0 || len(m.pickedChats()) != 0 || !strings.Contains(plain(m), "3 paused (V)") {
 		t.Fatalf("excluded chats should leave the list and the ticks clear: %s\n%s", shownChats(m), plain(m))
 	}
-	if !strings.Contains(m.status, "moved 3 chats to the cold archive") {
+	if !strings.Contains(m.status, "paused 3 chats") {
 		t.Fatalf("status %q", m.status)
 	}
 	if _, _, curated := m.chatsExportTargets(); curated != 0 {
@@ -167,7 +167,7 @@ func TestChatTickAllThenExcludeAndInclude(t *testing.T) {
 	if c := m.selected(); c == nil || c.Chat != "wxid_bob" {
 		t.Fatalf("the cursor should stay on the marked chat")
 	}
-	if m.status != "included 1 chat in the curated set: sync and MCP keep it current" {
+	if m.status != "now syncing 1 chat: sync and MCP keep it current" {
 		t.Fatalf("status %q", m.status)
 	}
 
@@ -192,7 +192,7 @@ func TestChatExcludeMovesCursorToNextChat(t *testing.T) {
 	if c := m.selected(); c == nil || c.Chat != order[1] {
 		t.Fatalf("the cursor should move to %s, got %v", order[1], c)
 	}
-	if m.status != "moved 1 chat to the cold archive: its history stays, V shows it" {
+	if m.status != "paused 1 chat: its history stays, V shows it" {
 		t.Fatalf("status %q", m.status)
 	}
 }

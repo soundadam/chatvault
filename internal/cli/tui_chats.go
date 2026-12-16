@@ -128,7 +128,7 @@ func (m *uiModel) applyFilter() {
 		for i := range m.chats {
 			if c := &m.chats[i]; c.Chat == keep && m.acct.has(c.SourceID) && m.view.cold(c) && !m.view.showCold {
 				m.view.showCold = true
-				m.setStatus(m.loc.T("showing all chats (including cold archive)"), false)
+				m.setStatus(m.loc.T("showing all chats (including paused)"), false)
 			}
 		}
 	}
@@ -250,9 +250,9 @@ func (m *uiModel) updateList(msg tea.KeyPressMsg) tea.Cmd {
 		m.view.showCold = !m.view.showCold
 		m.applyFilter()
 		if m.view.showCold {
-			m.setStatus(m.loc.T("showing all chats (including cold archive)"), false)
+			m.setStatus(m.loc.T("showing all chats (including paused)"), false)
 		} else {
-			m.setStatus(m.loc.T("showing curated chats only"), false)
+			m.setStatus(m.loc.T("hiding paused chats"), false)
 		}
 	case "i":
 		return m.markChats(vault.MarkInclude)
@@ -385,15 +385,15 @@ func (m *uiModel) markChats(mark string) tea.Cmd {
 	n := len(targets)
 	switch mark {
 	case vault.MarkInclude:
-		m.setStatus(l.Tn(n, "included %d chat in the curated set: sync and MCP keep it current",
-			"included %d chats in the curated set: sync and MCP keep them current", n), false)
+		m.setStatus(l.Tn(n, "now syncing %d chat: sync and MCP keep it current",
+			"now syncing %d chats: sync and MCP keep them current", n), false)
 	case vault.MarkExclude:
 		if m.view.showCold {
-			m.setStatus(l.Tn(n, "moved %d chat to the cold archive: its history stays",
-				"moved %d chats to the cold archive: their history stays", n), false)
+			m.setStatus(l.Tn(n, "paused %d chat: its history stays",
+				"paused %d chats: their history stays", n), false)
 		} else {
-			m.setStatus(l.Tn(n, "moved %d chat to the cold archive: its history stays, V shows it",
-				"moved %d chats to the cold archive: their history stays, V shows them", n), false)
+			m.setStatus(l.Tn(n, "paused %d chat: its history stays, V shows it",
+				"paused %d chats: their history stays, V shows them", n), false)
 		}
 	default:
 		m.setStatus(l.Tn(n, "cleared the mark of %d chat: it follows its kind's default",
@@ -451,12 +451,12 @@ func (m *uiModel) chatsExportTargets() (picked, filtered []export.ChatRef, curat
 // chatsCurateHints are the list's hints for ticking and curating, for the
 // shell to add to the Chats screen's help.
 func chatsCurateHints(l loc) []tui.Hint {
-	return []tui.Hint{{Text: l.T("space tick"), Rank: 3}, {Text: l.T("i include"), Rank: 4}, {Text: l.T("x exclude"), Rank: 4},
-		{Text: l.T("V cold archive"), Rank: 5}, {Text: l.T("ctrl+a tick all"), Rank: 8}, {Text: l.T("c clear mark"), Rank: 9}}
+	return []tui.Hint{{Text: l.T("space tick"), Rank: 1}, {Text: l.T("i include"), Rank: 2}, {Text: l.T("x exclude"), Rank: 2},
+		{Text: l.T("V paused"), Rank: 3}, {Text: l.T("ctrl+a tick all"), Rank: 8}, {Text: l.T("c clear mark"), Rank: 9}}
 }
 
-// readerCopyHint is the reader's hint for y.
-func readerCopyHint(l loc) tui.Hint { return tui.Hint{Text: l.T("y copy month"), Rank: 5} }
+// readerCopyHint is the reader's hint for y: copy the month shown.
+func readerCopyHint(l loc) tui.Hint { return tui.Hint{Text: l.T("y copy"), Rank: 0} }
 
 // chatsCurateGuide is the keyboard guide's lines for ticking, curating and
 // copying, for the shell to add to the Chats section.
@@ -464,8 +464,8 @@ func chatsCurateGuide(l loc) []tui.Key {
 	return []tui.Key{
 		{Keys: "space / ctrl+a", What: l.T("tick the chat and move on / tick every chat listed (again: untick)")},
 		{Keys: "esc", What: l.T("clear the ticks, then the filter")},
-		{Keys: "i / x / c", What: l.T("include in the curated set / move to the cold archive / clear the mark")},
-		{Keys: "V", What: l.T("show the cold archive too: chats out of scope, history kept")},
+		{Keys: "i / x / c", What: l.T("sync it / pause it (history kept) / clear the mark")},
+		{Keys: "V", What: l.T("show paused chats too: out of sync, history kept")},
 		{Keys: "/ #tag", What: l.T("filter by tag")},
 		{Keys: "y", What: l.T("in the reader: copy the month as plain text")},
 		{Keys: "pgdown ctrl+f", What: l.T("page down (space ticks)")},
@@ -614,7 +614,7 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 			line += " · " + l.Tf("%d ticked", n)
 		}
 		if m.view.coldOut > 0 {
-			line += " · " + l.Tf("%d cold (V)", m.view.coldOut)
+			line += " · " + l.Tf("%d paused (V)", m.view.coldOut)
 		}
 		if ms := mediaSummary(l, m.stats); ms != "" {
 			line += " · " + ms
@@ -633,7 +633,7 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 	}
 	kind := th.MutedStyle()
 	// The mark column shows once there is a tick or a cold chat to mark:
-	// ✓ ticked, ◌ cold archive.
+	// ✓ ticked, ◌ paused.
 	marks := m.view.showCold || len(m.pickedChats()) > 0
 	for i, end := m.listOff(), m.listOff()+rows; i < len(m.shown) && i < end; i++ {
 		c := &m.chats[m.shown[i]]
@@ -676,7 +676,7 @@ func (m *uiModel) listPanel(w, h int, focused bool) string {
 	}
 	title := l.T("Chats") + m.acct.title(l)
 	if m.view.showCold {
-		title += " · " + l.T("+cold")
+		title += " · " + l.T("+paused")
 	}
 	if m.view.active() || m.filter.Value() != "" {
 		total := 0

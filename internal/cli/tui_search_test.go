@@ -313,7 +313,7 @@ func TestSearchColdArchiveToggle(t *testing.T) {
 	if len(s.hits) != 0 || !s.coldHas {
 		t.Fatalf("curated search %q: %d hits, coldHas %v", s.input.Value(), len(s.hits), s.coldHas)
 	}
-	if got := folded(plain(m)); !strings.Contains(got, "the cold archive has some: V shows them") || !strings.Contains(got, "V curated") {
+	if got := folded(plain(m)); !strings.Contains(got, "paused chats have some: V shows them") || !strings.Contains(got, "V paused") {
 		t.Fatalf("curated search screen:\n%s", plain(m))
 	}
 	curated := s.request(m)
@@ -328,10 +328,10 @@ func TestSearchColdArchiveToggle(t *testing.T) {
 	if len(s.hits) != 1 || s.hits[0].Chat != "room@chatroom" || s.coldHas {
 		t.Fatalf("cold search: %+v coldHas %v", s.hits, s.coldHas)
 	}
-	if got := plain(m); !strings.Contains(got, "V +cold") {
+	if got := plain(m); !strings.Contains(got, "V hide paused") {
 		t.Fatalf("cold search status:\n%s", got)
 	}
-	if g := sectionText(s.guide(m.loc)); !strings.Contains(g, "V: search the active curated set") {
+	if g := sectionText(s.guide(m.loc)); !strings.Contains(g, "V: search the chats being synced") {
 		t.Fatalf("guide lacks V: %s", g)
 	}
 	checkFits(t, m)

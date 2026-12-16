@@ -435,3 +435,21 @@ func TestUIStorageExportKey(t *testing.T) {
 		t.Fatalf("export error status %q", m.status)
 	}
 }
+
+// TestStorageRecentSyncsNameTheAccount: on a vault of two accounts, each
+// recent run says whose it was; on one account it does not.
+func TestStorageRecentSyncsNameTheAccount(t *testing.T) {
+	m, _, _ := twoAccountModel(t, 160, 60)
+	press(m, "7")
+	settle(m, storageOf(m).open(m))
+	got := plain(m)
+	for _, want := range []string{"Recent syncs", "wxid_a_1111 · +", "wxid_b_2222 · +"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("storage lacks %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Fatalf("storage:\n%s", got)
+	}
+	checkFits(t, m)
+}

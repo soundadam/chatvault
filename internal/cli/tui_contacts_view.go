@@ -145,7 +145,7 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	case !s.loaded:
 		lines = append(lines, " "+th.MutedStyle().Render(l.T("loading…")))
 	case len(s.shown) == 0 && !s.showCold:
-		lines = append(lines, " "+th.MutedStyle().Render(l.T("Nobody here. [ ] view, F scope, V the cold archive.")))
+		lines = append(lines, " "+th.MutedStyle().Render(l.T("Nobody here. [ ] view, F scope, V paused chats.")))
 	case len(s.shown) == 0:
 		lines = append(lines, " "+th.MutedStyle().Render(l.T("Nobody here. [ and ] change the view, F the scope.")))
 	}
@@ -223,13 +223,13 @@ func (s *contactsScreen) breakdown(l loc) string {
 	return b
 }
 
-// coldToggle names what V shows now: the active curated set, or that plus
-// the cold archive.
+// coldToggle names what V does: show paused chats (out of sync, history
+// kept) too, or hide them again.
 func coldToggle(l loc, showCold bool) string {
 	if showCold {
-		return l.T("V +cold")
+		return l.T("V hide paused")
 	}
-	return l.T("V curated")
+	return l.T("V paused")
 }
 
 // curationLine says where c stands in the curated set: active (and how),
@@ -240,11 +240,11 @@ func (s *contactsScreen) curationLine(l loc, th tui.Theme, c *vault.Contact) str
 	case !ok:
 		return th.MutedStyle().Render(l.T("follows the groups they speak in"))
 	case !sc.InScope:
-		return th.MutedStyle().Render("◌ " + l.T("cold archive: history kept, left out of sync and MCP (i includes)"))
+		return th.MutedStyle().Render("○ " + l.T("paused: history kept, not synced (i turns it back on)"))
 	case sc.Mark == vault.MarkInclude:
-		return tui.Fg(th.Accent(scrContacts)).Render("◆ " + l.T("active, included by hand (c clears)"))
+		return tui.Fg(th.Accent(scrContacts)).Render("◆ " + l.T("syncing, picked by hand (c clears)"))
 	}
-	return tui.Fg(th.OK).Render("● " + l.T("active (x excludes)"))
+	return tui.Fg(th.OK).Render("● " + l.T("syncing (x pauses)"))
 }
 
 // inspector is the selected contact's identity card.
@@ -396,14 +396,14 @@ func (s *contactsScreen) help(m *uiModel) []tui.Hint {
 	if s.kf.focus {
 		return s.kf.help(l)
 	}
-	hs := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("[ ] view"), Rank: 1}, {Text: l.T("F scope"), Rank: 3}, {Text: l.T("a alias"), Rank: 0},
-		{Text: l.T("f folder"), Rank: 3}, {Text: l.T("t tags"), Rank: 4}, {Text: l.T("N note"), Rank: 5}, {Text: l.T("h hide"), Rank: 6},
-		{Text: l.T("v reviewed"), Rank: 2}, {Text: l.T("n/p next"), Rank: 2}, {Text: l.T("/ search"), Rank: 3},
-		{Text: l.T("space pick"), Rank: 4}, {Text: l.T("i/x curate"), Rank: 2}, {Text: coldToggle(l, s.showCold), Rank: 2}, {Text: m.quitHint(), Rank: 0}}
+	hs := []tui.Hint{{Text: l.T("a alias"), Rank: 0}, {Text: l.T("/ search"), Rank: 0}, {Text: l.T("space pick"), Rank: 0},
+		{Text: l.T("[ ] view"), Rank: 1}, {Text: l.T("i/x curate"), Rank: 2}, {Text: l.T("v reviewed"), Rank: 2}, {Text: l.T("n/p next"), Rank: 2},
+		{Text: coldToggle(l, s.showCold), Rank: 2}, {Text: l.T("F scope"), Rank: 3}, {Text: l.T("f folder"), Rank: 3},
+		{Text: l.T("t tags"), Rank: 4}, {Text: l.T("N note"), Rank: 5}, {Text: l.T("h hide"), Rank: 6}}
 	if len(s.picked) > 0 {
 		hs = append(hs, tui.Hint{Text: l.T("esc drop picks"), Rank: 1})
 	}
-	return hs
+	return append(hs, tui.Hint{Text: m.quitHint(), Rank: 0})
 }
 
 func (s *contactsScreen) guide(l loc) tui.Section {
@@ -418,7 +418,7 @@ func (s *contactsScreen) guide(l loc) tui.Section {
 		{Keys: "t / N", What: l.T("tags (comma separated) / note")},
 		{Keys: "h", What: l.T("hide or show")},
 		{Keys: "v", What: l.T("mark reviewed: accept the current upstream name")},
-		{Keys: "V", What: l.T("the active curated set, or also the cold archive (chats out of scope, history kept)")},
+		{Keys: "V", What: l.T("the chats being synced, or also paused chats (out of sync, history kept)")},
 		{Keys: "space / ctrl+a", What: l.T("pick the contact / every listed one (again: drop them); esc drops the picks")},
 		{Keys: "i / x / c", What: l.T("include, exclude or clear the picked contacts' chats (or the one under the cursor); group-only speakers are skipped")},
 		{Keys: "enter / tab", What: l.T("inspect (narrow: show the card); esc back")},

@@ -188,7 +188,7 @@ func TestUIAttachmentBadgesFit(t *testing.T) {
 	checkFits(t, m)
 	openAlice(t, m)
 	got := plain(m)
-	for _, want := range []string{"[file · missing]", "[HD · pending]", "[std · 17 B]", "4 with media", "? keys", "I details"} {
+	for _, want := range []string{"[file · missing]", "[HD · pending]", "[std · 17 B]", "4 with media", "? keys"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("chat view has no %q:\n%s", want, got)
 		}
@@ -465,7 +465,7 @@ func TestMediaColdArchiveToggle(t *testing.T) {
 	press(m, "4")
 	ms := m.screens[scrMedia].(*mediaScreen)
 	all := len(ms.items)
-	if all == 0 || !strings.Contains(plain(m), "V curated") {
+	if all == 0 || !strings.Contains(plain(m), "V paused") {
 		t.Fatalf("media: %d items\n%s", all, plain(m))
 	}
 	ctx := context.Background()
@@ -482,14 +482,14 @@ func TestMediaColdArchiveToggle(t *testing.T) {
 		t.Fatalf("curated media lists %d from the cold chat", len(ms.items))
 	}
 	m.detailed = true
-	if got := folded(plain(m)); !strings.Contains(got, "V adds the cold") {
+	if got := folded(plain(m)); !strings.Contains(got, "V adds paused chats") {
 		t.Fatalf("empty curated media:\n%s", plain(m))
 	}
 	press(m, "V")
-	if !ms.showCold || len(ms.items) != all || !strings.Contains(plain(m), "V +cold") {
+	if !ms.showCold || len(ms.items) != all || !strings.Contains(plain(m), "V hide paused") {
 		t.Fatalf("V: showCold %v, %d items, want %d\n%s", ms.showCold, len(ms.items), all, plain(m))
 	}
-	if g := sectionText(ms.guide(m.loc)); !strings.Contains(g, "V: the active curated set's attachments") {
+	if g := sectionText(ms.guide(m.loc)); !strings.Contains(g, "V: attachments of the chats being synced") {
 		t.Fatalf("guide lacks V: %s", g)
 	}
 	checkFits(t, m)

@@ -489,10 +489,10 @@ func (s *sourcesScreen) view(m *uiModel, w, h int) string {
 
 func (s *sourcesScreen) help(m *uiModel) []tui.Hint {
 	l := m.loc
-	h := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}}
+	var h []tui.Hint
 	if !sourcesSplit(m).wide {
 		if s.detail {
-			h = []tui.Hint{{Text: l.T("↑↓ scroll"), Rank: 0}, {Text: l.T("esc back"), Rank: 0}}
+			h = []tui.Hint{{Text: l.T("esc back"), Rank: 0}}
 		} else {
 			h = append(h, tui.Hint{Text: l.T("enter details"), Rank: 0})
 		}
@@ -506,7 +506,7 @@ func (s *sourcesScreen) help(m *uiModel) []tui.Hint {
 		}
 	}
 	if s.syncable() != nil {
-		h = append(h, tui.Hint{Text: l.T("s sync this"), Rank: 1}, tui.Hint{Text: l.T("C chat list"), Rank: 2})
+		h = append(h, tui.Hint{Text: l.T("s sync this"), Rank: 0}, tui.Hint{Text: l.T("C chat list"), Rank: 0})
 	} else {
 		h = append(h, tui.Hint{Text: m.acct.syncHint(l), Rank: 3})
 	}

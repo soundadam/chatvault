@@ -71,12 +71,31 @@ func (m *uiModel) toggleHints() tea.Cmd {
 	return nil
 }
 
-// hintsChip is the footer's I hint: what pressing I shows next.
-func (m *uiModel) hintsChip() string {
+// chromeHints adds the shell's own hints to a footer: "? keys" just
+// before the quit hint (or last when there is none), and, while detailed
+// hints are on, "I quiet" to turn them off. Quiet shows no I hint: I and L
+// are in the keyboard guide, and L is the chip at the top right.
+func (m *uiModel) chromeHints(hs []tui.Hint) []tui.Hint {
+	rank := 0
 	if m.detailed {
-		return m.loc.T("I quiet")
+		rank = 1
 	}
-	return m.loc.T("I details")
+	keys := tui.Hint{Text: m.loc.T("? keys"), Rank: rank}
+	out := make([]tui.Hint, 0, len(hs)+2)
+	quit, placed := m.quitHint(), false
+	for _, h := range hs {
+		if h.Text == quit && !placed {
+			out, placed = append(out, keys), true
+		}
+		out = append(out, h)
+	}
+	if !placed {
+		out = append(out, keys)
+	}
+	if m.detailed {
+		out = append(out, tui.Hint{Text: m.loc.T("I quiet"), Rank: 1})
+	}
+	return out
 }
 
 // quietHelp keeps the hints a quiet footer shows: the ones ranked 0.
