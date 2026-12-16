@@ -11,7 +11,7 @@ How it works, using the Python 3 standard library only:
      pseudo-terminal at a fixed size (116x30 by default),
   2. answers the terminal queries Bubble Tea makes (the background color query
      decides the TUI's dark or light palette),
-  3. presses the keys of each scene (1 Chats, 4 Search, 5 Scope, 7 Storage, ...)
+  3. presses the keys of each scene (1 Curate, 2 Chats, 5 Search, 7 Storage, ...)
      and waits until the screen stops changing,
   4. replays the program's output through a small VT/ANSI emulator, and
   5. draws the resulting cell grid as an SVG "terminal window" in a dark and a
@@ -89,19 +89,19 @@ class Scene:
 def scenes_for(lang: str) -> list[Scene]:
     term = SEARCH_TERM[lang]
     return [
-        Scene("chats", ["1", 0.3, "<down>"], "1 Chats: list + live preview"),
+        # The TUI opens on Curate: kind tracks, chat rows and the curator card.
+        Scene("curate", ["1", 0.3, "<down>"], "1 Curate: the curated set, track by track"),
+        Scene("chats", ["2", 0.3, "<down>"], "2 Chats: list + live preview"),
         # I toggles the quiet / detailed hints (a no-op on builds without it).
-        Scene("chats-detailed", ["1", "I", 0.3], "1 Chats with detailed hints (I)"),
+        Scene("chats-detailed", ["2", "I", 0.3], "2 Chats with detailed hints (I)"),
         # Search focuses its input on open: type the word, then step into the hits.
-        Scene("search", ["4", 0.3, term, 0.8, "<down>"], "4 Search across WeChat and QQ"),
-        # Scope is per account: A switches from "all sources" to the demo's WeChat account.
-        Scene("scope", ["5", 0.3, "A", 0.3], "5 Scope: selective sync"),
+        Scene("search", ["5", 0.3, term, 0.8, "<down>"], "5 Search across WeChat and QQ"),
         Scene("storage", ["7", 0.3], "7 Storage hub"),
     ]
 
 
 # Restore the default (quiet) hints before the next scene when a scene toggled them.
-SCENE_RESET = {"chats-detailed": ["I"], "scope": ["A", 0.2, "A"]}
+SCENE_RESET = {"chats-detailed": ["I"]}
 
 # ---------------------------------------------------------------------------
 # Themes for the SVG frame and the default / ANSI colors.

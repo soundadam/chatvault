@@ -20,21 +20,21 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-chats-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/tui-chats-light.png">
-    <img src="docs/assets/tui-chats-light.png" width="860" alt="chatvault 终端界面的「聊天」页：左侧是微信和 QQ 的会话列表，右侧实时预览选中会话的消息（合成演示数据）">
+    <img src="docs/assets/tui-chats-light.png" width="860" alt="chatvault 终端界面的「会话」页：左侧是微信和 QQ 的会话列表，右侧实时预览选中会话的消息（合成演示数据）">
   </picture>
   <br>
   <sub>截图来自 <code>chatvault demo</code> 的合成数据，不含任何真实聊天。不想安装？<a href="https://soundadam.github.io/chatvault/">在线试玩网页版 TUI</a> · <a href="https://chatvault.mintlify.site/">完整文档站</a>。</sub>
 </p>
 
 <details>
-<summary><b>更多截图：搜索、定向同步、存储，以及 7 步导览动画</b></summary>
+<summary><b>更多截图：策展台、搜索、存储，以及 7 步导览动画</b></summary>
 <br>
 
-| 4 搜索 | 5 定向同步 | 7 存储 |
+| 1 策展台 | 5 搜索 | 7 存储 |
 | :---: | :---: | :---: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-search-dark.png"><img src="docs/assets/tui-search-light.png" alt="搜索页：一次搜遍微信和 QQ，下方显示命中消息的上下文"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-scope-dark.png"><img src="docs/assets/tui-scope-light.png" alt="定向同步页：逐个勾选要同步的联系人和群"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-storage-dark.png"><img src="docs/assets/tui-storage-light.png" alt="存储页：vault、媒体和缓存各占多少空间，可一键清理缓存"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-curate-dark.png"><img src="docs/assets/tui-curate-light.png" alt="策展台：按类型分轨挑选要同步的聊天，右侧策展卡说明每个聊天为何在内或在外"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-search-dark.png"><img src="docs/assets/tui-search-light.png" alt="搜索页：一次搜遍微信和 QQ，下方显示命中消息的上下文"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-storage-dark.png"><img src="docs/assets/tui-storage-light.png" alt="存储页：vault、媒体和缓存各占多少空间，可一键清理缓存"></picture> |
 
-<p align="center"><img src="docs/assets/demo-tour.gif" width="760" alt="chatvault demo 的 7 步导览动画：依次介绍聊天、联系人、媒体、搜索、定向同步、来源和存储七个页面"></p>
+<p align="center"><img src="docs/assets/demo-tour.gif" width="760" alt="chatvault demo 的 7 步导览动画：依次介绍策展台、聊天、联系人、媒体、搜索、来源和存储七个页面"></p>
 
 </details>
 
@@ -101,22 +101,22 @@ chatvault sync                        # 复制、合并、解析、归档媒体�
 
 ```bash
 chatvault sync --catalog              # 只拉联系人和聊天列表，不写消息
-chatvault scope mode selected         # 白名单模式：只同步选中的聊天（mode all 则是黑名单）
+chatvault scope preset curated        # 策展模式：一对一聊天全收，群聊等逐个挑选（preset full 回到全部同步）
 chatvault scope include "家人群" 3     # 选中；scope exclude / scope clear 取消或清除标记
 chatvault sync                        # 只入库选中的聊天；之后再 include 的会自动补齐历史
 ```
 
-排除只会停止存新消息，从不删除 vault 已有内容。
+排除只会停止存新消息，从不删除 vault 已有内容：被排除的聊天成为「冷归档」，界面默认只显示策展集合，按 `V` 可连冷归档一起看。
 
 ## 终端界面
 
 | 页面 | 用途 |
 | --- | --- |
-| `1` 聊天 Chats | 会话列表与实时预览，别名、文件夹、隐藏 |
-| `2` 联系人 Contacts | 联系人整理、曾用名、只在群里说话的人 |
-| `3` 媒体 Media | 图片、文件、语音、视频，缺失项筛选 |
-| `4` 搜索 Search | 跨平台全文搜索，跳到上下文 |
-| `5` 定向同步 Scope | 勾选要同步的联系人和群 |
+| `1` 策展台 Curate | 按类型分轨挑选要同步、显示、给 MCP 读的聊天（策展集合） |
+| `2` 会话 Chats | 会话列表与实时预览，别名、文件夹、隐藏，`y` 复制当月 |
+| `3` 联系人 Contacts | 联系人整理、曾用名、只在群里说话的人 |
+| `4` 媒体 Media | 图片、文件、语音、视频，缺失项筛选 |
+| `5` 搜索 Search | 跨平台全文搜索，跳到上下文 |
 | `6` 来源 Sources | 检测微信/QQ 账号、读取 key、按来源同步 |
 | `7` 存储 Storage | 各部分占用空间，清理缓存 |
 
@@ -124,6 +124,8 @@ chatvault sync                        # 只入库选中的聊天；之后再 inc
 | --- | --- |
 | `s` | 同步 |
 | `ctrl+k` | 搜索 |
+| `E` | 导出抽屉：一次性导出或存为导出目标（策展台、会话列表、阅读器） |
+| `V` | 连冷归档一起看（会话、联系人、媒体、搜索） |
 | `L` | 中文 ↔ English |
 | `I` | 简洁 / 详细提示（默认简洁，保存在 `ui_prefs`） |
 | `T` | 7 步导览 |
@@ -131,7 +133,7 @@ chatvault sync                        # 只入库选中的聊天；之后再 inc
 
 ## 只读 MCP
 
-`chatvault mcp` 以只读方式打开 vault（`vault.OpenReadOnly`），只读取 `v_*` 视图与 `media/` 中归档的文件，从不写库、不同步、不碰 `sources/`。
+`chatvault mcp` 以只读方式打开 vault（`vault.OpenReadOnly`），只读取 `v_*` 视图与 `media/` 中归档的文件，从不写库、不同步、不碰 `sources/`。`list_chats`、`find_contacts`、`search_messages` 默认只读策展集合，传 `include_out_of_scope: true` 才包含冷归档。
 
 ```bash
 chatvault mcp --demo                              # 先用合成数据试

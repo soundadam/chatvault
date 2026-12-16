@@ -13,7 +13,7 @@ layer above the first can be thrown away and rebuilt.
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media), `merge` | never: only added to |
 | 2 derived | `chats`, `parsed`, `messages_fts`, `search_state`, `chat_catalog` | `sync` (merge, parse, media), `doctor --rebuild-derived`, `merge` | yes, from layer 1 (`chat_catalog`: see [Selective sync](#selective-sync)) |
-| 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_kinds`, `sync_scope_chats` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, `scope`, the TUI's saved views and Scope screen, export and backup runs | no |
+| 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_kinds`, `sync_scope_chats` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, `scope`, the TUI's saved views and Curate tab, export and backup runs | no |
 
 The tables and their columns are commented in
 [internal/vault/schema.go](https://github.com/soundadam/chatvault/blob/main/internal/vault/schema.go).

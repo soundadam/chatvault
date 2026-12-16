@@ -27,14 +27,14 @@ Terminal UI with full-text search · selective sync · read-only MCP for AI assi
 </p>
 
 <details>
-<summary><b>More screenshots: Search, Scope, Storage and the 7-stop tour</b></summary>
+<summary><b>More screenshots: Curate, Search, Storage and the 7-stop tour</b></summary>
 <br>
 
-| 4 Search | 5 Scope | 7 Storage |
+| 1 Curate | 5 Search | 7 Storage |
 | :---: | :---: | :---: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/tui-search-dark.png"><img src="docs/assets/en/tui-search-light.png" alt="Search tab: one query across WeChat and QQ, with the context of the selected hit below"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/tui-scope-dark.png"><img src="docs/assets/en/tui-scope-light.png" alt="Scope tab: tick the contacts and groups to sync"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/tui-storage-dark.png"><img src="docs/assets/en/tui-storage-light.png" alt="Storage tab: space used by the vault, media and caches, with cache cleanup"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/tui-curate-dark.png"><img src="docs/assets/en/tui-curate-light.png" alt="Curate tab: pick the chats to sync track by track, with a curator card explaining why each chat is in or out"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/tui-search-dark.png"><img src="docs/assets/en/tui-search-light.png" alt="Search tab: one query across WeChat and QQ, with the context of the selected hit below"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/tui-storage-dark.png"><img src="docs/assets/en/tui-storage-light.png" alt="Storage tab: space used by the vault, media and caches, with cache cleanup"></picture> |
 
-<p align="center"><img src="docs/assets/en/demo-tour.gif" width="760" alt="Animated 7-stop tour of chatvault demo: Chats, Contacts, Media, Search, Scope, Sources and Storage"></p>
+<p align="center"><img src="docs/assets/en/demo-tour.gif" width="760" alt="Animated 7-stop tour of chatvault demo: Curate, Chats, Contacts, Media, Search, Sources and Storage"></p>
 
 </details>
 
@@ -101,22 +101,22 @@ To **pick chats before syncing messages** (selective sync):
 
 ```bash
 chatvault sync --catalog              # contacts and the chat list only, no messages
-chatvault scope mode selected         # allow-list: only included chats sync (mode all = block-list)
+chatvault scope preset curated        # curated: one-to-one chats in, groups and the rest picked (preset full = everything)
 chatvault scope include "Family" 3    # include chats; scope exclude / scope clear undo or drop marks
 chatvault sync                        # stores the included chats; chats included later are backfilled
 ```
 
-Excluding a chat only stops new messages from being stored; it never deletes what the vault holds.
+Excluding a chat only stops new messages from being stored; it never deletes what the vault holds. Excluded chats become the cold archive: the TUI shows the curated set by default and `V` adds the cold archive.
 
 ## Terminal UI
 
 | Tab | What it is for |
 | --- | --- |
-| `1` Chats | Chat list with live preview; aliases, folders, hiding |
-| `2` Contacts | Contact triage, former names, people who only speak in groups |
-| `3` Media | Images, files, voice and video; filter missing items |
-| `4` Search | Full-text search across platforms, jump to context |
-| `5` Scope | Tick the contacts and groups to sync |
+| `1` Curate | Pick, track by track, the chats sync stores, the TUI shows and MCP reads (the curated set) |
+| `2` Chats | Chat list with live preview; aliases, folders, hiding; `y` copies the month |
+| `3` Contacts | Contact triage, former names, people who only speak in groups |
+| `4` Media | Images, files, voice and video; filter missing items |
+| `5` Search | Full-text search across platforms, jump to context |
 | `6` Sources | Detect WeChat / QQ accounts, read keys, sync per source |
 | `7` Storage | Disk usage per part, cache cleanup |
 
@@ -124,6 +124,8 @@ Excluding a chat only stops new messages from being stored; it never deletes wha
 | --- | --- |
 | `s` | Sync |
 | `ctrl+k` | Search |
+| `E` | Export drawer: export once or save a target (Curate, Chats list, reader) |
+| `V` | Show the cold archive too (Chats, Contacts, Media, Search) |
 | `L` | English ↔ 中文 |
 | `I` | Quiet / Detailed hints (Quiet by default, saved in `ui_prefs`) |
 | `T` | 7-stop tour |
@@ -131,7 +133,7 @@ Excluding a chat only stops new messages from being stored; it never deletes wha
 
 ## Read-only MCP
 
-`chatvault mcp` opens the vault read-only (`vault.OpenReadOnly`), reads only the `v_*` views and the files archived in `media/`, and never writes, syncs or touches `sources/`.
+`chatvault mcp` opens the vault read-only (`vault.OpenReadOnly`), reads only the `v_*` views and the files archived in `media/`, and never writes, syncs or touches `sources/`. `list_chats`, `find_contacts` and `search_messages` read the curated set by default; `include_out_of_scope: true` adds the cold archive.
 
 ```bash
 chatvault mcp --demo                              # try it on synthetic data first
