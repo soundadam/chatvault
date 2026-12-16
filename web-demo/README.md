@@ -76,14 +76,23 @@ the visitor clicks into the terminal.
 
 ## Keys
 
-| Key           | Action                                                   |
-| ------------- | -------------------------------------------------------- |
-| `1`–`7`       | Chats, Contacts, Media, Search, Scope, Sources, Storage  |
-| `ctrl+k`      | Search messages                                          |
-| `L`           | Switch English / 中文                                     |
-| `I`           | Quiet or detailed hints                                  |
-| `T`, `.`, `,` | Start or end the tour, next stop, previous stop          |
-| `?`           | Keyboard guide with the keys for the current screen      |
+| Key           | Action                                                                    |
+| ------------- | ------------------------------------------------------------------------- |
+| `1`–`7`       | Curate, Chats, Contacts, Media, Search, Sources, Storage                  |
+| `ctrl+k`      | Search messages                                                           |
+| `L`           | Switch English / 中文                                                      |
+| `I`           | Quiet or detailed hints                                                   |
+| `T`, `.`, `,` | Start or end the tour, next stop, previous stop                           |
+| `?`           | Keyboard guide with the keys for the current screen                       |
+
+On Curate, `←`/`→` (or `[`/`]`) pick a track (chat kind) and `u` cycles the
+slice (all, active, out, marked). `space` picks a chat and `ctrl+a` picks every
+listed one. `i`, `x` and `c` include, exclude or clear the picked chats (or the
+selected one). `m` switches the current track between every chat and picked
+chats only, `P` switches the account between the curated and full presets, and
+`A` switches the account. `tab` opens the curator card, which says why a chat is
+in or out; `a`, `f`, `t` and `N` edit its alias, folder, tags and note.
+Catalog-only chats (in the chat list, never synced) appear only on Curate.
 
 Every key also has a clickable chip, so the demo works on touch screens.
 Viewports narrower than 860px show one pane at a time, switching between the
