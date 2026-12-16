@@ -1,12 +1,12 @@
 ---
 title: "Vault contract"
-description: "The stable, read-only contract of vault.sqlite (schema v8): guarantees, the v_* SQL views including v_chat_scope, the doctor contract, and what MCP exposes."
+description: "The stable, read-only contract of vault.sqlite (schema v9): guarantees, the v_* SQL views including v_chat_scope, the doctor contract, and what MCP exposes."
 ---
 
 # Plaintext Vault Contract
 
 `vault.sqlite` is an **unencrypted standard SQLite 3 database** (WAL mode,
-schema version 8 at the time of writing) that
+schema version 9 at the time of writing) that
 acts as the single source of truth for all imported messaging accounts across
 platforms (`wechat`, `qq`, ...). Encryption is applied only when copying
 backups to external destinations (`chatvault backup add --recipients-file ...`).
@@ -46,11 +46,15 @@ than internal base tables. Columns in these views are additive-only:
 - **`v_chats`**: `source_id, platform, account, chat, kind, display_name, alias, contact_name, folder, hidden, tags, note, message_count, first_time, last_time`
 - **`v_messages`**: `id, source_id, platform, account, chat, chat_kind, time, sender, sender_name, kind, text, data, recalled`
 - **`v_attachments`**: `id, message_id, source_id, platform, account, chat, role, variant, status, filename, ext, size, rel_path, sha256`
-- **`v_chat_scope`** (schema v8): `source_id, platform, account, chat, kind, mode, mark, in_scope, message_count, seen, skipped, last_time`.
+- **`v_chat_scope`** (schema v8; `kind_mode` added in v9): `source_id, platform, account, chat, kind, mode, mark, in_scope, message_count, seen, skipped, last_time, kind_mode`.
   One row per chat a source knows from its messages, its chat list
   (`sync --catalog`) or a scope mark. `mode` is the source's sync scope
-  (`all` or `selected`), `mark` is `include`, `exclude` or empty, and
-  `in_scope` is 1 when `sync` stores the chat's new messages. An
+  (`all` or `selected`), `kind_mode` is the mode of the chat kind's track
+  (`all`, `selected`, or empty when the kind follows `mode`), `mark` is
+  `include`, `exclude` or empty, and `in_scope` is 1 when `sync` stores the
+  chat's new messages: an `exclude` mark gives 0, an `include` mark 1,
+  otherwise `kind_mode`, else `mode`, decides. The chats with `in_scope = 1`
+  are the curated set. An
   out-of-scope chat can still have `message_count > 0`, because excluding
   never deletes what the vault has (see
   [Selective sync](data-model.md#selective-sync)). `skipped` is 1 while
@@ -78,8 +82,8 @@ Selective sync never deletes, so a reader cannot tell from `v_messages`
 alone whether a chat's history is complete. Join on `v_chat_scope`:
 
 - `in_scope = 0 AND message_count > 0`: the chat is excluded (or not
-  included in `selected` mode); its older messages are kept (`out·kept`),
-  but new ones are not being archived.
+  included where its track or source is `selected`); its older messages are
+  kept (the cold archive, `out·kept`), but new ones are not being archived.
 - `skipped = 1`: messages were left out while the chat was out of scope and
   wait for a backfill on the next sync.
 
@@ -95,10 +99,15 @@ treat such chats as possibly incomplete and say so.
   `chatvault://sources`, `chatvault://guide`; prompts `summarize_chat`,
   `find_decision`, `person_brief`, `find_files`.
 - **Scope awareness**: `list_sources` reports `sync_scope_mode`,
-  `excluded_chats` and `pending_backfill` per source; `list_chats` reports
-  `in_scope` per chat (and accepts `since` / `until` / `sort`);
-  `search_messages` adds a note when the searched chat is out of scope; the
-  overview resource warns when any source has out-of-scope chats.
+  `kind_policies`, `active_chats`, `cold_archive_chats`, `excluded_chats`
+  and `pending_backfill` per source. `list_chats`, `find_contacts` and
+  `search_messages` cover only the curated set (`in_scope = 1`) unless
+  called with `include_out_of_scope: true` (`list_chats` also takes
+  `out_of_scope_only`), and report `in_scope` per chat or person;
+  `list_chats` accepts `since` / `until` / `sort`. `search_messages` adds a
+  note when a named chat is in the cold archive or when an empty result may
+  be hiding one; `get_messages` reads any chat. The overview resource warns
+  when any source has out-of-scope chats.
 - **`include_content`**: `get_attachment` returns only paths and metadata by
   default. With `include_content: true` it embeds images (PNG, JPEG, GIF,
   WebP, detected by content, at most 2 MiB) as MCP image content and small

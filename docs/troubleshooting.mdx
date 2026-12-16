@@ -28,7 +28,7 @@ Never attach `vault.sqlite`, files from the vault's `sources/` folder, key files
 ## "vault schema N is newer than this chatvault knows"
 
 ```text
-vault schema 8 is newer than this chatvault knows (7), so it was not opened.
+vault schema 9 is newer than this chatvault knows (8), so it was not opened.
 ```
 
 The vault was last written by a newer chatvault than the one now running. The vault was **not** changed. Usually an older binary comes first in your `PATH`, for example a `make install` copy in `~/.local/bin` ahead of the Homebrew one, or the other way round.
@@ -86,7 +86,11 @@ Short terms (one or two Chinese characters such as `发票`) are matched without
 
 ## A chat stopped getting new messages
 
-Check whether it is out of [sync scope](/selective-sync): `chatvault scope --all`, or **5 Scope** in the TUI. Out-of-scope chats with history show `out·kept`. Include the chat again and the next sync backfills what was skipped.
+Check whether it is out of [sync scope](/selective-sync): `chatvault scope --all`, or **1 Curate** in the TUI. Out-of-scope chats with history (the cold archive) show `out·kept` in the command and `◌` on 1 Curate; the browsing tabs hide them until you press `V`. Include the chat again and the next sync backfills what was skipped.
+
+## A chat is missing from Chats, Search or MCP
+
+The browsing tabs and MCP show the curated set by default. A chat outside it (the cold archive) is still in the vault: press `V` on 2 Chats, 3 Contacts, 4 Media or 5 Search, or ask the AI client to pass `include_out_of_scope: true`. To bring it back for good, include it on **1 Curate** (`i`) or with `chatvault scope include <chat>`.
 
 ## MCP connection issues
 

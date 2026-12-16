@@ -9,7 +9,7 @@ and read-only MCP access.
   `internal/source/all` (registers built-in platform drivers),
   `internal/wechat` (WeChat local archive reader),
   `internal/qq` (QQ local archive reader),
-  `internal/vault` (schema v8 incl. selective-sync scope, `OpenReadOnly`, `v_*` SQL views, ingest, queries, FTS5 search),
+  `internal/vault` (schema v9 incl. selective-sync scope with per-kind tracks, `OpenReadOnly`, `v_*` SQL views, ingest, queries, FTS5 search),
   `internal/parse` (platform-dispatched message parser registry, incl. `internal/parse/qq`),
   `internal/export` (Markdown / JSONL / TXT / JSON exports and asset handling),
   `internal/mcp` (read-only stdio MCP server, embedded guide/prompts/resources),

@@ -1,11 +1,11 @@
 ---
 title: "Data model"
-description: "How vault.sqlite (schema v8) is laid out in three layers, how messages, search, media, selective sync, exports and backups work, and the invariants doctor and merge keep."
+description: "How vault.sqlite (schema v9) is laid out in three layers, how messages, search, media, selective sync, exports and backups work, and the invariants doctor and merge keep."
 ---
 
 # Data model
 
-The vault is one SQLite file, `vault.sqlite`, at **schema version 8**
+The vault is one SQLite file, `vault.sqlite`, at **schema version 9**
 (`PRAGMA user_version`), in three layers. Each layer has one writer, so any
 layer above the first can be thrown away and rebuilt.
 
@@ -13,7 +13,7 @@ layer above the first can be thrown away and rebuilt.
 |---|---|---|---|
 | 1 imported | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | `sync` (merge, media), `merge` | never: only added to |
 | 2 derived | `chats`, `parsed`, `messages_fts`, `search_state`, `chat_catalog` | `sync` (merge, parse, media), `doctor --rebuild-derived`, `merge` | yes, from layer 1 (`chat_catalog`: see [Selective sync](#selective-sync)) |
-| 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_chats` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, `scope`, the TUI's saved views and Scope screen, export and backup runs | no |
+| 3 user | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_kinds`, `sync_scope_chats` | `chat set`/`hide`/`unhide`, `contacts set`, `alias import`, `export add`, `backup add`, `scope`, the TUI's saved views and Curate tab, export and backup runs | no |
 
 The tables and their columns are commented in
 [internal/vault/schema.go](https://github.com/soundadam/chatvault/blob/main/internal/vault/schema.go).
@@ -162,19 +162,26 @@ column or view for them. The MCP `find_contacts` tool matches and returns them
 ## Selective sync
 
 Schema version 8 adds a per-source sync scope: which chats `sync` stores
-messages of. It is set with `chatvault scope` or the TUI's Scope screen (5),
+messages of; schema version 9 adds a mode per chat kind (a track). The chats
+in scope are the account's **curated set**. It is set with `chatvault scope`
+or the TUI's Curate screen (1),
 and works the same for every platform, because the vault enforces it in
 `Run.Messages` rather than in the drivers.
 
 | table | what |
 |---|---|
 | `sync_scope` | one row per source that has a mode: `all` (the default, also when there is no row) or `selected` |
+| `sync_scope_kinds` | per-kind tracks (schema 9): one row per `(source_id, kind)` that overrides the source's mode for unmarked chats of that kind (`direct`, `group`, `openim`, `official`, `system`, `other`), `all` or `selected` |
 | `sync_scope_chats` | per-chat marks, `include` or `exclude`, keyed by `(source_id, chat)` |
 | `chat_catalog` | every chat a source offered the vault: kind, the most messages one run offered (`seen`), first and last time, the last run, and `skipped = 1` once some of its messages were left out |
 
-A chat is in scope unless it is excluded, and, in mode `selected`, only if it
-is included; an `exclude` mark wins in both modes. The default (`all`, no
-marks) stores everything, as before. Contacts and `contact_history` are
+A chat's `exclude` mark keeps it out and an `include` mark keeps it in.
+Otherwise the mode of its kind's track decides, and without a track the
+source's mode: `all` stores it, `selected` does not. The default (`all`, no
+tracks, no marks) stores everything, as before; with no `sync_scope_kinds`
+rows a vault decides exactly as schema 8 did. The presets are `curated`
+(mode `selected`, the `direct` track `all`) and `full` (mode `all`, no
+tracks); both keep the marks. Contacts and `contact_history` are
 always stored, whatever the scope. Out-of-scope messages are not written to
 `messages` or `revisions`, the `chats` row is not touched, and their media is
 not fetched (`PendingMedia` and `UpgradableImages` follow the scope).
@@ -187,15 +194,19 @@ username or name.
 
 **Excluding is append-only.** Like everything in layer 1, messages already in
 the vault stay when their chat goes out of scope: excluding only stops new
-ones. `scope` and the Scope screen show such chats as `out·kept` with the
-number of messages kept.
+ones. Such chats are the **cold archive**: `scope` shows them as `out·kept`
+with the number of messages kept and the Curate screen as `◌`. The TUI's
+browsing tabs and MCP's list and search tools show only the curated set by
+default and reach the cold archive on request (`V`, `include_out_of_scope`);
+exports include it unless a target is `--curated`.
 
 **Backfill.** Drivers sync incrementally per source database (a database
 already read is not read again until it changes), so the messages of a chat
 left out while it was out of scope would not come back by themselves. When
 `Run.Messages` leaves messages out it sets `chat_catalog.skipped`. Before a
 source's merge, the pipeline checks for chats that are in scope again (an
-`include`, a cleared `exclude`, or `selected` → `all`) and still `skipped`;
+`include`, a cleared `exclude`, or the source or its track `selected` →
+`all`) and still `skipped`;
 if there are any, it marks every database in the source's `state.json` as
 unmerged, so the merge reads the source in full once. Messages are keyed by
 `(source_id, chat, msg_key)`, so nothing already there is added twice. After
@@ -394,7 +405,7 @@ it: the next run writes it again.
 
 ## Safety snapshots (`.migrations/`)
 
-Before `Open` upgrades an **existing** vault (`0 < user_version < 8`), it
+Before `Open` upgrades an **existing** vault (`0 < user_version < 9`), it
 writes a consistent copy of the database with `VACUUM INTO` into
 `<vault>/.migrations/` (mode `0700`): first to a temporary name, then renamed
 to `pre-v<from>-to-v<to>-<YYYYMMDDTHHMMSSZ>.sqlite` (with a suffix if that
@@ -435,8 +446,8 @@ same monotonic rule sync follows. Running the same merge twice adds nothing.
 ## Changing the schema
 
 - `migrations[i]` takes the vault from `user_version` i to i+1. A released
-  migration is never edited; a change is a new entry at the end. Schema 8 is
-  `migrations[0..7]`.
+  migration is never edited; a change is a new entry at the end. Schema 9 is
+  `migrations[0..8]`.
 - Prefer adding columns and tables over changing them. Layer 2 can instead be
   rebuilt: bump a platform's parser version (`parse.PlatformVersion`) and the
   next sync reparses that platform, or run `chatvault doctor --rebuild-derived`.
