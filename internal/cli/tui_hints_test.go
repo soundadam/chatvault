@@ -46,7 +46,7 @@ func TestResolveUIHints(t *testing.T) {
 	}
 }
 
-// show opens screen scr and leaves its input, as 4 Search focuses its
+// show opens screen scr and leaves its input, as 5 Search focuses its
 // query (keys there type, and the footer is the input's own).
 func show(m *uiModel, scr string) {
 	press(m, scr)

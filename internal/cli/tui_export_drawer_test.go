@@ -520,3 +520,15 @@ func TestExportDrawerSafeName(t *testing.T) {
 		}
 	}
 }
+
+func TestExportDrawerCuratedRespectsAccountScope(t *testing.T) {
+	m, d, _ := drawerModel(t)
+	d.open(loc{}, exportDrawerOpen{CuratedCount: 2, Platform: "wechat", Account: "demo_wechat", VaultDir: m.v.Dir})
+	cfg, err := d.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.CuratedOnly || !slices.Equal(cfg.Platforms, []string{"wechat"}) || !slices.Equal(cfg.Accounts, []string{"demo_wechat"}) {
+		t.Fatalf("curated config with account scope: %+v", cfg)
+	}
+}

@@ -170,7 +170,7 @@ func (s *sourcesScreen) sync(m *uiModel) tea.Cmd {
 }
 
 // catalog is C: the selected account's contacts and chat list, no
-// messages, so 5 Scope can choose what to sync.
+// messages, so 1 Curate can choose what to sync.
 func (s *sourcesScreen) catalog(m *uiModel) tea.Cmd {
 	_, sel := s.selected()
 	a := s.syncable()

@@ -652,9 +652,7 @@ var zhCatalog = map[string]string{
 	"nothing to copy: %s has no messages in %s": "没有可复制的内容：%s 在 %s 没有消息",
 	"copied %d messages (%s) to clipboard":      "已复制 %d 条消息（%s）到剪贴板",
 
-	// Chinese for the curated / cold-archive view in Contacts, Media and Search
-	// (W2-B2). Kept apart from tui_i18n_zh.go so parallel work does not collide;
-	// fold it in once the waves have merged.
+	// Curated / cold-archive view in Contacts, Media and Search.
 	// Shared: the V toggle in status lines and help bars.
 	"V curated": "V 策展",
 	"V +cold":   "V +冷归档",
@@ -683,8 +681,7 @@ var zhCatalog = map[string]string{
 	"No messages match in the curated set, but the cold archive has some: V shows them.":         "策展集里没有匹配的消息，但冷归档里有：按 V 显示。",
 	"search the active curated set, or also the cold archive (chats out of scope, history kept)": "在活跃的策展集中搜索，或同时搜索冷归档（范围外的会话，历史已保留）",
 
-	// The Curate Desk's Chinese, kept apart from tui_i18n_zh.go so the screen
-	// could be built alongside other screens; Wave 3 may fold it in.
+	// Curate Desk (tui_curate.go, tui_curate_view.go).
 	// screen, funnel and summary
 	"Curate":                     "策展台",
 	"Curator card":               "策展卡",
@@ -752,8 +749,7 @@ var zhCatalog = map[string]string{
 	"sync the chat list only, no messages (sync --catalog) / reload":          "只同步会话列表，不含消息（sync --catalog）/ 重新加载",
 	"Curated chats are what sync stores, the TUI shows and MCP reads by default. Leaving one out keeps what the vault has (a cold archive); putting it back in backfills on the next sync.": "已策展的会话会被同步保存、在 TUI 中显示，并默认供 MCP 读取。排除某个会话时，库中已有的消息会保留（冷归档）；重新纳入后，下次同步会补全。",
 
-	// Chinese for the export drawer (tui_export_drawer.go); Wave 3 folds it into
-	// tui_i18n_zh.go.
+	// Export drawer (tui_export_drawer.go).
 	"Export":                           "导出",
 	"Time":                             "时间",
 	"Months":                           "月份",
@@ -811,7 +807,7 @@ var zhCatalog = map[string]string{
 	"%s keeps its own sync scope · syncing the chat list":                                              "%s 保留已有的同步范围 · 正在同步会话列表",
 	"recommended: curated mode, one-to-one chats in and groups and the rest picked by you":             "推荐：策展模式，私聊纳入，群聊及其他会话由你挑选",
 
-	// Wave 3 assembly: Curate as tab 1, the tour, the guide and onboarding
+	// Shell, tour, guide and onboarding for the 7-tab curated layout.
 	"%s is set up · C syncs its chat list for 1 Curate · s syncs it · T takes the tour": "%s 已设置好 · C 同步会话列表供 1 策展台 选择 · s 同步该账号 · T 开始导览",
 	"C chat list only (for 1 Curate)": "C 仅同步会话列表（供 1 策展台 使用）",
 	"Choose the chats sync stores, the TUI shows and MCP reads: every chat, or only the curated set (P). Archiving a chat keeps what is already in the vault.": "选择同步保存、TUI 显示、MCP 读取哪些会话：全部，或只要精选（P）。把会话移入冷归档后，已在存档库里的记录仍会保留。",

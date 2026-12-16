@@ -94,7 +94,11 @@ func (chatsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	}
 	if k.String() == "E" {
 		picked, filtered, n := m.chatsExportTargets()
-		return m.openExport(exportDrawerOpen{Title: m.loc.T("Chats"), Picked: picked, Filtered: filtered, CuratedCount: n})
+		req := exportDrawerOpen{Title: m.loc.T("Chats"), Picked: picked, Filtered: filtered, CuratedCount: n}
+		if src, ok := m.acct.selected(); ok && m.acct.multi() {
+			req.Platform, req.Account = src.Platform, src.Account
+		}
+		return m.openExport(req)
 	}
 	return m.updateList(k)
 }

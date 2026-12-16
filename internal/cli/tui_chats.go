@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -120,8 +121,8 @@ func (m *uiModel) applyFilter() {
 		keep, keepSrc = c.Chat, c.SourceID
 	}
 	if m.selectID != "" {
-		// A chat named by id alone (a search jump, the tour) may be on
-		// another account than the one selected before, or in the cold
+		// A chat named by id alone (a search jump, Curate open, the tour) may
+		// be on another account than the one selected before, or in the cold
 		// archive: show that too, so the chat is listed.
 		keep, keepSrc, m.selectID = m.selectID, 0, ""
 		for i := range m.chats {
@@ -148,6 +149,27 @@ func (m *uiModel) applyFilter() {
 			m.cursor = len(m.shown)
 		}
 		m.shown = append(m.shown, i)
+	}
+}
+
+// ensureChatVisible adjusts the Chats list's account and filter pills so an
+// explicit jump (from Curate or Search) lands on a listed chat.
+func (m *uiModel) ensureChatVisible(c vault.Chat) {
+	if c.Hidden {
+		m.view.hidden = true
+	}
+	if !m.view.allows(c.Kind, c.Hidden, c.Count) {
+		k := c.Kind
+		if !slices.Contains(m.view.kinds, k) {
+			k = "other"
+		}
+		delete(m.view.off, k)
+		if m.view.min > c.Count {
+			m.view.min = 0
+		}
+	}
+	if !m.acct.has(c.SourceID) {
+		m.acct.only = 0
 	}
 }
 
@@ -383,15 +405,14 @@ func (m *uiModel) markChats(mark string) tea.Cmd {
 }
 
 // keepAfterMark is the chat the cursor should rest on once targets are
-// marked: the one under it, unless that chat leaves the list for the cold
-// archive, then the nearest listed chat that stays (none: "").
+// excluded while the cold archive is hidden: the nearest listed chat that
+// stays, or "" for include/clear (applyFilter keeps the selected chat if it
+// stays in scope without forcing showCold on when clearing a mark drops it
+// into the cold archive).
 func (m *uiModel) keepAfterMark(targets []*vault.Chat, mark string) string {
 	c := m.selected()
-	if c == nil {
+	if c == nil || mark != vault.MarkExclude || m.view.showCold {
 		return ""
-	}
-	if mark != vault.MarkExclude || m.view.showCold {
-		return c.Chat
 	}
 	marked := map[vault.PrefID]bool{}
 	for _, t := range targets {

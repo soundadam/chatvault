@@ -53,7 +53,7 @@ type curateScreen struct {
 	folderAt int
 
 	// onOpenChat, when set, opens an archived chat (enter on a chat with
-	// messages) in the reader. Wave 3 wires it to the Chats screen.
+	// messages) in the reader.
 	onOpenChat func(m *uiModel, c vault.Chat) tea.Cmd
 	// onExport, when set, is what E does: open the export drawer with the
 	// picked chats, the listed ones, and how many chats are curated. With
@@ -748,8 +748,6 @@ func scopeNote(l loc, ctx context.Context, v *vault.Vault, src vault.Source, did
 	}
 	return did, nil
 }
-
-// syncCatalog stores the contacts and chat list of the account shown (or of
 
 // scopeModeName is a scope mode as the screen names it.
 func scopeModeName(l loc, mode string) string {

@@ -269,3 +269,27 @@ func TestChatReaderCopiesMonth(t *testing.T) {
 		t.Fatalf("status %q, want %q", m.status, want)
 	}
 }
+
+func TestChatClearMarkLeavesShowColdOff(t *testing.T) {
+	dir, src := seedAliasVault(t)
+	v := openVault(t, dir)
+	ctx := context.Background()
+	if err := v.ApplyScopePreset(ctx, src.ID, vault.ScopePresetCurated); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.MarkChats(ctx, src.ID, vault.MarkInclude, []string{"room1@chatroom"}); err != nil {
+		t.Fatal(err)
+	}
+	m := chatsModel(t, v, 100, 20)
+	selectChat(t, m, "room1@chatroom")
+	press(m, "c")
+	if m.view.showCold {
+		t.Fatalf("clearing an include mark should not flip showCold on; status=%q", m.status)
+	}
+	if strings.Contains(shownChats(m), "room1@chatroom") {
+		t.Fatalf("room1@chatroom should have left the curated list: %s", shownChats(m))
+	}
+	if !strings.Contains(m.status, "cleared the mark of 1 chat") {
+		t.Fatalf("status should report cleared mark, got %q", m.status)
+	}
+}

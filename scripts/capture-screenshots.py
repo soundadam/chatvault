@@ -379,6 +379,13 @@ class Screen:
             self.x = min(self.cols - 1, self.x + n(0))
         elif final == "D":
             self.x = max(0, self.x - n(0))
+        elif final == "I":  # CHT: cursor forward n tab stops
+            for _ in range(n(0)):
+                self.x = min(self.cols - 1, (self.x // 8 + 1) * 8)
+        elif final == "Z":  # CBT: cursor backward n tab stops
+            for _ in range(n(0)):
+                if self.x > 0:
+                    self.x = ((self.x - 1) // 8) * 8
         elif final == "E":
             self.x, self.y = 0, min(self.rows - 1, self.y + n(0))
         elif final == "F":

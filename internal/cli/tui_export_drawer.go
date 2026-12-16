@@ -32,6 +32,8 @@ type exportDrawerOpen struct {
 	CuratedCount int              // chats in the active curated set
 	FixedChat    *export.ChatRef  // the one chat the reader shows; locks the scope
 	DefaultMonth string           // YYYY-MM, as the reader's month: preselects that month
+	Platform     string           // optional: limit "all curated" to this platform
+	Account      string           // optional: limit "all curated" to this account
 	VaultDir     string
 }
 
@@ -385,6 +387,12 @@ func (d *exportDrawer) config() (export.Config, error) {
 		cfg.Hidden = true
 	} else {
 		cfg.CuratedOnly = true
+		if d.req.Platform != "" {
+			cfg.Platforms = []string{d.req.Platform}
+		}
+		if d.req.Account != "" {
+			cfg.Accounts = []string{d.req.Account}
+		}
 	}
 	var err error
 	if cfg.SinceMonth, cfg.UntilMonth, err = d.months(); err != nil {

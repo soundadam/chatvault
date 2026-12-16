@@ -133,8 +133,8 @@ func (s *curateScreen) summary(m *uiModel, w int) string {
 			cold++
 		}
 	}
-	line := tui.Fg(th.Brand).Bold(true).Render(l.Tf("Curated %d / %d", s.curated(), len(s.chats))) +
-		th.MutedStyle().Render(l.T(" active → Sync · TUI · MCP"))
+	head := tui.Fg(th.Brand).Bold(true).Render(l.Tf("Curated %d / %d", s.curated(), len(s.chats)))
+	slogan := th.MutedStyle().Render(l.T(" active → Sync · TUI · MCP"))
 	var extra []string
 	if p := s.presetName(l); p != "" {
 		extra = append(extra, l.Tf("preset %s", p))
@@ -145,8 +145,13 @@ func (s *curateScreen) summary(m *uiModel, w int) string {
 	if cold > 0 {
 		extra = append(extra, l.Tn(cold, "%d cold archive", "%d cold archives", cold))
 	}
+	tail := ""
 	if len(extra) > 0 {
-		line += th.MutedStyle().Render(" · ") + strings.Join(extra, th.MutedStyle().Render(" · "))
+		tail = th.MutedStyle().Render(" · ") + strings.Join(extra, th.MutedStyle().Render(" · "))
+	}
+	line := head + slogan + tail
+	if ansi.StringWidth(line) > w {
+		line = head + tail
 	}
 	return ansi.Truncate(line, w, "…")
 }
@@ -235,7 +240,12 @@ func (s *curateScreen) row(m *uiModel, c *vault.ScopeChat, w int, cur bool) stri
 		amount = l.Tf("seen %d", c.Seen)
 	}
 	state := scopeStateName(l, scopeState(c))
-	right := tui.Fit(kindShortName(l, c.Kind), 4) + " " + tui.Fit(state, 6) + " " + fmt.Sprintf("%9s", amount) + " "
+	stateW, amtW := 8, 8
+	if l.zh() {
+		stateW, amtW = 11, 7
+	}
+	padAmt := strings.Repeat(" ", max(0, amtW-ansi.StringWidth(amount))) + amount
+	right := tui.Fit(kindShortName(l, c.Kind), 4) + " " + tui.Fit(state, stateW) + " " + padAmt + " "
 	switch {
 	case w < 44:
 		right = state + " "
@@ -313,9 +323,9 @@ func (s *curateScreen) listView(m *uiModel, w, h int, focused bool) string {
 	return p.Render(th, w, h)
 }
 
-// why is the card's headline and the line under it: whether the chat is
-// curated and why, from the account's scope.
-func (s *curateScreen) why(m *uiModel, c *vault.ScopeChat) (head, why string) {
+// why is the card's headline, optional muted suffix, explanation line and
+// headline style, from the account's scope.
+func (s *curateScreen) why(m *uiModel, c *vault.ScopeChat) (head, sub, why string, style lipgloss.Style) {
 	th, l := m.theme, m.loc
 	kind := kindName(l, c.Kind)
 	reason := ""
@@ -325,27 +335,27 @@ func (s *curateScreen) why(m *uiModel, c *vault.ScopeChat) (head, why string) {
 	trackSelected := s.ss != nil && s.ss.EffectiveKindMode(c.Kind) == vault.ScopeSelected
 	switch {
 	case c.InScope && reason == vault.ScopeReasonChatInclude:
-		head = tui.Fg(th.Brand).Bold(true).Render(l.T("◆ Curated by hand"))
+		head, style = l.T("◆ Curated by hand"), tui.Fg(th.Brand).Bold(true)
 		if trackSelected {
-			head += th.MutedStyle().Render(l.Tf(" · overrides the %s track's default (off)", kind))
+			sub = l.Tf(" · overrides the %s track's default (off)", kind)
 		}
 		why = l.T("i put it in; c clears the mark")
 	case c.InScope:
-		head = tui.Fg(th.Text).Bold(true).Render(l.Tf("● In with the %s track", kind))
+		head, style = l.Tf("● In with the %s track", kind), tui.Fg(th.Text).Bold(true)
 		why = l.Tf("the %s track takes every chat; x leaves this one out", kind)
 		if reason == vault.ScopeReasonSourceAll {
 			why = l.T("the account takes every chat; x leaves this one out")
 		}
 	case c.Count > 0:
-		head = th.MutedStyle().Bold(true).Render(l.Tn(c.Count,
+		head, style = l.Tn(c.Count,
 			"◌ Cold archive · the vault keeps %d message, out of sync and MCP's default view",
-			"◌ Cold archive · the vault keeps %d messages, out of sync and MCP's default view", c.Count))
+			"◌ Cold archive · the vault keeps %d messages, out of sync and MCP's default view", c.Count), th.MutedStyle().Bold(true)
 	case c.Seen > 0:
-		head = tui.Fg(th.Faint).Bold(true).Render(l.Tn(c.Seen,
+		head, style = l.Tn(c.Seen,
 			"· Chat list only · about %d message upstream, not synced",
-			"· Chat list only · about %d messages upstream, not synced", c.Seen))
+			"· Chat list only · about %d messages upstream, not synced", c.Seen), tui.Fg(th.Faint).Bold(true)
 	default:
-		head = tui.Fg(th.Faint).Bold(true).Render(l.T("· Chat list only · not synced"))
+		head, style = l.T("· Chat list only · not synced"), tui.Fg(th.Faint).Bold(true)
 	}
 	if !c.InScope {
 		why = l.Tf("the %s track takes only picked chats; i puts this one in", kind)
@@ -353,7 +363,7 @@ func (s *curateScreen) why(m *uiModel, c *vault.ScopeChat) (head, why string) {
 			why = l.T("x left it out; c clears the mark")
 		}
 	}
-	return head, why
+	return head, sub, why, style
 }
 
 // cardView is the curator card: why the chat is in or out, who it is, and
@@ -382,8 +392,12 @@ func (s *curateScreen) cardView(m *uiModel, w, h int, focused bool) string {
 	day := func(t int64) string { return time.Unix(t, 0).Format("2006-01-02") }
 	p.Title, p.Info = c.Name(), kindName(l, c.Kind)
 
-	head, why := s.why(m, c)
-	add(" " + ansi.Truncate(head, max(1, in-1), "…"))
+	head, sub, why, headStyle := s.why(m, c)
+	if sub != "" && ansi.StringWidth(head+sub) <= max(10, in-2) {
+		add(" " + headStyle.Render(head) + muted.Render(sub))
+	} else {
+		wrap(head+sub, headStyle)
+	}
 	if why != "" {
 		wrap(why, muted)
 	}
@@ -433,6 +447,9 @@ func (s *curateScreen) cardView(m *uiModel, w, h int, focused bool) string {
 				text = l.T("(recalled)") + " " + text
 			}
 			who := or(r.SenderName, r.Sender)
+			if s.src.Self != "" && r.Sender == s.src.Self {
+				who = l.T("me")
+			}
 			if who != "" {
 				text = who + ": " + text
 			}

@@ -480,7 +480,11 @@ func (m *uiModel) openExport(req exportDrawerOpen) tea.Cmd {
 // exportCurated is Curate's E: the picked chats, those listed and the
 // curated set of the account shown.
 func (m *uiModel) exportCurated(picked, filtered []export.ChatRef, curatedCount int) tea.Cmd {
-	return m.openExport(exportDrawerOpen{Title: m.loc.T("Curate"), Picked: picked, Filtered: filtered, CuratedCount: curatedCount})
+	req := exportDrawerOpen{Title: m.loc.T("Curate"), Picked: picked, Filtered: filtered, CuratedCount: curatedCount}
+	if s := m.curate(); s.has() && len(s.sources) > 1 {
+		req.Platform, req.Account = s.src.Platform, s.src.Account
+	}
+	return m.openExport(req)
 }
 
 // openCurated is Curate's enter on a chat with messages: Chats, reading it.
@@ -488,14 +492,11 @@ func (m *uiModel) openCurated(c vault.Chat) tea.Cmd {
 	if c.SourceID == 0 {
 		c.SourceID = m.curate().src.ID
 	}
-	if !m.acct.has(c.SourceID) {
-		m.acct.only = 0
-	}
+	m.ensureChatVisible(c)
 	m.xd.close()
 	m.filter.Blur()
 	m.filter.SetValue("")
 	m.view.focus = false
-	// selectID lists the chat even in the cold archive (applyFilter).
 	m.active, m.mode, m.selectID = scrChats, modeChat, c.Chat
 	m.setStatus("", false)
 	return tea.Batch(m.load(), m.openChat(c))

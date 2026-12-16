@@ -612,3 +612,48 @@ func TestUICurateEmptyVault(t *testing.T) {
 		t.Fatalf("empty vault desk:\n%s", got)
 	}
 }
+
+func TestCurateCardSelfLabelAndWrapping(t *testing.T) {
+	m, s := curateFixture(t)
+	ctx := context.Background()
+	if _, err := m.v.DB.ExecContext(ctx, `UPDATE sources SET self = ? WHERE id = ?`, "wxid_self", s.src.ID); err != nil {
+		t.Fatal(err)
+	}
+	src := s.src
+	src.Self = "wxid_self"
+	run, err := m.v.BeginRun(ctx, src, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 11, 2, 12, 0, 0, 0, time.Local).Unix()
+	if err := run.Messages(ctx, "alice", []vault.Message{
+		{ServerID: 99, LocalType: 1, Time: t0, Sender: "wxid_self", Content: []byte("reply from self")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.v.Reparse(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	curateDrive(m, s, s.reload(m))
+
+	// Self sender renders as "me:" rather than the raw account ID.
+	curateCursorTo(t, m, s, "alice")
+	got := curateView(t, m, s, 116, 28)
+	if !strings.Contains(got, "me: reply from self") || strings.Contains(got, "wxid_self:") {
+		t.Errorf("card should render self sender as me:\n%s", got)
+	}
+
+	// At 116 columns the cold-archive verdict wraps instead of truncating,
+	// and the list's out·kept column stays intact.
+	curateCursorTo(t, m, s, "bob")
+	got = curateView(t, m, s, 116, 28)
+	if !strings.Contains(got, "MCP's default view") {
+		t.Errorf("116-col card truncated cold-archive verdict:\n%s", got)
+	}
+	if !strings.Contains(got, "out·kept") {
+		t.Errorf("116-col list truncated out·kept:\n%s", got)
+	}
+}

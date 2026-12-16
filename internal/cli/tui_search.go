@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -277,22 +276,7 @@ func (m *uiModel) jumpTo(h vault.SearchHit) tea.Cmd {
 			c = m.chats[i]
 		}
 	}
-	if c.Hidden {
-		m.view.hidden = true // so the list shows it
-	}
-	if !m.view.allows(c.Kind, c.Hidden, c.Count) {
-		k := c.Kind
-		if !slices.Contains(m.view.kinds, k) {
-			k = "other"
-		}
-		delete(m.view.off, k)
-		if m.view.min > c.Count {
-			m.view.min = 0
-		}
-	}
-	if !m.acct.has(c.SourceID) {
-		m.acct.only = 0
-	}
+	m.ensureChatVisible(c)
 	m.filter.Blur()
 	m.input.Blur()
 	m.filter.SetValue("")
