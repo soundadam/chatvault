@@ -6,6 +6,12 @@ All notable changes to chatvault are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The TUI tabs are now `1 Curate · 2 Chats · 3 Contacts · 4 Media · 5 Search · 6 Sources · 7 Storage` and the TUI opens on Curate; the old `5 Scope` tab is retired into `1 Curate` (track funnel, curator card, `i`/`x`/`c`, `m`, `P`, `u`, `C`, `a f t N`).
+- Browsing tabs and MCP's `list_chats`, `find_contacts` and `search_messages` show the curated set by default; `V` in the TUI and `include_out_of_scope` in MCP add the cold archive.
+- Docs updated for schema v9 (`sync_scope_kinds`, `v_chat_scope.kind_mode`), `scope kind` / `scope preset`, the export drawer (`E`), reader `y`, onboarding curated mode and the new `export add` filters (`--curated`, `--tag`, `--folder`, `--chat`, `--since-month`, `--until-month`).
+
 ## [0.4.0] - 2026-12-14
 
 QQ support, selective sync, a read-only MCP server, a calm bilingual TUI with

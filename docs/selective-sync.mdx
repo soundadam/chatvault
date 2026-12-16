@@ -5,16 +5,29 @@ description: "Choose which chats each account archives, before or after the firs
 
 By default chatvault archives every chat. Selective sync lets you choose per account, for example to keep busy advertising groups out, or to archive only family and work chats. It works the same for WeChat and QQ.
 
-## Modes and marks
+The chats an account has in scope are its **curated set**. They are what sync stores, what the TUI shows and what MCP reads by default. A chat left out keeps what the vault already has of it: a **cold archive**, still there with `V` in the TUI and `include_out_of_scope` in MCP.
 
-Each account (source) has a **mode** and optional per-chat **marks**:
+## Modes, tracks and marks
+
+Each account (source) has a **mode**, an optional mode per chat kind (a **track**), and optional per-chat **marks**:
 
 | Mode | Which chats sync stores |
 |---|---|
 | `all` (default) | Every chat except the ones marked `exclude` |
 | `selected` | Only the chats marked `include`, and never an excluded one |
 
-An `exclude` mark always wins. Contacts and the chat list are always synced, whatever the scope, so you can choose chats you have never archived.
+A track overrides the account's mode for unmarked chats of one kind: `direct`, `group`, `openim`, `official`, `system` or `other`. For example, mode `all` with the `group` track `selected` stores every one-to-one chat but only the groups you include.
+
+A chat's own mark always wins: `exclude` keeps it out, `include` keeps it in. Otherwise its track decides, and without a track the account's mode does. Contacts and the chat list are always synced, whatever the scope, so you can choose chats you have never archived.
+
+## Presets
+
+| Preset | Sets |
+|---|---|
+| `curated` | Mode `selected` with the `direct` track `all`: one-to-one chats are in, groups, official accounts and the rest only when you include them |
+| `full` | Mode `all` with no track: every chat but the excluded ones |
+
+Both keep the per-chat marks. Onboarding's curated mode (`C`) applies `curated` to a new account.
 
 ## Catalog first, then choose
 
@@ -35,7 +48,7 @@ You can pick chats before a single message is stored:
   </Step>
   <Step title="Choose">
     ```bash
-    chatvault scope mode selected
+    chatvault scope preset curated
     chatvault scope include "Family" 3 "Project X"
     ```
     Chats can be named by number, username or name.
@@ -48,7 +61,7 @@ You can pick chats before a single message is stored:
   </Step>
 </Steps>
 
-In the TUI, the same flow is `C` on **6 Sources** (or in onboarding), which syncs the chat list and opens **5 Scope**.
+In the TUI, the same flow is `C` on **6 Sources** or in onboarding, which syncs the chat list and opens **1 Curate**. `C` on 1 Curate syncs the chat list again.
 
 ## The `scope` command
 
@@ -56,28 +69,37 @@ In the TUI, the same flow is `C` on **6 Sources** (or in onboarding), which sync
 chatvault scope                      # this account's mode and marked chats
 chatvault scope --all                # every known chat, numbered, with message counts and state
 chatvault scope mode selected        # or: mode all
+chatvault scope kind group selected  # a track: groups only when included
+chatvault scope kind group clear     # groups follow the account's mode again
+chatvault scope preset curated       # or: preset full
 chatvault scope include "Family" 5   # add to the scope
 chatvault scope exclude "Ads group"  # stop archiving new messages of this chat
 chatvault scope clear "Family"       # remove the chat's mark; the account's mode decides again
 ```
 
-With several accounts, choose one with `--account <id>` or `--account <platform>:<account>`.
+`scope kind` prints how many chats of that kind are in and warns when a `selected` track has none included yet. `scope preset` prints every track. With several accounts, choose one with `--account <id>` or `--account <platform>:<account>`.
 
-## The Scope screen
+## The Curate screen
 
-Press `5` in the TUI.
+Press `1` in the TUI (it opens there). The funnel at the top shows one pill per track with its mode (`●` all, `◐` selected with chats included, `○` selected with none) and how many of its chats are in. Each row shows whether the chat is included by hand (`◆`), in with its track (`●`), a cold archive (`◌`) or only on the chat list (`·`). The curator card on the right says why.
 
 | Key | Action |
 |---|---|
-| `space` / `enter` (or click) | Pick a chat; `a` picks every listed chat |
+| `←` `→` `[` `]` | Switch the track (or click a pill) |
+| `u` | Cycle the slice: all, active, out, marked |
+| `space` / `ctrl+a` | Pick a chat / every listed chat |
 | `i` / `x` / `c` | Include, exclude or clear the picked chats (or the one under the cursor) |
-| `m` | Switch the mode between `all` and `selected` |
+| `m` | Switch the current track between `all` and `selected` |
+| `P` | Switch the account between the `curated` and `full` presets |
 | `C` | Sync contacts and the chat list only (`sync --catalog`) |
-| `/` | Filter by name or ID (`esc` clears) |
-| `esc` | Drop the picks |
+| `/` | Filter by name, ID or folder; `#word` matches a tag |
+| `a` / `f` / `t` / `N` | Alias, folder, tags, note |
+| `esc` | Drop the picks, then the filter |
 | `r` | Reload |
 
-The header always shows the mode and any real warning, such as `selected` mode with no chat included, chats waiting for a backfill, or messages kept from excluded chats. Press `I` for the full explanations.
+The summary line always shows how many chats are curated, the preset, chats waiting for a backfill and the cold archives. A track in `selected` with nothing included shows `○`. Press `I` for a legend. The full key list is in [The TUI](/tui).
+
+You can also curate from the lists: `i`, `x` and `c` work on the ticked chats in **2 Chats** and on the picked contacts' chats in **3 Contacts**.
 
 ## Excluding is append-only
 
@@ -85,14 +107,14 @@ The header always shows the mode and any real warning, such as `selected` mode w
 Excluding a chat never deletes anything. Messages already in the vault stay; only new ones stop being stored.
 </Note>
 
-`scope` and the Scope screen show such chats as **`out·kept`**, with the number of messages kept. They stay readable and searchable in the TUI, exports and MCP. AI clients see `in_scope: false` for them so they can tell you the archive may be incomplete; see [MCP](/mcp#scope-awareness).
+Such chats form the **cold archive**: `chatvault scope --all` lists them as `out·kept` with the number of messages kept, and 1 Curate marks them `◌`. They stay in the vault and readable: the TUI shows them with `V`, `get_messages` reads them, and exports include them unless a target is `--curated`. By default MCP's `list_chats`, `find_contacts` and `search_messages` leave them out; `include_out_of_scope: true` brings them back with `in_scope: false`, so an AI can tell you the archive may be incomplete. See [MCP](/mcp#scope-awareness).
 
 ## Automatic backfill
 
 Sync reads each source database incrementally. So if a chat was out of scope for a while, its skipped messages would not come back by themselves. chatvault handles this for you:
 
 1. While a chat is out of scope, sync remembers that some of its messages were left out.
-2. When the chat comes back into scope (an `include`, a cleared `exclude`, or switching `selected` back to `all`), the next `chatvault sync` reads that account's databases in full once.
+2. When the chat comes back into scope (an `include`, a cleared `exclude`, or switching the account or its track from `selected` back to `all`), the next `chatvault sync` reads that account's databases in full once.
 3. Messages are keyed by `(source_id, chat, msg_key)`, so nothing already in the vault is added twice.
 4. Once the merge succeeds the pending flag is cleared. If an essential database could not be opened, the backfill stays pending for the next sync.
 
@@ -100,10 +122,10 @@ A catalog-only sync never backfills.
 
 ## Reading the scope from SQL
 
-The `v_chat_scope` view has one row per chat an account knows, with `mode`, `mark`, `in_scope`, `message_count`, `seen`, `skipped` and `last_time`. See the [vault contract](/vault-contract).
+The `v_chat_scope` view has one row per chat an account knows, with `kind`, `mode`, `kind_mode` (the track's mode, or empty), `mark`, `in_scope`, `message_count`, `seen`, `skipped` and `last_time`. See the [vault contract](/vault-contract).
 
 ```sql
 SELECT platform, account, chat, mark, message_count
 FROM v_chat_scope
-WHERE in_scope = 0 AND message_count > 0;   -- out·kept chats
+WHERE in_scope = 0 AND message_count > 0;   -- the cold archive
 ```

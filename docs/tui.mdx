@@ -1,29 +1,34 @@
 ---
 title: "The TUI"
-description: "Seven calm tabs for reading, searching and running your vault, with mouse support, a quiet/detailed hints toggle, English and Chinese, and a guided tour."
+description: "Seven calm tabs for curating, reading, searching and running your vault, with mouse support, a quiet/detailed hints toggle, English and Chinese, and a guided tour."
 ---
 
 Run `chatvault` (or `chatvault ui`) to open the interactive screen. Try it without any data first with `chatvault demo`.
 
-The top bar has seven tabs: four for browsing and three for control. Click a tab or press its number (`alt+1` to `alt+7` while typing in a field). On narrow terminals the bar drops the version, the tab numbers and then the brand name, so all seven tabs always stay visible and clickable.
+The top bar has seven tabs: one to curate, four for browsing and two for control. Click a tab or press its number (`alt+1` to `alt+7` while typing in a field). On narrow terminals the bar drops the version, the tab numbers and then the brand name, so all seven tabs always stay visible and clickable. The TUI opens on `1 Curate`.
 
 | Tab | Purpose |
 |---|---|
-| `1 Chats` | Chat list and reader |
-| `2 Contacts` | Aliases, name drift, duplicates, folders, tags and notes |
-| `3 Media` | Every attachment, newest first |
-| `4 Search` | Full-text search over messages and file names |
-| `5 Scope` | Which chats each account archives |
+| `1 Curate` | Choose the curated set: the chats sync stores, the TUI shows and MCP reads by default |
+| `2 Chats` | Chat list and reader |
+| `3 Contacts` | Aliases, name drift, duplicates, folders, tags and notes |
+| `4 Media` | Every attachment, newest first |
+| `5 Search` | Full-text search over messages and file names |
 | `6 Sources` | Platforms, environment checks and account setup |
 | `7 Storage` | Disk usage, safe cleanup and a vault overview |
 
 Wide terminals (96 columns or more) use a split layout with a list on the left and a preview or inspector on the right. Narrow terminals drill down: `enter` opens the detail and `esc` returns.
+
+## The curated set and the cold archive
+
+Every account has a **curated set**: the chats in its [sync scope](/selective-sync). Sync stores only these chats, and the browsing tabs and MCP show only these by default. A chat you leave out keeps what the vault already has of it, out of sync and out of the default view: that is the **cold archive**. Press `V` on 2 Chats, 3 Contacts, 4 Media or 5 Search to show the cold archive too. Putting a chat back in backfills it on the next sync.
 
 ## Global keys
 
 | Key | Action |
 |---|---|
 | `1` to `7` | Switch tab (`alt+1` to `alt+7` while typing) |
+| `E` | Export drawer on 1 Curate, the 2 Chats list and the reader (see [below](#export-drawer-e)) |
 | `ctrl+k` | Jump to Search from anywhere |
 | `s` | Sync in the background |
 | `M` | Rescan missing and pending media |
@@ -63,7 +68,7 @@ Command-line `--help`, `--json` output, MCP and the SQL views are always in Engl
 
 ## Guided tour (`T`)
 
-The tour is a hint bar across the top that visits each of the seven screens in turn.
+The tour is a hint bar across the top that visits each of the seven screens in turn, starting on 1 Curate.
 
 | Key | Action |
 |---|---|
@@ -76,23 +81,72 @@ The demo opens the tour automatically (`--no-tour` skips it). In your own vault,
 ## The screens
 
 <AccordionGroup>
-  <Accordion title="1 Chats">
-    Every chat, most recently active first. In the wide layout the right pane previews the latest month of the selected chat.
+  <Accordion title="1 Curate">
+    The curator's desk: choose, per account, which chats are in the curated set. See [Selective sync](/selective-sync) for what the modes and marks mean. With several accounts the panel title names the account and `A` switches it.
+
+    The **funnel** across the top has one pill for all chats and one per chat kind (a **track**): `direct`, `group`, `official` and so on, each with how many of its known chats are in. A track's glyph shows its mode:
+
+    | Glyph | Track |
+    |---|---|
+    | `●` | `all`: every chat of the kind is in, unless excluded |
+    | `◐` | `selected`, with at least one chat included |
+    | `○` | `selected`, with none included yet: sync stores none of this kind |
+
+    Below it a summary line reads `Curated <in> / <known> active → Sync · TUI · MCP`, with the preset (`curated`, `full` or `custom`), chats waiting for a backfill and the number of cold archives. Each row starts with a glyph:
+
+    | Glyph | Row |
+    |---|---|
+    | `◆` | Included by hand |
+    | `●` | In with its track |
+    | `◌` | Cold archive: out of scope, the vault keeps its messages |
+    | `·` | Chat list only: known from the catalog, never synced |
+    | `✓` | Picked for the next `i` / `x` / `c` |
+
+    The **curator card** on the right shows why the chat is in or out, its ID, remark, nickname, alias, folder, tags, note, activity and earlier names, and its six most recent messages. In narrow terminals `tab` or `enter` shows it.
+
+    | Key | Action |
+    |---|---|
+    | `←` `→` `[` `]` | Switch the track: all, direct, group, official, … (or click a pill) |
+    | `u` | Cycle the slice: all, active (curated), out, marked |
+    | `↑` `↓` `j` `k` `g` `G` | Move through the chats, newest first (`pgup` / `pgdn`, `home` / `end` too) |
+    | `space` / `ctrl+a` | Pick the chat and move down / pick every listed chat |
+    | `i` / `x` / `c` | Include, exclude or clear the mark of the picked chats (or the one under the cursor) |
+    | `m` | Switch the current track between `all` and `selected` |
+    | `P` | Switch the account between the `curated` and `full` presets |
+    | `/` | Filter: every word must match a name, ID or folder; `#word` matches a tag |
+    | `a` / `f` / `t` / `N` | Edit the chat's alias / folder (`tab` cycles folders) / tags (comma separated) / note; empty clears |
+    | `tab` / `enter` | Show the curator card; `enter` on a chat with messages opens it in 2 Chats |
+    | `esc` | Drop the picks, then the filter, then the card |
+    | `C` | Sync contacts and the chat list only, no messages (`sync --catalog`) |
+    | `r` | Reload |
+    | `E` | Open the export drawer |
+
+    `I` adds a legend line for the glyphs.
+  </Accordion>
+  <Accordion title="2 Chats">
+    The curated chats, most recently active first. In the wide layout the right pane previews the latest month of the selected chat.
 
     | Key | Action |
     |---|---|
     | `↑` `↓` `j` `k` | Move in the list, scroll in the reader |
-    | `/` | Filter: every word must match a name, former name, username or folder |
+    | `pgdown` / `ctrl+f` | Page down |
+    | `/` | Filter: every word must match a name, former name, username or folder; `#word` matches a tag |
     | `F` | Filter pills: platform, chat kind, hidden, minimum messages; `d` saves them as the default view |
     | `H` | Show or hide hidden chats |
-    | `enter` or `tab` | Open the chat; `esc` goes back to the list |
+    | `V` | Show the cold archive too: chats out of scope, history kept |
+    | `space` / `ctrl+a` | Tick the chat and move on / tick every listed chat (again: untick) |
+    | `i` / `x` / `c` | Include in the curated set / move to the cold archive / clear the mark, for the ticked chats or the one under the cursor |
+    | `esc` | Clear the ticks, then the filter; in the reader, back to the list |
+    | `enter` or `tab` | Open the chat |
     | `[` `]` | Previous or next month |
     | `tab` / `shift+tab` | In the reader, step through attachments; `enter` opens one, `O` reveals it in Finder |
+    | `y` | In the reader, copy the month as plain text |
     | `a` / `f` | Set an alias (starting from the upstream name) / a folder |
     | `h` | Hide the chat |
     | `o` | Show the exported file in Finder |
+    | `E` | Export the ticked chats, else the listed ones; in the reader, this chat with the shown month preselected |
   </Accordion>
-  <Accordion title="2 Contacts">
+  <Accordion title="3 Contacts">
     Tidy up who is who. Each row shows alias status, upstream renames (drift), name collisions, folder and tags. The identity card on the right shows remark, nickname, former names, shared groups and recent messages.
 
     | Key | Action |
@@ -104,44 +158,34 @@ The demo opens the tour automatically (`--no-tour` skips it). In your own vault,
     | `t` / `N` | Tags / note |
     | `h` | Hide |
     | `v` | Mark a drifted name as reviewed |
+    | `V` | Show the cold archive too |
+    | `space` / `ctrl+a` | Pick the contact / every listed one (again: drop them); `esc` drops the picks |
+    | `i` / `x` / `c` | Include, exclude or clear the picked contacts' chats (or the one under the cursor); group-only speakers are skipped |
   </Accordion>
-  <Accordion title="3 Media">
-    Every attachment, newest first, with its status (`stored`, `pending`, `missing`).
+  <Accordion title="4 Media">
+    Attachments of the curated chats, newest first, with their status (`stored`, `pending`, `missing`).
 
     | Key | Action |
     |---|---|
     | `f` | Filter by status |
     | `t` | Filter by type |
     | `/` | Search |
+    | `V` | Include the cold archive's attachments |
     | `enter` | Open with the default app |
     | `O` | Reveal in Finder |
     | `r` | Refresh |
   </Accordion>
-  <Accordion title="4 Search">
-    Results update as you type. Terms are ANDed and matched in message text and file names, ignoring case. The wide layout previews the surrounding messages.
+  <Accordion title="5 Search">
+    Results update as you type. Terms are ANDed and matched in message text and file names, ignoring case. The wide layout previews the surrounding messages. Only the curated chats are searched unless you press `V`.
 
     | Key | Action |
     |---|---|
     | `c` / `t` | Filter by chat kind / attachment type |
     | `H` | Include hidden chats |
+    | `V` | Search the cold archive too |
     | `r` | Search again |
-    | `enter` | Open the message in Chats, at its month, highlighted |
+    | `enter` | Open the message in Chats, at its month, highlighted (a cold hit turns on `V` in Chats) |
     | `/` or `tab` | Back to the input |
-  </Accordion>
-  <Accordion title="5 Scope">
-    Choose which chats each account archives. See [Selective sync](/selective-sync).
-
-    | Key | Action |
-    |---|---|
-    | `space` / `enter` | Pick a chat; `a` picks all shown |
-    | `i` / `x` / `c` | Include / exclude / clear the mark |
-    | `m` | Switch the account between `all` and `selected` |
-    | `C` | Sync only the chat list (`sync --catalog`) |
-    | `/` | Filter by name or ID (`esc` clears) |
-    | `esc` | Drop the picks |
-    | `r` | Reload |
-
-    Chats that are out of scope but still have archived messages show `out·kept` with the number kept. Chats waiting for history to be restored show as pending backfill.
   </Accordion>
   <Accordion title="6 Sources">
     Each platform with its app version and environment checks, and each account's readiness: database coverage, chats and messages in the vault, last sync.
@@ -150,7 +194,7 @@ The demo opens the tour automatically (`--no-tour` skips it). In your own vault,
     |---|---|
     | `K` | Set up or re-run setup for the selected account (`enter` also works on unconfigured accounts in the wide layout) |
     | `s` | Sync this account |
-    | `C` | Sync only its chat list, then pick chats on Scope |
+    | `C` | Sync only its contacts and chat list, then choose chats on 1 Curate |
     | `i` | Show the setup steps |
     | `r` | Re-check |
   </Accordion>
@@ -166,10 +210,35 @@ The demo opens the tour automatically (`--no-tour` skips it). In your own vault,
   </Accordion>
 </AccordionGroup>
 
+## Export drawer (`E`)
+
+`E` on 1 Curate, the 2 Chats list or the reader opens a drawer on the right (full width in narrow terminals) to export chats without leaving the screen.
+
+| Field | Choices |
+|---|---|
+| Chats | The picked or ticked chats, the filtered list, all curated chats, or (from the reader) that one chat |
+| Time | All time, this month, the last 30 days, or a custom range of months |
+| Format | `md`, `txt`, `jsonl`, `json` |
+| Media | No attachments (default), link to the vault, or copy beside the files |
+| Voice | As recorded, `m4a`, `mp3` or `wav` (only with media) |
+| Name and folder | Default `<scope>-<format>`, written to `<vault>/export/<name>` |
+
+| Key | Action |
+|---|---|
+| `↑` `↓` `j` `k` `tab` | Move between fields |
+| `←` `→` `h` `l` `space` | Change the value |
+| `e` | Edit the name or folder |
+| `enter` | Export once |
+| `S` | Save as an [export target](/exports-and-cache) that every sync updates |
+| `o` | Show the files |
+| `esc` | Close (or cancel an edit) |
+
+Switching tabs closes the drawer. The demo shows the drawer but exports nothing.
+
 ## Onboarding
 
-A new vault opens onboarding when chatvault finds WeChat or QQ but no configured account. `enter` runs setup, `C` syncs the chat list and opens Scope, `s` syncs, `d` opens the demo, `I` toggles details and `esc` skips to the workspace. Onboarding always shows its checks and setup steps, even in the quiet view. See [Quickstart](/quickstart#3-first-run-onboarding).
+A new vault opens onboarding when chatvault finds WeChat or QQ but no configured account. `enter` runs setup. Once an account is set up, `C` starts it in **curated mode** (recommended): it syncs only the chat list, puts the account on the `curated` preset if its scope was never set (one-to-one chats in, groups and the rest for you to pick), and opens 1 Curate. `s` syncs everything and opens 2 Chats, `d` opens the demo, `I` toggles details and `esc` skips to 1 Curate. Onboarding always shows its checks and setup steps, even in the quiet view. See [Quickstart](/quickstart#3-first-run-onboarding).
 
 ## Demo
 
-`chatvault demo` opens the same TUI on a made-up vault with the tour running. Everything here works in it except sync, setup and exports. Opened from onboarding with `d`, the demo returns to onboarding on `q` and never marks your real vault as configured.
+`chatvault demo` opens the same TUI on a made-up vault with the tour running. Everything here works in it except sync, setup and exports (the export drawer opens but writes nothing). Opened from onboarding with `d`, the demo returns to onboarding on `q` and never marks your real vault as configured.

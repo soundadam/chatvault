@@ -60,11 +60,11 @@ Run `chatvault` on its own (the same as `chatvault ui`). When the vault is new a
 | Key | Action |
 |---|---|
 | `enter` | Run setup for the selected account in the terminal |
-| `C` | Sync only the chat list, then jump to **5 Scope** to choose chats |
-| `s` | Sync now |
+| `C` | Start in curated mode (recommended): sync only the chat list, put one-to-one chats in, and open **1 Curate** to pick groups and the rest |
+| `s` | Sync everything now and open **2 Chats** |
 | `d` | Open the demo (`q` in the demo returns to onboarding) |
 | `I` | Show or hide the detailed explanations |
-| `esc` | Skip to the workspace |
+| `esc` | Skip to the workspace (**1 Curate**) |
 
 Prefer the command line? `chatvault check` lists what is still missing (accounts, keys, vault), with a next step under every `FAIL`. See [Platforms](/platforms) for setup details.
 
@@ -81,7 +81,7 @@ Prefer the command line? `chatvault check` lists what is still missing (accounts
     ```bash
     chatvault sync --catalog          # contacts and chat list only, no messages
     chatvault scope --all             # every known chat, with numbers
-    chatvault scope mode selected     # archive only the chats you include
+    chatvault scope preset curated    # one-to-one chats in, the rest only when included
     chatvault scope include "Family" 3
     chatvault sync                    # stores only the chats in scope
     ```

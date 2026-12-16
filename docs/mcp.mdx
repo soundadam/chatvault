@@ -82,11 +82,11 @@ All tools are annotated read-only, idempotent and non-destructive.
 
 | Tool | What it does |
 |---|---|
-| `list_sources` | Accounts in the vault, with schema version and search index state. Per account: `sync_scope_mode` (`all` or `selected`), `excluded_chats` (known chats out of scope) and `pending_backfill` (chats waiting for history to be restored). |
-| `find_contacts` | Find people and groups by name, alias, remark, former name or ID. Returns `former_names`, `matched_fields`, `shared_groups` and `also_as` (the same person on another account or platform). |
-| `list_chats` | List chats with filters (`source_id`, `platform`, `account`, `kind`, `folder`, `query`, `include_hidden`). Each chat carries `in_scope`. `since` / `until` limit to chats active in a window (with `period_messages`), and `sort` is `last_active` (default) or `messages`. |
-| `search_messages` | Full-text search over message text and attachment file names, with chat, kind and time filters. Adds a note when the searched chat is out of sync scope. |
-| `get_messages` | Read a chat around a message, for a month, or for a time window (up to 100 messages; `max_chars` trims long ones). |
+| `list_sources` | Accounts in the vault, with schema version and search index state. Per account: `sync_scope_mode` (`all` or `selected`), `kind_policies` (per-kind tracks that override the mode), `active_chats` (archived chats in the curated set), `cold_archive_chats` (archived chats out of scope), `excluded_chats` (known chats out of scope) and `pending_backfill` (chats waiting for history to be restored). |
+| `find_contacts` | Find people and groups by name, alias, remark, former name or ID. Returns `former_names`, `matched_fields`, `shared_groups`, `also_as` (the same person on another account or platform) and `in_scope`. Only the curated set unless `include_out_of_scope: true`. |
+| `list_chats` | List chats with filters (`source_id`, `platform`, `account`, `kind`, `folder`, `query`, `include_hidden`). Only the curated set by default: `include_out_of_scope: true` adds the cold archive, `out_of_scope_only: true` lists only it. Each chat carries `in_scope`. `since` / `until` limit to chats active in a window (with `period_messages`), and `sort` is `last_active` (default) or `messages`. |
+| `search_messages` | Full-text search over message text and attachment file names, with chat, kind and time filters. Searches the curated set unless `include_out_of_scope: true`; a named chat in the cold archive returns nothing plus a note, and an empty result adds a note when a cold archive exists. |
+| `get_messages` | Read any chat, cold archive included (with a note), around a message, for a month, or for a time window (up to 100 messages; `max_chars` trims long ones). |
 | `get_attachment` | Details of an attachment, with its local path inside the vault's `media/` folder. With `include_content: true` it also returns small images inline (PNG, JPEG, GIF, WebP up to 2 MiB) and small UTF-8 text files (up to 64 KiB). |
 
 ### Multimodal attachments
@@ -118,11 +118,12 @@ A single call embeds at most 4 MiB in total. Only files inside the vault's `medi
 
 ## Scope awareness
 
-If you use [selective sync](/selective-sync), some chats may be out of scope: their older messages are kept, but new ones are not archived. The server makes this visible so an AI does not conclude that "nobody discussed it":
+If you use [selective sync](/selective-sync), each account has a **curated set** (the chats in scope) and possibly a **cold archive** (chats left out whose older messages the vault keeps). The server reads the curated set by default, the same as the TUI, and makes the rest visible so an AI does not conclude that "nobody discussed it":
 
-- `list_sources` and `chatvault://overview` report each account's mode, excluded chats and pending backfills;
-- `list_chats` marks each chat `in_scope: true` or `false`;
-- `search_messages` adds a note when a searched chat is out of scope;
+- `list_sources` and `chatvault://overview` report each account's mode, kind tracks, active and cold chats, and pending backfills;
+- `list_chats`, `find_contacts` and `search_messages` cover only the curated set unless called with `include_out_of_scope: true`, and then mark each chat or person `in_scope: true` or `false`;
+- `search_messages` adds a note when a chat it was asked about is in the cold archive, or when it found nothing while a cold archive exists;
+- `get_messages` reads any chat and notes when it is in the cold archive;
 - the server instructions and `chatvault://guide` tell the AI to mention that the archive may be incomplete for such chats.
 
 ## Security boundaries

@@ -13,6 +13,8 @@ An export target rewrites only what changed. After the first run, a sync rewrite
 chatvault export add obsidian --format md --dir ~/Obsidian/Chats --media-mode clone --voice m4a
 chatvault export add qq-groups --format md --platform qq --kind group --dir ~/Documents/QQGroups
 chatvault export add plain --format txt
+chatvault export add curated --format md --curated
+chatvault export add work --format md --tag work --since-month 2025-01
 
 chatvault export list
 chatvault export                       # run every target, rewriting only what changed
@@ -33,6 +35,13 @@ Targets run after every `chatvault sync` unless you pass `--no-export`. In the T
 | `--account` | an account (repeatable) | every account |
 | `--kind` | `direct`, `group`, `official`, `openim`, `system`, `other` | every kind |
 | `--hidden` | include hidden chats | left out |
+| `--curated` | only chats in the curated set (in scope; see [Selective sync](/selective-sync)) | every chat |
+| `--tag` | only chats with this tag (repeatable, any of them, ignoring case) | every chat |
+| `--folder` | only chats in this folder or a folder under it | every chat |
+| `--chat` | only this chat, by name, username or number (repeatable) | every chat |
+| `--since-month` / `--until-month` | only months from / up to `YYYY-MM` | every month |
+
+To export once without saving a target, or to save one from what you see, press `E` on 1 Curate, the 2 Chats list or the reader; see [the export drawer](/tui#export-drawer-e).
 
 ## Tiered or flat layout
 

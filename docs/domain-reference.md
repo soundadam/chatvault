@@ -1,6 +1,6 @@
 ---
 title: "Domain reference"
-description: "Cheatsheet of ChatVault's domain metadata, enum values, storage layers and engineering invariants (schema v8, WeChat and QQ)."
+description: "Cheatsheet of ChatVault's domain metadata, enum values, storage layers and engineering invariants (schema v9, WeChat and QQ)."
 ---
 
 # Domain Reference & Iteration Cheatsheet
@@ -24,13 +24,13 @@ ChatVault is a **local chat archive & fast retrieval tool** (*Vault & Index*) fo
 
 ## 2. Three-Layer Storage Architecture (`vault.sqlite`)
 
-Current schema version: **`8`** (`PRAGMA user_version`, `migrations[0..7]` in [internal/vault/schema.go](https://github.com/soundadam/chatvault/blob/main/internal/vault/schema.go)).
+Current schema version: **`9`** (`PRAGMA user_version`, `migrations[0..8]` in [internal/vault/schema.go](https://github.com/soundadam/chatvault/blob/main/internal/vault/schema.go)).
 
 | Layer | Tables | Mutability | When to touch |
 |---|---|---|---|
 | **Layer 1 (Imported)** | `sources`, `runs`, `messages`, `revisions`, `contacts`, `contact_history`, `attachments` | Append-only (monotonically upgraded for `attachments`) | Never drop or rewrite raw source data |
 | **Layer 2 (Derived)** | `chats`, `parsed`, `messages_fts`, `search_state`, `chat_catalog` | Rebuildable from Layer 1 (and the platform catalog) | Bump the platform's parser version (`parse.PlatformVersion`), run incremental backfill (`EnsureSearchIndex` for search), or `chatvault doctor --rebuild-derived` |
-| **Layer 3 (User)** | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_chats` | User-owned configuration | Never overwritten by `sync` |
+| **Layer 3 (User)** | `chat_prefs`, `exports`, `export_files`, `backups`, `ui_prefs`, `sync_scope`, `sync_scope_kinds`, `sync_scope_chats` | User-owned configuration | Never overwritten by `sync` |
 
 Read-only SQL views over these tables: `v_sources`, `v_chats`, `v_messages`, `v_attachments`, `v_chat_scope`.
 
@@ -78,11 +78,15 @@ Each platform has its own parser and version (`parse.PlatformVersion("wechat")`,
   - Archived blobs (Layer 1, content-addressed, read-only): `media/<sha256[:2]>/<sha256>.<ext>`
   - Derived playable audio cache (safe to delete): `cache/audio/<sha256[:2]>/<sha256>.<m4a|mp3|wav>`
 
-### Sync Scope (`sync_scope`, `sync_scope_chats`, `chat_catalog`, `v_chat_scope`)
+### Sync Scope / Curated Set (`sync_scope`, `sync_scope_kinds`, `sync_scope_chats`, `chat_catalog`, `v_chat_scope`)
 - **Modes (`sync_scope.mode`, per source)**: `all` (default: everything except excluded chats) or `selected` (only included chats).
-- **Marks (`sync_scope_chats.mark`, per chat)**: `include` or `exclude`; no row means the mode decides.
-- **Catalog (`chat_catalog`, Layer 2)**: every chat the source knows about, with message counts, `seen`, `skipped`, and `last_time`, so the Scope screen can list chats before their messages are archived.
-- **Append-only**: excluding a chat stops new messages; already-archived ones stay (`out·kept` in the TUI). Including it again backfills the skipped history on the next sync.
+- **Kind tracks (`sync_scope_kinds.mode`, per source and kind, schema v9)**: `all` or `selected` for one of `direct`, `group`, `openim`, `official`, `system`, `other`; no row means the kind follows the source's mode. Exposed as `v_chat_scope.kind_mode`.
+- **Marks (`sync_scope_chats.mark`, per chat)**: `include` or `exclude`; no row means the track (or else the mode) decides.
+- **Precedence**: `exclude` → out, `include` → in, else `coalesce(kind mode, source mode, 'all') = 'all'`.
+- **Presets (`scope preset`)**: `curated` = mode `selected` + `direct` track `all`; `full` = mode `all`, no tracks. Both keep marks.
+- **Catalog (`chat_catalog`, Layer 2)**: every chat the source knows about, with message counts, `seen`, `skipped`, and `last_time`, so the Curate screen can list chats before their messages are archived.
+- **Curated set vs cold archive**: chats with `in_scope = 1` are the curated set (what sync stores, the TUI shows and MCP reads by default). Out-of-scope chats with messages are the cold archive (`◌` on Curate, `out·kept` in `scope --all`), reached with `V` in the TUI and `include_out_of_scope` in MCP.
+- **Append-only**: excluding a chat stops new messages; already-archived ones stay. Including it again backfills the skipped history on the next sync.
 
 ### Contacts & User Preferences (`contacts`, `contact_history`, `chat_prefs`)
 - **Identity key**: `(source_id, username)` — covers both chats and group-only speakers (`kind = member` in CSV exports).
@@ -122,7 +126,8 @@ Each platform has its own parser and version (`parse.PlatformVersion("wechat")`,
   - Narrow (`width < 96` cols): single-pane drill-down (`enter` into detail, `esc` back).
   - Full mouse support (tab click, row click, pane focus, scroll wheel) + `NO_COLOR` graceful degradation.
   - `?` / `F1` opens the centered modal keyboard guide.
-- **Tabs**: seven, `1 Chats`, `2 Contacts`, `3 Media`, `4 Search` (browsing) and `5 Scope`, `6 Sources`, `7 Storage` (control).
+- **Tabs**: seven, `1 Curate` (curate; the TUI opens there), `2 Chats`, `3 Contacts`, `4 Media`, `5 Search` (browse) and `6 Sources`, `7 Storage` (control). The old `5 Scope` tab is retired into `1 Curate`.
+- **Curated view**: browsing tabs show the curated set; `V` (Chats, Contacts, Media, Search) adds the cold archive. `E` opens the export drawer on Curate, the Chats list and the reader.
 - **Global toggles**: `I` quiet/detailed hints (quiet by default; quiet never hides data, warnings, or errors), `L` English/Chinese, `T` guided tour. All three are reachable from the `?` guide.
 - **Bilingual**: TUI strings are English and Simplified Chinese; `--help`, `--json`, MCP, and the SQL views stay English.
 - **Demo**: `chatvault demo` opens the TUI on a synthetic WeChat + QQ vault in a temporary folder (`--lang`, `--no-tour`, `--keep`, `--dir`; `demo create <folder>` keeps one).
@@ -143,7 +148,7 @@ Each platform has its own parser and version (`parse.PlatformVersion("wechat")`,
 
 ## 5. MCP, Doctor & Merge
 
-- **MCP** (`chatvault mcp`, `internal/mcp`): read-only stdio server over `OpenReadOnly`. Tools `list_sources`, `find_contacts`, `list_chats`, `search_messages`, `get_messages`, `get_attachment`; scope-aware (`in_scope`, `sync_scope_mode`, `excluded_chats`, `pending_backfill`); `get_attachment` `include_content` embeds small images and text. `chatvault mcp config --client ...` prints client config, `chatvault mcp test` checks the setup, `chatvault mcp --demo` serves the synthetic demo vault.
+- **MCP** (`chatvault mcp`, `internal/mcp`): read-only stdio server over `OpenReadOnly`. Tools `list_sources`, `find_contacts`, `list_chats`, `search_messages`, `get_messages`, `get_attachment`; defaults to the curated set: `list_chats`, `find_contacts` and `search_messages` leave the cold archive out unless `include_out_of_scope: true` (`list_chats` also takes `out_of_scope_only`), `get_messages` reads any chat; scope-aware (`in_scope`, `sync_scope_mode`, `kind_policies`, `active_chats`, `cold_archive_chats`, `excluded_chats`, `pending_backfill`); `get_attachment` `include_content` embeds small images and text. `chatvault mcp config --client ...` prints client config, `chatvault mcp test` checks the setup, `chatvault mcp --demo` serves the synthetic demo vault.
 - **Doctor** (`chatvault doctor`): read-only health check by default (`--deep`, `--verify-media`, `--json`, `--redact`); repairs are explicit (`--rebuild-derived` rewrites Layer 2 after a snapshot, `--salvage <dest>` copies what is readable into a new vault).
 - **Merge** (`chatvault merge <from>`): snapshots first, reads `<from>` read-only, and only adds rows and media the vault lacks.
 - **Safety snapshots**: `<vault>/.migrations/` holds `pre-v<cur>-to-v<to>-*`, `pre-rebuild-*`, and `pre-merge-*` copies (only the 3 newest `.sqlite` files are kept), listed under Storage as "Migration snapshots".
