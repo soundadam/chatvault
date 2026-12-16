@@ -322,9 +322,9 @@ func (s *contactsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 			s.selectKey = contactKey{c.SourceID, c.Username}
 		}
 		if s.showCold {
-			m.setStatus(m.loc.T("showing the cold archive too: chats out of scope, history kept"), false)
+			m.setStatus(m.loc.T("showing paused chats too: not syncing, history kept"), false)
 		} else {
-			m.setStatus(m.loc.T("showing the active curated set"), false)
+			m.setStatus(m.loc.T("showing the chats that sync"), false)
 		}
 		return s.open(m)
 	case "home", "g":
@@ -616,7 +616,7 @@ func (s *contactsScreen) mark(m *uiModel, mark string) tea.Cmd {
 		done += l.Tf(" · %d group-only skipped", skipped)
 	}
 	if mark == vault.MarkExclude && !s.showCold {
-		done += l.T(" · history kept; V shows the cold archive")
+		done += l.T(" · history kept; V shows paused chats")
 	}
 	m.setStatus(done, false)
 	if c := s.selected(); c != nil {

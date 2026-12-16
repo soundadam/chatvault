@@ -269,6 +269,7 @@ func TestUIHintsEveryScreen(t *testing.T) {
 	seedMedia(t, m.v)
 	m.Update(m.load()())
 	resize(m, 140, 40)
+	chipL := map[string]string{"en": "L 中文", "zh": "L English"}
 	for _, lang := range []string{"en", "zh"} {
 		if m.loc.code() != lang {
 			press(m, "L")
@@ -277,10 +278,21 @@ func TestUIHintsEveryScreen(t *testing.T) {
 			show(m, scr)
 			m.detailed = false
 			quiet := plain(m)
+			quietFoot := footerLine(m)
 			checkFits(t, m)
 			m.detailed = true
 			detailed := plain(m)
+			detailedFoot := footerLine(m)
 			checkFits(t, m)
+			// Movement keys and the language chip stay out of every footer
+			// (the ? guide and the NavBar have them).
+			for _, foot := range []string{quietFoot, detailedFoot} {
+				for _, no := range []string{"↑↓", "← →", "←→", chipL[lang]} {
+					if strings.Contains(foot, no) {
+						t.Errorf("%s screen %d footer shows %q: %s", lang, i+1, no, foot)
+					}
+				}
+			}
 			if n, d := len(strings.Fields(quiet)), len(strings.Fields(detailed)); n > d {
 				t.Errorf("%s screen %d: quiet has %d words, detailed %d", lang, i+1, n, d)
 			}
@@ -305,7 +317,7 @@ func TestUIHintsEveryScreen(t *testing.T) {
 		scr        string
 		keep, hide []string
 	}{
-		{"1", []string{"space pick", "i include"}, []string{"◆ curated by hand", "a alias · f folder"}},
+		{"1", []string{"space toggle", "s sync", "/ search", "m category", "P preset"}, []string{"◆ curated by hand", "a alias · f folder", "i include", "space pick"}},
 		{"3", []string{"alias"}, []string{"none: press a"}},
 		{"5", []string{"Type to search messages and filenames."}, nil},
 		{"6", []string{"× Compatibility", "an unusually long detail that has to wrap"}, []string{"K re-run setup"}},

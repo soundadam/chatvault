@@ -357,7 +357,7 @@ func (f *kindFilter) render(l loc, th tui.Theme, w int, accent color.Color) (str
 
 // help is the hints while the pills have the keys.
 func (f *kindFilter) help(l loc) []tui.Hint {
-	return []tui.Hint{{Text: l.T("←→ move"), Rank: 0}, {Text: l.T("space toggle"), Rank: 0}, {Text: l.T("o only"), Rank: 2},
+	return []tui.Hint{{Text: l.T("space toggle"), Rank: 0}, {Text: l.T("o only"), Rank: 2},
 		{Text: l.T("a all"), Rank: 1}, {Text: l.T("d save default"), Rank: 1}, {Text: l.T("u saved"), Rank: 3}, {Text: l.T("esc done"), Rank: 0}}
 }
 

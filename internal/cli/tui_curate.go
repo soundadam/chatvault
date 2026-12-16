@@ -14,18 +14,22 @@ import (
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
-// curateScreen is the Curate Desk: one account's chats split by track
-// (kind), each in or out of the curated scope that sync, the TUI's active
-// view and MCP follow. The funnel on top switches tracks and shows each
-// track's mode; the list marks chats one or many at a time; the card on the
-// right says why a chat is in or out and shows its latest messages.
+// curateScreen is the Curate screen: one account's chats split by category
+// (kind), each synced or not. Sync, the TUI's active view and MCP follow
+// that choice. With several accounts the top row has a pill per account
+// (A or a click switches the account shown here, and nothing else); the
+// category pills under it switch categories and show each one's mode;
+// space turns the chat under the cursor on or off; the Details panel on the
+// right says why a chat is synced or not and shows its latest messages.
 //
 // It reads only what ScopeChats, SyncScope, NameHistory and LatestMessages
 // give, never ContactDetail, so catalog-only chats (no messages, maybe no
 // contact) work like any other.
 type curateScreen struct {
+	srcID    int64 // the account shown: picked here, never by A on other screens
 	src      vault.Source
 	sources  []vault.Source
+	stats    []curateStat // parallel to sources
 	chats    []vault.ScopeChat
 	ss       *vault.SyncScope
 	history  map[vault.PrefID][]string // earlier names, loaded when the screen opens
@@ -34,7 +38,7 @@ type curateScreen struct {
 	hay      []string                  // parallel to chats: lowercased text / matches
 	tracks   []track                   // the account's tracks, scopeTracks order
 	trackAt  int                       // 0 is every track, i > 0 is tracks[i-1]
-	slice    int                       // index into curateSlices
+	slice    int                       // sliceAll or sliceActive, u switches
 	shown    []int                     // indexes into chats the track, slice and query keep
 	cursor   int                       // index into shown
 	picked   map[string]bool
@@ -69,20 +73,24 @@ type curatePreview struct {
 	err  error
 }
 
-// The slices u steps through within a track.
+// The two lists u switches between within a category: every chat, or only
+// the synced ones.
 const (
 	sliceAll = iota
 	sliceActive
-	sliceOut
-	sliceMarked
 )
 
-var curateSlices = []int{sliceAll, sliceActive, sliceOut, sliceMarked}
+// curateStat is one account's chats synced, known and waiting for a sync to
+// pull their messages, for the account pills and the summary.
+type curateStat struct {
+	in, total, pending int
+}
 
 type curateLoadedMsg struct {
 	seq      int
 	src      vault.Source
 	sources  []vault.Source
+	stats    []curateStat
 	ss       *vault.SyncScope
 	chats    []vault.ScopeChat
 	backfill int
@@ -118,20 +126,20 @@ func (s *curateScreen) change(m *uiModel, fn func(context.Context, *vault.Vault,
 	return s.load(m, fn, false)
 }
 
-// load picks the account (the one A shows, else the vault's first, so the
-// desk is never empty while the vault has one), runs fn on it, and reads
-// its chats and scope; with names it reads the earlier names and folders
-// again too.
+// load picks the account (the one picked here, else the vault's first, so
+// the screen is never empty while the vault has one), runs fn on it, and
+// reads its chats and scope and every account's counts; with names it reads
+// the earlier names and folders again too.
 func (s *curateScreen) load(m *uiModel, fn func(context.Context, *vault.Vault, vault.Source) (string, error), names bool) tea.Cmd {
 	s.seq++
-	seq, v, ctx, only := s.seq, m.v, m.ctx, m.acct.only
+	seq, v, ctx, want := s.seq, m.v, m.ctx, s.srcID
 	return func() tea.Msg {
 		r := curateLoadedMsg{seq: seq}
 		if r.sources, r.err = v.Sources(ctx); r.err != nil || len(r.sources) == 0 {
 			return r
 		}
 		r.src = r.sources[0]
-		if i := slices.IndexFunc(r.sources, func(src vault.Source) bool { return src.ID == only }); i >= 0 {
+		if i := slices.IndexFunc(r.sources, func(src vault.Source) bool { return src.ID == want }); i >= 0 {
 			r.src = r.sources[i]
 		}
 		if fn != nil {
@@ -147,6 +155,25 @@ func (s *curateScreen) load(m *uiModel, fn func(context.Context, *vault.Vault, v
 		}
 		if r.backfill, r.err = v.PendingBackfill(ctx, r.src.ID); r.err != nil {
 			return r
+		}
+		r.stats = make([]curateStat, len(r.sources))
+		for i, src := range r.sources {
+			chats := r.chats
+			if src.ID != r.src.ID {
+				if chats, r.err = v.ScopeChats(ctx, src.ID); r.err != nil {
+					return r
+				}
+			}
+			st := curateStat{total: len(chats)}
+			for j := range chats {
+				if chats[j].InScope {
+					st.in++
+				}
+			}
+			if st.pending, r.err = v.PendingBackfill(ctx, src.ID); r.err != nil {
+				return r
+			}
+			r.stats[i] = st
 		}
 		if names {
 			if r.history, r.err = v.NameHistory(ctx); r.err != nil {
@@ -179,14 +206,17 @@ func (s *curateScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (s *curateScreen) apply(m *uiModel, r curateLoadedMsg) tea.Cmd {
-	keep := ""
+	keep, at := "", s.cursor
 	if c := s.selected(); c != nil {
 		keep = c.Chat.Chat
 	}
 	if r.src.ID != s.src.ID {
 		s.picked, s.trackAt, s.slice, s.card, keep = nil, 0, sliceAll, false, ""
 	}
-	s.src, s.sources, s.loaded = r.src, r.sources, true
+	s.src, s.sources, s.stats, s.loaded = r.src, r.sources, r.stats, true
+	if r.src.ID != 0 {
+		s.srcID = r.src.ID
+	}
 	s.err = r.err
 	if r.err != nil {
 		m.setStatus(m.loc.Tf("curate: %s", r.err.Error()), true)
@@ -216,8 +246,48 @@ func (s *curateScreen) apply(m *uiModel, r curateLoadedMsg) tea.Cmd {
 		}
 	}
 	s.refilter(keep)
+	if keep != "" && (s.selected() == nil || s.selected().Chat.Chat != keep) {
+		// The chat left the list (space turned it off while only synced
+		// chats are listed): rest on the row that took its place.
+		s.cursor = max(0, min(at, len(s.shown)-1))
+	}
 	s.pv = curatePreview{} // the chat may have new messages
 	return s.loadPreview(m)
+}
+
+// nextSource is A on this screen: show the next account here. It never
+// changes what the other screens show.
+func (s *curateScreen) nextSource(m *uiModel) tea.Cmd {
+	if len(s.sources) < 2 {
+		return nil
+	}
+	i := slices.IndexFunc(s.sources, func(x vault.Source) bool { return x.ID == s.src.ID })
+	return s.setSource(m, s.sources[(i+1)%len(s.sources)].ID)
+}
+
+// setSource shows account id here.
+func (s *curateScreen) setSource(m *uiModel, id int64) tea.Cmd {
+	if id == s.src.ID || !slices.ContainsFunc(s.sources, func(x vault.Source) bool { return x.ID == id }) {
+		return nil
+	}
+	s.srcID = id
+	m.setStatus(m.loc.Tf("showing %s", sourceLabel(s.sources, id)), false)
+	return s.load(m, nil, false)
+}
+
+// pendingTotal is how many chats wait for a sync to pull their messages,
+// over every account, and on how many accounts.
+func (s *curateScreen) pendingTotal() (chats, accounts int) {
+	for _, st := range s.stats {
+		if st.pending > 0 {
+			chats += st.pending
+			accounts++
+		}
+	}
+	if len(s.stats) == 0 && s.backfill > 0 {
+		return s.backfill, 1
+	}
+	return chats, accounts
 }
 
 // haystack is what / searches in for a chat: its names, earlier names, id
@@ -236,17 +306,10 @@ func (s *curateScreen) track() *track {
 	return &s.tracks[s.trackAt-1]
 }
 
-// inSlice reports whether chat c is in slice n.
+// inSlice reports whether chat c is in list n: every chat, or only the
+// synced ones.
 func inSlice(c *vault.ScopeChat, n int) bool {
-	switch n {
-	case sliceActive:
-		return c.InScope
-	case sliceOut:
-		return !c.InScope
-	case sliceMarked:
-		return c.Mark != ""
-	}
-	return true
+	return n != sliceActive || c.InScope
 }
 
 // keeps reports whether chat i is listed: on the track, in the slice and
@@ -428,9 +491,9 @@ func (s *curateScreen) mark(m *uiModel, mark string) tea.Cmd {
 	s.picked = nil
 	l := m.loc
 	did := map[string]string{
-		vault.MarkInclude: l.Tn(len(ids), "included %d chat", "included %d chats", len(ids)),
-		vault.MarkExclude: l.Tn(len(ids), "excluded %d chat", "excluded %d chats", len(ids)),
-		"":                l.Tn(len(ids), "cleared %d chat", "cleared %d chats", len(ids)),
+		vault.MarkInclude: l.Tn(len(ids), "turned on %d chat", "turned on %d chats", len(ids)),
+		vault.MarkExclude: l.Tn(len(ids), "turned off %d chat", "turned off %d chats", len(ids)),
+		"":                l.Tn(len(ids), "reset %d chat to its category", "reset %d chats to their category", len(ids)),
 	}[mark]
 	return s.change(m, func(ctx context.Context, v *vault.Vault, src vault.Source) (string, error) {
 		if err := v.MarkChats(ctx, src.ID, mark, ids); err != nil {
@@ -440,8 +503,45 @@ func (s *curateScreen) mark(m *uiModel, mark string) tea.Cmd {
 	})
 }
 
-// toggleTrack switches the shown track between all and selected. A track
-// that comes back to the account's own mode drops its override.
+// toggleMark is the mark space sets to turn chat c on or off in one step,
+// with no mark left that only repeats its category's mode.
+func toggleMark(c *vault.ScopeChat) string {
+	if c.InScope {
+		if c.EffectiveMode() == vault.ScopeSelected && c.Mark == vault.MarkInclude {
+			return ""
+		}
+		return vault.MarkExclude
+	}
+	if c.EffectiveMode() == vault.ScopeAll && c.Mark == vault.MarkExclude {
+		return ""
+	}
+	return vault.MarkInclude
+}
+
+// toggle is space: turn the chat under the cursor on or off. The cursor
+// stays on it, so a second space undoes the first.
+func (s *curateScreen) toggle(m *uiModel) tea.Cmd {
+	c := s.selected()
+	if !s.has() || c == nil {
+		return nil
+	}
+	l := m.loc
+	id, mark := c.Chat.Chat, toggleMark(c)
+	did := l.Tf("%s turned on", c.Name())
+	if c.InScope {
+		did = l.Tf("%s turned off", c.Name())
+	}
+	return s.change(m, func(ctx context.Context, v *vault.Vault, src vault.Source) (string, error) {
+		if err := v.MarkChats(ctx, src.ID, mark, []string{id}); err != nil {
+			return "", err
+		}
+		return scopeNote(l, ctx, v, src, did, []string{id})
+	})
+}
+
+// toggleTrack is m: switch the shown category between all chats and only
+// the ones turned on. A category that comes back to the account's own mode
+// drops its override.
 func (s *curateScreen) toggleTrack(m *uiModel) tea.Cmd {
 	l := m.loc
 	t := s.track()
@@ -449,7 +549,7 @@ func (s *curateScreen) toggleTrack(m *uiModel) tea.Cmd {
 		return nil
 	}
 	if t == nil {
-		m.setStatus(l.T("m sets one track's mode: ← → pick a track first, or P switches the whole account"), false)
+		m.setStatus(l.T("m switches one category: click a category first, or P picks a preset"), false)
 		return nil
 	}
 	kind, mode := t.kind, vault.ScopeSelected
@@ -460,7 +560,10 @@ func (s *curateScreen) toggleTrack(m *uiModel) tea.Cmd {
 	if s.ss != nil && s.ss.Mode == mode {
 		set = ""
 	}
-	did := l.Tf("track %s now takes %s", kindName(l, kind), scopeModeName(l, mode))
+	did := l.Tf("%s: only the chats you turn on sync", kindName(l, kind))
+	if mode == vault.ScopeAll {
+		did = l.Tf("%s: every chat syncs", kindName(l, kind))
+	}
 	return s.change(m, func(ctx context.Context, v *vault.Vault, src vault.Source) (string, error) {
 		if err := v.SetScopeKindMode(ctx, src.ID, kind, set); err != nil {
 			return "", err
@@ -469,20 +572,39 @@ func (s *curateScreen) toggleTrack(m *uiModel) tea.Cmd {
 	})
 }
 
-// curatedPreset reports whether the account follows the curated preset's
-// shape: mode selected, so tracks take only picked chats unless set to all.
-func (s *curateScreen) curatedPreset() bool { return s.ss != nil && s.ss.Mode == vault.ScopeSelected }
+// preset is which preset the account's scope matches: vault.ScopePresetPick,
+// vault.ScopePresetCurated, vault.ScopePresetFull, or "" for none (custom).
+func (s *curateScreen) preset() string {
+	if s.ss == nil {
+		return ""
+	}
+	switch {
+	case s.ss.Mode == vault.ScopeSelected && len(s.ss.KindModes) == 0:
+		return vault.ScopePresetPick
+	case s.ss.Mode == vault.ScopeSelected && len(s.ss.KindModes) == 1 && s.ss.KindModes["direct"] == vault.ScopeAll:
+		return vault.ScopePresetCurated
+	case s.ss.Mode == vault.ScopeAll && len(s.ss.KindModes) == 0:
+		return vault.ScopePresetFull
+	}
+	return ""
+}
 
-// togglePreset applies the full preset to a curated account and the
-// curated preset to any other; per-chat marks stay.
-func (s *curateScreen) togglePreset(m *uiModel) tea.Cmd {
+// curatedPreset reports whether the account follows the curated preset.
+func (s *curateScreen) curatedPreset() bool { return s.preset() == vault.ScopePresetCurated }
+
+// cyclePreset is P: manual (pick) → direct all (curated) → all chats (full)
+// → manual; from a custom scope it goes to manual. Per-chat marks stay.
+func (s *curateScreen) cyclePreset(m *uiModel) tea.Cmd {
 	if !s.has() {
 		return nil
 	}
 	l := m.loc
-	preset, did := vault.ScopePresetCurated, l.T("preset curated: direct chats in, other tracks take only picked chats")
-	if s.curatedPreset() {
-		preset, did = vault.ScopePresetFull, l.T("preset full: every chat syncs but the excluded ones")
+	preset, did := vault.ScopePresetPick, l.T("preset manual: only the chats you turn on sync")
+	switch s.preset() {
+	case vault.ScopePresetPick:
+		preset, did = vault.ScopePresetCurated, l.T("preset direct all: every direct chat syncs, other chats only when you turn them on")
+	case vault.ScopePresetCurated:
+		preset, did = vault.ScopePresetFull, l.T("preset all chats: every chat syncs but the ones you turn off")
 	}
 	return s.change(m, func(ctx context.Context, v *vault.Vault, src vault.Source) (string, error) {
 		if err := v.ApplyScopePreset(ctx, src.ID, preset); err != nil {
@@ -557,7 +679,7 @@ func (s *curateScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	case "right", "]":
 		return s.setTrack(m, s.trackAt+1)
 	case "u":
-		s.slice = (s.slice + 1) % len(curateSlices)
+		s.slice = sliceActive - s.slice
 		return s.relist(m)
 	case "up", "k":
 		return s.move(m, s.cursor-1)
@@ -572,10 +694,7 @@ func (s *curateScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	case "end", "G":
 		return s.move(m, len(s.shown)-1)
 	case "space":
-		if c := s.selected(); c != nil {
-			s.togglePick(c.Chat.Chat)
-			return s.move(m, s.cursor+1)
-		}
+		return s.toggle(m)
 	case "ctrl+a":
 		s.pickAll()
 	case "i":
@@ -587,7 +706,7 @@ func (s *curateScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 	case "m":
 		return s.toggleTrack(m)
 	case "P":
-		return s.togglePreset(m)
+		return s.cyclePreset(m)
 	case "a":
 		return s.startEdit(m, "alias")
 	case "f":
@@ -737,41 +856,31 @@ func scopeNote(l loc, ctx context.Context, v *vault.Vault, src vault.Source, did
 		}
 	}
 	if kept > 0 {
-		did += l.Tn(kept, "; the vault keeps the %d message it has of them (append-only)",
-			"; the vault keeps the %d messages it has of them (append-only)", kept)
+		did += l.Tn(kept, " · %d local message kept", " · %d local messages kept", kept)
 	}
 	if n, err := v.PendingBackfill(ctx, src.ID); err != nil {
 		return "", err
 	} else if n > 0 {
-		did += l.Tn(n, "; the next sync reads the account again to backfill %d chat",
-			"; the next sync reads the account again to backfill %d chats", n)
+		did += l.Tf(" · %d to sync (press s)", n)
 	}
 	return did, nil
 }
 
-// scopeModeName is a scope mode as the screen names it.
-func scopeModeName(l loc, mode string) string {
-	switch mode {
-	case vault.ScopeAll:
-		return l.T("all")
-	case vault.ScopeSelected:
-		return l.T("selected")
-	}
-	return mode
-}
-
-// scopeStateName is a chat's scope column, as scopeState, in the screen's
-// language.
+// scopeStateName is a chat's state column, as scopeState, in plain words.
 func scopeStateName(l loc, state string) string {
 	switch state {
 	case "backfill":
-		return l.T("backfill")
+		return l.T("to sync")
 	case "in":
-		return l.T("in")
+		return l.T("syncing")
 	case "out·kept":
-		return l.T("out·kept")
+		return l.T("paused")
 	case "out":
-		return l.T("out")
+		// "off" is also official's short name, translated apart.
+		if !l.zh() {
+			return "off"
+		}
+		return l.T("not selected")
 	}
 	return state
 }

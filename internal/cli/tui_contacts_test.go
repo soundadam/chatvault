@@ -304,7 +304,7 @@ func TestContactsColdArchiveToggle(t *testing.T) {
 		t.Fatalf("curated contacts:\n%s", got)
 	}
 	press(m, "V")
-	if !s.showCold || !strings.Contains(m.status, "cold archive") {
+	if !s.showCold || !strings.Contains(m.status, "paused chats") {
 		t.Fatalf("V: showCold %v, status %q", s.showCold, m.status)
 	}
 	row := rowOf(m, "BobNick")
@@ -389,7 +389,7 @@ func TestContactsCurate(t *testing.T) {
 	selectContact(t, m, s, "wxid_bob")
 	pressMsg(m, spaceKey)
 	press(m, "x")
-	for _, want := range []string{"excluded 2 chats", "1 group-only skipped", "V shows the cold archive"} {
+	for _, want := range []string{"excluded 2 chats", "1 group-only skipped", "V shows paused chats"} {
 		if !strings.Contains(m.status, want) {
 			t.Fatalf("x status %q lacks %q", m.status, want)
 		}

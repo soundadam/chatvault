@@ -314,6 +314,10 @@ func (m *uiModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return nil
 		case "A":
+			if m.active == scrCurate {
+				// Curate picks its own account; the lists keep theirs.
+				return m.curate().nextSource(m)
+			}
 			if m.acct.multi() {
 				return m.cycleAccount()
 			}
@@ -446,8 +450,8 @@ func (m *uiModel) View() tea.View {
 			help = m.chromeHints(quietHelp(s.help(m)))
 		default:
 			help = m.chromeHints(s.help(m))
-			// A picks what the lists show and what s syncs, so every screen
-			// names it, ahead of the screen's own rank-2 keys.
+			// A picks what the lists show (on Curate, the account shown
+			// there), so every screen names it, ahead of its rank-2 keys.
 			for _, h := range m.acct.hint(m.loc) {
 				h.Rank = min(h.Rank, 1)
 				help = append(help, h)
@@ -539,7 +543,7 @@ func (m *uiModel) guideSections() []tui.Section {
 		{Keys: "alt+1-7", What: l.T("switch screens while typing")},
 		{Keys: "ctrl+k", What: l.T("search messages")},
 		{Keys: "click", What: l.T("a tab, a row or a pane; the wheel scrolls")},
-		{Keys: "s", What: l.T("sync now (every configured source, or the one A shows)")},
+		{Keys: "s", What: l.T("sync every configured account now")},
 		{Keys: "M", What: l.T("rescan missing and pending media")},
 	}}
 	global.Keys = append(global.Keys, m.acct.guideKey(l)...)
