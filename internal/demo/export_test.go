@@ -57,8 +57,31 @@ func TestExportBundle(t *testing.T) {
 					t.Errorf("chat %s: %d messages exported, count %d", c.Key, n, c.MessageCount)
 				}
 			}
-			if c := chat[ChatOldOffic]; c.InScope || c.ScopeMark != "exclude" || c.MessageCount == 0 {
-				t.Errorf("old office: in scope %v, mark %q, %d messages; want excluded with history kept", c.InScope, c.ScopeMark, c.MessageCount)
+			if c := chat[ChatOldOffic]; c.InScope || c.ScopeMark != "" || c.MessageCount == 0 {
+				t.Errorf("old office: in scope %v, mark %q, %d messages; want not picked with history kept", c.InScope, c.ScopeMark, c.MessageCount)
+			}
+			if c := chat[ChatHikers]; !c.InScope || c.ScopeMark != "include" {
+				t.Errorf("hikers: in scope %v, mark %q; want picked", c.InScope, c.ScopeMark)
+			}
+			if c := chat[ChatLinXia]; !c.InScope || c.ScopeMark != "" {
+				t.Errorf("Lin Xia: in scope %v, mark %q; want in by kind", c.InScope, c.ScopeMark)
+			}
+			for _, c := range []string{ChatAds, ChatSupport} {
+				if _, ok := chat[c]; ok {
+					t.Errorf("catalog-only %s exported as a chat with messages", c)
+				}
+			}
+			for _, s := range l.Sources {
+				switch s.Platform {
+				case "wechat":
+					if s.ScopeMode != "selected" || len(s.KindModes) != 1 || s.KindModes["direct"] != "all" || s.Backfill != 0 {
+						t.Errorf("wechat scope %q kinds %v backfill %d; want curated", s.ScopeMode, s.KindModes, s.Backfill)
+					}
+				case "qq":
+					if s.ScopeMode != "all" || s.KindModes != nil {
+						t.Errorf("qq scope %q kinds %v; want all", s.ScopeMode, s.KindModes)
+					}
+				}
 			}
 			if c := chat[ChatDigest]; c.Kind != "official" || !c.Hidden {
 				t.Errorf("digest: kind %q hidden %v", c.Kind, c.Hidden)
