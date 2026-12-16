@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -41,6 +42,12 @@ type contactsScreen struct {
 
 	kf  kindFilter // the scope pills
 	hay []string   // parallel to all: the text / searches
+
+	// showCold also lists the cold archive: chats out of scope (kept in
+	// the vault, left out of sync and MCP by default). V toggles it.
+	showCold bool
+	scope    map[vault.PrefID]vault.ChatScope // the listed chats' scope; missing: in scope
+	picked   map[contactKey]bool              // space picks; i / x / c act on these
 }
 
 type contactKey struct {
@@ -54,6 +61,7 @@ type (
 		contacts []vault.Contact
 		folders  []string
 		history  map[vault.PrefID][]string
+		scope    map[vault.PrefID]vault.ChatScope
 		view     vault.ViewFilter
 		hasView  bool
 		err      error
@@ -79,14 +87,17 @@ func (s *contactsScreen) typing(*uiModel) bool { return s.searching || s.editFor
 
 func (s *contactsScreen) open(m *uiModel) tea.Cmd {
 	s.seq++
-	seq, v, ctx, acct := s.seq, m.v, m.ctx, m.acct
+	seq, v, ctx, acct, cold := s.seq, m.v, m.ctx, m.acct, s.showCold
 	return func() tea.Msg {
-		cs, err := v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: true})
+		cs, err := v.ContactList(ctx, vault.ContactQuery{IncludeGroupMembers: true, InScopeOnly: !cold})
 		if err != nil {
 			return contactsLoadedMsg{seq: seq, err: err}
 		}
 		cs = slices.DeleteFunc(cs, func(c vault.Contact) bool { return !acct.has(c.SourceID) })
 		msg := contactsLoadedMsg{seq: seq, contacts: cs}
+		if msg.scope, msg.err = contactScopes(ctx, v, cs); msg.err != nil {
+			return msg
+		}
 		if msg.folders, msg.err = v.Folders(ctx); msg.err == nil {
 			msg.history, msg.err = v.NameHistory(ctx)
 		}
@@ -107,6 +118,11 @@ func (s *contactsScreen) update(m *uiModel, msg tea.Msg) (tea.Cmd, bool) {
 			s.selectKey = contactKey{c.SourceID, c.Username}
 		}
 		s.all, s.folders, s.err, s.loaded = msg.contacts, msg.folders, msg.err, true
+		// The old indexes point into the old list, which may have been longer
+		// (V back to the curated set drops the cold archive).
+		s.shown = s.shown[:0]
+		s.scope = msg.scope
+		s.prunePicks()
 		s.kf.loadedPref(msg.view, msg.hasView)
 		s.hay = make([]string, len(s.all))
 		for i := range s.all {
@@ -270,6 +286,8 @@ func (s *contactsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		switch {
 		case s.inspect:
 			s.inspect = false
+		case len(s.picked) > 0:
+			s.picked = nil
 		case s.search.Value() != "":
 			s.search.SetValue("")
 			s.applyFilter()
@@ -283,8 +301,32 @@ func (s *contactsScreen) key(m *uiModel, k tea.KeyPressMsg) tea.Cmd {
 		return s.move(m, s.cursor+1)
 	case "pgup", "ctrl+b":
 		return s.move(m, s.cursor-page)
-	case "pgdown", "ctrl+f", "space":
+	case "pgdown", "ctrl+f":
 		return s.move(m, s.cursor+page)
+	case "space":
+		if c != nil {
+			s.togglePick(c)
+			return s.move(m, s.cursor+1)
+		}
+	case "ctrl+a":
+		s.pickAll()
+	case "i":
+		return s.mark(m, vault.MarkInclude)
+	case "x":
+		return s.mark(m, vault.MarkExclude)
+	case "c":
+		return s.mark(m, "")
+	case "V":
+		s.showCold = !s.showCold
+		if c != nil {
+			s.selectKey = contactKey{c.SourceID, c.Username}
+		}
+		if s.showCold {
+			m.setStatus(m.loc.T("showing the cold archive too: chats out of scope, history kept"), false)
+		} else {
+			m.setStatus(m.loc.T("showing the active curated set"), false)
+		}
+		return s.open(m)
 	case "home", "g":
 		return s.move(m, 0)
 	case "end", "G":
@@ -421,5 +463,165 @@ func (s *contactsScreen) save(m *uiModel, c *vault.Contact, p vault.Pref, done s
 		s.folders = append(s.folders, *p.Folder)
 		slices.Sort(s.folders)
 	}
+	return s.open(m)
+}
+
+// contactScopes is the scope of the chats among cs (group-only speakers
+// have no chat of their own). A chat missing from the map is in scope.
+func contactScopes(ctx context.Context, v *vault.Vault, cs []vault.Contact) (map[vault.PrefID]vault.ChatScope, error) {
+	var ids []vault.PrefID
+	for i := range cs {
+		if !cs[i].GroupOnly {
+			ids = append(ids, vault.PrefID{SourceID: cs[i].SourceID, Chat: cs[i].Username})
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return v.ChatScopes(ctx, ids)
+}
+
+// chatScope is c's scope; ok is false for a group-only speaker, who has
+// no chat to curate. A chat the scope view does not know is in scope.
+func (s *contactsScreen) chatScope(c *vault.Contact) (sc vault.ChatScope, ok bool) {
+	if c.GroupOnly {
+		return sc, false
+	}
+	sc, known := s.scope[vault.PrefID{SourceID: c.SourceID, Chat: c.Username}]
+	if !known {
+		sc.InScope = true
+	}
+	return sc, true
+}
+
+// cold reports whether c's chat is in the cold archive: out of scope, its
+// history kept in the vault.
+func (s *contactsScreen) cold(c *vault.Contact) bool {
+	sc, ok := s.chatScope(c)
+	return ok && !sc.InScope
+}
+
+func (s *contactsScreen) isPicked(c *vault.Contact) bool {
+	return s.picked[contactKey{c.SourceID, c.Username}]
+}
+
+// togglePick picks c, or drops it if picked.
+func (s *contactsScreen) togglePick(c *vault.Contact) {
+	k := contactKey{c.SourceID, c.Username}
+	if s.picked[k] {
+		delete(s.picked, k)
+		return
+	}
+	if s.picked == nil {
+		s.picked = map[contactKey]bool{}
+	}
+	s.picked[k] = true
+}
+
+// pickAll picks every listed contact, or drops the picks if all of them
+// are picked already.
+func (s *contactsScreen) pickAll() {
+	all := len(s.shown) > 0
+	for _, i := range s.shown {
+		if !s.isPicked(&s.all[i]) {
+			all = false
+			break
+		}
+	}
+	if all {
+		s.picked = nil
+		return
+	}
+	if s.picked == nil {
+		s.picked = map[contactKey]bool{}
+	}
+	for _, i := range s.shown {
+		s.picked[contactKey{s.all[i].SourceID, s.all[i].Username}] = true
+	}
+}
+
+// prunePicks drops picks no longer listed, after a reload.
+func (s *contactsScreen) prunePicks() {
+	if len(s.picked) == 0 {
+		return
+	}
+	listed := map[contactKey]bool{}
+	for i := range s.all {
+		listed[contactKey{s.all[i].SourceID, s.all[i].Username}] = true
+	}
+	for k := range s.picked {
+		if !listed[k] {
+			delete(s.picked, k)
+		}
+	}
+}
+
+// targets are the contacts i, x and c act on: the picked ones that are
+// listed, else the one under the cursor.
+func (s *contactsScreen) targets() []*vault.Contact {
+	var out []*vault.Contact
+	if len(s.picked) > 0 {
+		for _, i := range s.shown {
+			if c := &s.all[i]; s.isPicked(c) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	if c := s.selected(); c != nil {
+		out = append(out, c)
+	}
+	return out
+}
+
+// mark sets the scope mark (vault.MarkInclude, vault.MarkExclude, or ""
+// to clear it) on the target contacts' chats, then drops the picks and
+// reloads. Group-only speakers have no chat of their own and are skipped.
+func (s *contactsScreen) mark(m *uiModel, mark string) tea.Cmd {
+	l := m.loc
+	targets := s.targets()
+	if len(targets) == 0 {
+		return nil
+	}
+	bySource := map[int64][]string{}
+	var sources []int64
+	n, skipped := 0, 0
+	for _, c := range targets {
+		if c.GroupOnly {
+			skipped++
+			continue
+		}
+		if _, ok := bySource[c.SourceID]; !ok {
+			sources = append(sources, c.SourceID)
+		}
+		bySource[c.SourceID] = append(bySource[c.SourceID], c.Username)
+		n++
+	}
+	if n == 0 {
+		m.setStatus(l.T("group-only speakers have no chat of their own: curate the groups they speak in"), false)
+		return nil
+	}
+	for _, src := range sources {
+		if err := m.v.MarkChats(m.ctx, src, mark, bySource[src]); err != nil {
+			m.setStatus(err.Error(), true)
+			return nil
+		}
+	}
+	done := map[string]string{
+		vault.MarkInclude: l.Tn(n, "included %d chat", "included %d chats", n),
+		vault.MarkExclude: l.Tn(n, "excluded %d chat", "excluded %d chats", n),
+		"":                l.Tn(n, "cleared %d chat", "cleared %d chats", n),
+	}[mark]
+	if skipped > 0 {
+		done += l.Tf(" · %d group-only skipped", skipped)
+	}
+	if mark == vault.MarkExclude && !s.showCold {
+		done += l.T(" · history kept; V shows the cold archive")
+	}
+	m.setStatus(done, false)
+	if c := s.selected(); c != nil {
+		s.selectKey = contactKey{c.SourceID, c.Username}
+	}
+	s.picked, s.detail = nil, nil
 	return s.open(m)
 }

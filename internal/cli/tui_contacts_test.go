@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	appkit "github.com/soundadam/appkit/go"
 
 	"github.com/soundadam/chatvault/internal/cli/tui"
@@ -240,5 +241,193 @@ func TestUIContactsNarrowDrillDown(t *testing.T) {
 	for _, w := range []int{20, 44, 96} {
 		resize(m, w, 12)
 		checkFits(t, m)
+	}
+}
+
+// pressMsg sends k to the model and settles what follows.
+func pressMsg(m *uiModel, k tea.KeyPressMsg) {
+	_, cmd := m.Update(k)
+	settle(m, cmd)
+}
+
+var (
+	spaceKey = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+	ctrlA    = tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl}
+)
+
+// rowOf is the screen line that lists name, or "" if none does.
+func rowOf(m *uiModel, name string) string {
+	for _, line := range strings.Split(plain(m), "\n") {
+		if i := strings.Index(line, "││"); i >= 0 {
+			line = line[:i]
+		}
+		if strings.Contains(line, " "+name+" ") {
+			return line
+		}
+	}
+	return ""
+}
+
+// sectionText is a guide section as "keys: what" lines.
+func sectionText(sec tui.Section) string {
+	var b strings.Builder
+	for _, k := range sec.Keys {
+		b.WriteString(k.Keys + ": " + k.What + "\n")
+	}
+	return b.String()
+}
+
+// chatScopeOf is chat's scope as the vault sees it.
+func chatScopeOf(t *testing.T, m *uiModel, src int64, chat string) vault.ChatScope {
+	t.Helper()
+	id := vault.PrefID{SourceID: src, Chat: chat}
+	sc, err := m.v.ChatScopes(context.Background(), []vault.PrefID{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := sc[id]
+	if !ok {
+		return vault.ChatScope{InScope: true}
+	}
+	return got
+}
+
+func TestContactsColdArchiveToggle(t *testing.T) {
+	m, s := contactsModel(t, 120, 30)
+	src := s.all[0].SourceID
+	if err := m.v.MarkChats(context.Background(), src, vault.MarkExclude, []string{"wxid_bob"}); err != nil {
+		t.Fatal(err)
+	}
+	settle(m, s.open(m))
+	// The curated view leaves the cold chat out and says so.
+	if got := plain(m); strings.Contains(got, "BobNick") || !strings.Contains(got, "V curated") {
+		t.Fatalf("curated contacts:\n%s", got)
+	}
+	press(m, "V")
+	if !s.showCold || !strings.Contains(m.status, "cold archive") {
+		t.Fatalf("V: showCold %v, status %q", s.showCold, m.status)
+	}
+	row := rowOf(m, "BobNick")
+	if !strings.Contains(row, "◌") {
+		t.Fatalf("cold row has no ◌: %q\n%s", row, plain(m))
+	}
+	if strings.Contains(rowOf(m, "AliceR"), "◌") {
+		t.Fatal("active row marked cold")
+	}
+	if !strings.Contains(plain(m), "V +cold") {
+		t.Fatalf("status line lacks V +cold:\n%s", plain(m))
+	}
+	selectContact(t, m, s, "wxid_bob")
+	settle(m, s.loadDetail(m))
+	if got := folded(plain(m)); !strings.Contains(got, "curation ◌ cold archive: history kept") {
+		t.Fatalf("cold card:\n%s", plain(m))
+	}
+	selectContact(t, m, s, "wxid_alice")
+	settle(m, s.loadDetail(m))
+	if got := folded(plain(m)); !strings.Contains(got, "curation ● active (x excludes)") {
+		t.Fatalf("active card:\n%s", plain(m))
+	}
+	selectContact(t, m, s, "wxid_lurker")
+	settle(m, s.loadDetail(m))
+	if got := folded(plain(m)); !strings.Contains(got, "follows the groups they speak in") {
+		t.Fatalf("group-only card:\n%s", plain(m))
+	}
+	// The guide and help name the toggle.
+	if g := sectionText(s.guide(m.loc)); !strings.Contains(g, "V: the active curated set, or also the cold archive") {
+		t.Fatalf("guide lacks V: %s", g)
+	}
+	checkFits(t, m)
+
+	press(m, "V")
+	if s.showCold || strings.Contains(plain(m), "BobNick") {
+		t.Fatalf("V again still shows the cold chat:\n%s", plain(m))
+	}
+}
+
+func TestContactsPicks(t *testing.T) {
+	m, s := contactsModel(t, 120, 30)
+	press(m, "g")
+	first := s.selected().Username
+	pressMsg(m, spaceKey)
+	if len(s.picked) != 1 || s.selected().Username == first {
+		t.Fatalf("space: picked %v, cursor on %s", s.picked, s.selected().Username)
+	}
+	if got := plain(m); !strings.Contains(got, "1 picked") || !strings.Contains(got, "✓") {
+		t.Fatalf("pick not shown:\n%s", got)
+	}
+	pressMsg(m, ctrlA)
+	if len(s.picked) != len(s.shown) {
+		t.Fatalf("ctrl+a picked %d of %d", len(s.picked), len(s.shown))
+	}
+	pressMsg(m, ctrlA)
+	if len(s.picked) != 0 {
+		t.Fatalf("ctrl+a again left %d picks", len(s.picked))
+	}
+	pressMsg(m, spaceKey)
+	press(m, "esc")
+	if len(s.picked) != 0 {
+		t.Fatalf("esc left %d picks", len(s.picked))
+	}
+	checkFits(t, m)
+}
+
+func TestContactsCurate(t *testing.T) {
+	m, s := contactsModel(t, 120, 30)
+	src := s.all[0].SourceID
+
+	// A group-only speaker alone: nothing to mark, a friendly word.
+	selectContact(t, m, s, "wxid_lurker")
+	press(m, "x")
+	if !strings.Contains(m.status, "group-only speakers have no chat of their own") {
+		t.Fatalf("group-only x: %q", m.status)
+	}
+
+	// Picked contacts: the group-only one is skipped, the rest excluded.
+	pressMsg(m, spaceKey)
+	selectContact(t, m, s, "wxid_alice")
+	pressMsg(m, spaceKey)
+	selectContact(t, m, s, "wxid_bob")
+	pressMsg(m, spaceKey)
+	press(m, "x")
+	for _, want := range []string{"excluded 2 chats", "1 group-only skipped", "V shows the cold archive"} {
+		if !strings.Contains(m.status, want) {
+			t.Fatalf("x status %q lacks %q", m.status, want)
+		}
+	}
+	if len(s.picked) != 0 {
+		t.Fatal("x kept the picks")
+	}
+	for _, chat := range []string{"wxid_alice", "wxid_bob"} {
+		if sc := chatScopeOf(t, m, src, chat); sc.InScope || sc.Mark != vault.MarkExclude {
+			t.Fatalf("%s after x: %+v", chat, sc)
+		}
+	}
+	if got := plain(m); strings.Contains(got, "AliceR") || strings.Contains(got, "BobNick") {
+		t.Fatalf("excluded chats still listed:\n%s", got)
+	}
+
+	// In the cold view, i brings one back by hand and c clears the mark.
+	press(m, "V")
+	selectContact(t, m, s, "wxid_alice")
+	press(m, "i")
+	if sc := chatScopeOf(t, m, src, "wxid_alice"); !sc.InScope || sc.Mark != vault.MarkInclude || !strings.Contains(m.status, "included 1 chat") {
+		t.Fatalf("i: %+v, status %q", sc, m.status)
+	}
+	selectContact(t, m, s, "wxid_alice")
+	settle(m, s.loadDetail(m))
+	if got := folded(plain(m)); !strings.Contains(got, "◆ active, included by hand") {
+		t.Fatalf("included card:\n%s", plain(m))
+	}
+	press(m, "c")
+	if sc := chatScopeOf(t, m, src, "wxid_alice"); sc.Mark != "" || !strings.Contains(m.status, "cleared 1 chat") {
+		t.Fatalf("c: %+v, status %q", sc, m.status)
+	}
+	// Hidden is a separate switch: curating leaves it alone.
+	ps, err := m.v.Prefs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[vault.PrefID{SourceID: src, Chat: "wxid_bob"}].Hidden {
+		t.Fatal("x hid the chat")
 	}
 }

@@ -293,3 +293,50 @@ func TestUIMediaSearch(t *testing.T) {
 		t.Fatal("esc in the search did not clear it")
 	}
 }
+
+func TestSearchColdArchiveToggle(t *testing.T) {
+	fastSearch(t)
+	m := testModel(t)
+	seedSearchUI(t, m)
+	resize(m, 120, 30)
+	s := searchOf(m)
+	ctx := context.Background()
+	src, err := m.v.EnsureSource(ctx, "wechat", "acct", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.v.MarkChats(ctx, src.ID, vault.MarkExclude, []string{"room@chatroom"}); err != nil {
+		t.Fatal(err)
+	}
+	press(m, "4") // the input has the keys
+	typeIn(m, "发票")
+	if len(s.hits) != 0 || !s.coldHas {
+		t.Fatalf("curated search %q: %d hits, coldHas %v", s.input.Value(), len(s.hits), s.coldHas)
+	}
+	if got := folded(plain(m)); !strings.Contains(got, "the cold archive has some: V shows them") || !strings.Contains(got, "V curated") {
+		t.Fatalf("curated search screen:\n%s", plain(m))
+	}
+	curated := s.request(m)
+	press(m, "esc")
+	if m.typing() {
+		t.Fatal("esc left the input the keys")
+	}
+	press(m, "V")
+	if !s.showCold || s.request(m) == curated {
+		t.Fatalf("V: showCold %v, request %q unchanged", s.showCold, curated)
+	}
+	if len(s.hits) != 1 || s.hits[0].Chat != "room@chatroom" || s.coldHas {
+		t.Fatalf("cold search: %+v coldHas %v", s.hits, s.coldHas)
+	}
+	if got := plain(m); !strings.Contains(got, "V +cold") {
+		t.Fatalf("cold search status:\n%s", got)
+	}
+	if g := sectionText(s.guide(m.loc)); !strings.Contains(g, "V: search the active curated set") {
+		t.Fatalf("guide lacks V: %s", g)
+	}
+	checkFits(t, m)
+	press(m, "V")
+	if s.showCold || len(s.hits) != 0 || s.request(m) != curated {
+		t.Fatalf("V again: showCold %v, %d hits", s.showCold, len(s.hits))
+	}
+}

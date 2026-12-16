@@ -129,15 +129,23 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 	case s.searching || s.search.Value() != "":
 		lines = append(lines, " "+s.search.View())
 	case m.detailed:
-		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown(l)+l.T(" · ● alias set  ○ none · [ ] view · n/p next to triage")))
+		// The legend fills the line, so the cold toggle shows here only when
+		// it is on; the help bar always names it.
+		b := s.breakdown(l)
+		if s.showCold {
+			b += " · " + coldToggle(l, true)
+		}
+		lines = append(lines, " "+th.MutedStyle().Render(b+l.T(" · ● alias set  ○ none · [ ] view · n/p next to triage")))
 	default:
-		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown(l)))
+		lines = append(lines, " "+th.MutedStyle().Render(s.breakdown(l)+" · "+coldToggle(l, s.showCold)))
 	}
 	switch {
 	case s.err != nil:
 		lines = append(lines, " "+th.ErrStyle().Render(s.err.Error()))
 	case !s.loaded:
 		lines = append(lines, " "+th.MutedStyle().Render(l.T("loading…")))
+	case len(s.shown) == 0 && !s.showCold:
+		lines = append(lines, " "+th.MutedStyle().Render(l.T("Nobody here. [ ] view, F scope, V the cold archive.")))
 	case len(s.shown) == 0:
 		lines = append(lines, " "+th.MutedStyle().Render(l.T("Nobody here. [ and ] change the view, F the scope.")))
 	}
@@ -147,9 +155,19 @@ func (s *contactsScreen) listPanel(m *uiModel, w, h int, focused bool) string {
 		if c.Alias == "" {
 			mark = th.MutedStyle().Render("○")
 		}
+		cold := s.cold(c)
+		if cold {
+			mark = th.MutedStyle().Render("◌")
+		}
+		if s.isPicked(c) {
+			mark = tui.Fg(th.Accent(scrContacts)).Bold(true).Render("✓")
+		}
 		name := c.Name
 		if c.Hidden {
 			name += l.T(" (hidden)")
+		}
+		if cold && i != s.cursor {
+			name = th.MutedStyle().Render(name)
 		}
 		if i == s.cursor {
 			mark = ansi.Strip(mark)
@@ -199,7 +217,34 @@ func (s *contactsScreen) breakdown(l loc) string {
 	if out > 0 {
 		b += l.Tf(" · %d filtered out", out)
 	}
+	if n := len(s.picked); n > 0 {
+		b += " · " + l.Tf("%d picked", n)
+	}
 	return b
+}
+
+// coldToggle names what V shows now: the active curated set, or that plus
+// the cold archive.
+func coldToggle(l loc, showCold bool) string {
+	if showCold {
+		return l.T("V +cold")
+	}
+	return l.T("V curated")
+}
+
+// curationLine says where c stands in the curated set: active (and how),
+// cold archive, or, for a group-only speaker, that their groups decide.
+func (s *contactsScreen) curationLine(l loc, th tui.Theme, c *vault.Contact) string {
+	sc, ok := s.chatScope(c)
+	switch {
+	case !ok:
+		return th.MutedStyle().Render(l.T("follows the groups they speak in"))
+	case !sc.InScope:
+		return th.MutedStyle().Render("◌ " + l.T("cold archive: history kept, left out of sync and MCP (i includes)"))
+	case sc.Mark == vault.MarkInclude:
+		return tui.Fg(th.Accent(scrContacts)).Render("◆ " + l.T("active, included by hand (c clears)"))
+	}
+	return tui.Fg(th.OK).Render("● " + l.T("active (x excludes)"))
 }
 
 // inspector is the selected contact's identity card.
@@ -237,6 +282,7 @@ func (s *contactsScreen) inspector(m *uiModel, w, h int, focused bool) string {
 	if c.Hidden {
 		field(l.T("hidden"), l.T("yes"))
 	}
+	field(l.T("curation"), s.curationLine(l, th, c))
 	switch {
 	case c.Drifted:
 		drift := l.Tf("as %q → %q (v)", c.ReviewedName, c.UpstreamName)
@@ -350,9 +396,14 @@ func (s *contactsScreen) help(m *uiModel) []tui.Hint {
 	if s.kf.focus {
 		return s.kf.help(l)
 	}
-	return []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("[ ] view"), Rank: 1}, {Text: l.T("F scope"), Rank: 3}, {Text: l.T("a alias"), Rank: 0},
+	hs := []tui.Hint{{Text: l.T("↑↓ move"), Rank: 0}, {Text: l.T("[ ] view"), Rank: 1}, {Text: l.T("F scope"), Rank: 3}, {Text: l.T("a alias"), Rank: 0},
 		{Text: l.T("f folder"), Rank: 3}, {Text: l.T("t tags"), Rank: 4}, {Text: l.T("N note"), Rank: 5}, {Text: l.T("h hide"), Rank: 6},
-		{Text: l.T("v reviewed"), Rank: 2}, {Text: l.T("n/p next"), Rank: 2}, {Text: l.T("/ search"), Rank: 3}, {Text: m.quitHint(), Rank: 0}}
+		{Text: l.T("v reviewed"), Rank: 2}, {Text: l.T("n/p next"), Rank: 2}, {Text: l.T("/ search"), Rank: 3},
+		{Text: l.T("space pick"), Rank: 4}, {Text: l.T("i/x curate"), Rank: 2}, {Text: coldToggle(l, s.showCold), Rank: 2}, {Text: m.quitHint(), Rank: 0}}
+	if len(s.picked) > 0 {
+		hs = append(hs, tui.Hint{Text: l.T("esc drop picks"), Rank: 1})
+	}
+	return hs
 }
 
 func (s *contactsScreen) guide(l loc) tui.Section {
@@ -367,6 +418,9 @@ func (s *contactsScreen) guide(l loc) tui.Section {
 		{Keys: "t / N", What: l.T("tags (comma separated) / note")},
 		{Keys: "h", What: l.T("hide or show")},
 		{Keys: "v", What: l.T("mark reviewed: accept the current upstream name")},
+		{Keys: "V", What: l.T("the active curated set, or also the cold archive (chats out of scope, history kept)")},
+		{Keys: "space / ctrl+a", What: l.T("pick the contact / every listed one (again: drop them); esc drops the picks")},
+		{Keys: "i / x / c", What: l.T("include, exclude or clear the picked contacts' chats (or the one under the cursor); group-only speakers are skipped")},
 		{Keys: "enter / tab", What: l.T("inspect (narrow: show the card); esc back")},
 	}}
 }
