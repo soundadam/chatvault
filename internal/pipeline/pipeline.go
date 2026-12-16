@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/soundadam/chatvault/internal/backup"
@@ -30,11 +31,17 @@ const (
 
 // Event is progress within a stage.
 type Event struct {
-	Stage string
-	Item  string // database, chat, export or backup target
-	Done  int
-	Total int
-	Err   error
+	// Account names the source a per-account stage (decrypt, merge, media)
+	// is working on when a sync covers more than one: its platform ("qq")
+	// when that platform has only this account in the sync, else the
+	// account ("wxid_a_1234", or "wechat:wxid_a_1234" across platforms).
+	// Empty when the sync covers one source and for the shared stages.
+	Account string
+	Stage   string
+	Item    string // database, chat, export or backup target
+	Done    int
+	Total   int
+	Err     error
 }
 
 // Options say what to sync.
@@ -190,11 +197,10 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 		errs = append(errs, fmt.Errorf("%s: %w", accts[at].Ref(), err))
 		return false
 	}
-	forward := func(e source.Event) {
-		progress(Event{Stage: e.Stage, Item: e.Item, Done: e.Done, Total: e.Total, Err: e.Err})
-	}
+	labels := AccountLabels(accts)
 
 	for i, acct := range accts {
+		forward := forwarder(progress, labels[i])
 		rep.Accounts = append(rep.Accounts, AccountReport{
 			Platform: acct.Platform,
 			Account:  acct.ID,
@@ -227,7 +233,10 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 		if err == nil {
 			var mres source.MergeResult
 			var backfilled func() error
-			if backfilled, err = scopeMerge(ctx, v, src, progress); err == nil {
+			if backfilled, err = scopeMerge(ctx, v, src, func(e Event) {
+				e.Account = labels[i]
+				progress(e)
+			}); err == nil {
 				mres, err = d.Merge(ctx, v, src, acct, prep.PlainDir, opt.ToolVersion, forward)
 			}
 			rep.Accounts[i].Added = mres.Added
@@ -276,7 +285,7 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 			ImageDecoder:  opt.ImageDecoder,
 		}
 		for _, r := range ok {
-			mres, merr := r.driver.SyncMedia(ctx, v, r.src, r.acct, r.plain, mopt, forward)
+			mres, merr := r.driver.SyncMedia(ctx, v, r.src, r.acct, r.plain, mopt, forwarder(progress, labels[r.at]))
 			rep.Accounts[r.at].Media = fromSourceMedia(mres)
 			if merr != nil && fail(r.at, merr) {
 				rep.total()
@@ -302,6 +311,51 @@ func Sync(ctx context.Context, v *vault.Vault, opt Options, progress func(Event)
 	rep.Backups, err = Backup(ctx, v, false, progress)
 	rep.Durations[StageBackup] = time.Since(t)
 	return rep, errors.Join(append(errs, err)...)
+}
+
+// forwarder passes a driver's progress on as the pipeline's, tagged with
+// the account label (see Event.Account).
+func forwarder(progress func(Event), account string) func(source.Event) {
+	return func(e source.Event) {
+		progress(Event{Account: account, Stage: e.Stage, Item: e.Item, Done: e.Done, Total: e.Total, Err: e.Err})
+	}
+}
+
+// AccountLabels are the short names progress gives each of accts (see
+// Event.Account): none for a single source; a platform's name when it has
+// one account among accts; else the account, prefixed with its platform
+// when accts span several.
+func AccountLabels(accts []source.Account) []string {
+	out := make([]string, len(accts))
+	if len(accts) < 2 {
+		return out
+	}
+	platform := func(a source.Account) string {
+		return strings.ToLower(or(a.Platform, legacyPlatform))
+	}
+	per := map[string]int{}
+	for _, a := range accts {
+		per[platform(a)]++
+	}
+	for i, a := range accts {
+		p := platform(a)
+		switch {
+		case per[p] == 1:
+			out[i] = p
+		case len(per) == 1:
+			out[i] = a.ID
+		default:
+			out[i] = p + ":" + a.ID
+		}
+	}
+	return out
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }
 
 func fromSourceMedia(m source.MediaResult) MediaReport {
@@ -374,16 +428,15 @@ func SyncMedia(ctx context.Context, v *vault.Vault, opt Options, progress func(E
 	}
 	t := time.Now()
 	defer func() { rep.Durations[StageMedia] = time.Since(t) }()
-	forward := func(e source.Event) {
-		progress(Event{Stage: e.Stage, Item: e.Item, Done: e.Done, Total: e.Total, Err: e.Err})
-	}
+	labels := AccountLabels(accts)
 	mopt := source.MediaOptions{
 		Rescan:        opt.RescanMedia,
 		UpgradeThumbs: opt.UpgradeThumbs,
 		ImageDecoder:  opt.ImageDecoder,
 	}
 	var errs []error
-	for _, acct := range accts {
+	for i, acct := range accts {
+		forward := forwarder(progress, labels[i])
 		ar := AccountReport{Platform: acct.Platform, Account: acct.ID, Self: acct.Self}
 		d, ok := source.Get(acct.Platform)
 		var serr error
