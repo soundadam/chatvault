@@ -255,7 +255,7 @@ func TestScopePresetCommand(t *testing.T) {
 		t.Fatalf("scope after preset full: %+v", s)
 	}
 
-	if code, _, errOut := runCLI(dir, "", "scope", "preset", "loose"); code == 0 || !strings.Contains(errOut, `scope preset "loose": want curated or full`) {
+	if code, _, errOut := runCLI(dir, "", "scope", "preset", "loose"); code == 0 || !strings.Contains(errOut, `scope preset "loose": want pick, curated or full`) {
 		t.Fatalf("bad preset: %d %s", code, errOut)
 	}
 }
@@ -277,5 +277,74 @@ func TestScopeTracksQQ(t *testing.T) {
 	mustRun(t, dir, "", "scope", "kind", "other", "selected")
 	if out := mustRun(t, dir, "", "scope"); !strings.Contains(out, "system:all (0/0)  other:selected (0/0)") {
 		t.Fatalf("qq tracks with an other override:\n%s", out)
+	}
+}
+
+func TestScopePresetPickCommand(t *testing.T) {
+	dir, src := seedAliasVault(t)
+	mustRun(t, dir, "", "scope", "preset", "curated")
+	mustRun(t, dir, "", "scope", "kind", "official", "all")
+	mustRun(t, dir, "", "scope", "include", "WorkGroup")
+	mustRun(t, dir, "", "scope", "exclude", "BobNick")
+
+	// pick: mode selected, every track follows it, the marks stay.
+	out := mustRun(t, dir, "", "scope", "preset", "pick")
+	for _, want := range []string{"acct: preset pick, mode selected",
+		"direct    selected  account's mode  0/2 in scope",
+		"group     selected  account's mode  1/1 in scope",
+		"official  selected  account's mode  0/0 in scope",
+		"keep the 4 messages the vault has"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("preset pick lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "own mode") || strings.Contains(out, "no chat is included yet") {
+		t.Fatalf("preset pick kept an override or warned with a chat included:\n%s", out)
+	}
+	s := scopeOf(t, dir, src.ID)
+	if s.Mode != vault.ScopeSelected || len(s.KindModes) != 0 || !s.Include["room1@chatroom"] || !s.Exclude["wxid_bob"] ||
+		s.InScope("wxid_alice", "direct") || !s.InScope("room1@chatroom", "group") {
+		t.Fatalf("scope after preset pick: %+v", s)
+	}
+
+	// The listing keeps its tokens: the header says selected with no
+	// tracks, alice is out with her messages kept.
+	out = mustRun(t, dir, "", "scope", "--all")
+	for _, want := range []string{
+		"mode      selected: sync stores only the included chats\n",
+		"tracks    direct:selected (0/2)  group:selected (1/1)  openim:selected (0/0)  official:selected (0/0)\n",
+		"in        group     include         2  WorkGroup (room1@chatroom)",
+		"out·kept  direct    exclude         1  BobNick (wxid_bob)",
+		"out·kept  direct    -               3  AliceR (wxid_alice)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("scope --all after pick lacks %q:\n%s", want, out)
+		}
+	}
+
+	// With nothing included pick warns that nothing syncs.
+	mustRun(t, dir, "", "scope", "clear", "WorkGroup")
+	if out := mustRun(t, dir, "", "scope", "preset", "pick"); !strings.Contains(out, "no chat is included yet") {
+		t.Fatalf("preset pick with nothing included does not warn:\n%s", out)
+	}
+
+	// pick → full: everything but bob is back, marks kept.
+	mustRun(t, dir, "", "scope", "preset", "full")
+	if s := scopeOf(t, dir, src.ID); s.Mode != vault.ScopeAll || len(s.KindModes) != 0 || !s.Exclude["wxid_bob"] || !s.InScope("wxid_alice", "direct") {
+		t.Fatalf("scope after pick→full: %+v", s)
+	}
+
+	// Help names the three presets.
+	out = mustRun(t, dir, "", "scope", "preset", "--help")
+	for _, want := range []string{"preset pick|curated|full", "pick     mode selected with no kind override", "chatvault scope preset pick"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("preset --help lacks %q:\n%s", want, out)
+		}
+	}
+	if out := mustRun(t, dir, "", "scope", "--help"); !strings.Contains(out, "chatvault scope preset pick") {
+		t.Fatalf("scope --help lacks the pick preset:\n%s", out)
+	}
+	if code, _, errOut := runCLI(dir, "", "scope", "preset"); code == 0 || !strings.Contains(errOut, "accepts 1 arg(s)") {
+		t.Fatalf("preset with no arg: %d %s", code, errOut)
 	}
 }

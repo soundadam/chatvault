@@ -36,10 +36,11 @@ excluded ones. Contacts and the chat list are stored whatever the scope.
 Each kind of chat (direct, group, openim, official, system, other) is a
 track that can set its own mode, which overrides the account's for unmarked
 chats of that kind: ` + "`chatvault scope kind group selected`" + `. A chat's own include or
-exclude mark wins over both. ` + "`chatvault scope preset curated`" + ` is mode selected with
-direct chats all, so groups and the rest wait to be picked one by one;
-` + "`chatvault scope preset full`" + ` is mode all with no kind override. Presets keep the
-chats' marks.
+exclude mark wins over both. ` + "`chatvault scope preset pick`" + ` is mode selected with no
+kind override, a pure whitelist: only the chats you include sync.
+` + "`chatvault scope preset curated`" + ` is mode selected with direct chats all, so groups
+and the rest wait to be picked one by one; ` + "`chatvault scope preset full`" + ` is mode
+all with no kind override. Presets keep the chats' marks.
 
 To choose before any message is synced, run ` + "`chatvault sync --catalog`" + ` first:
 it stores contacts and the chat list only.
@@ -50,6 +51,7 @@ again, or going back to mode "all", makes the next sync read the account's
 databases in full once, so the messages missed meanwhile are stored too.`,
 		Example: `  chatvault sync --catalog              # contacts and chat list, no messages
   chatvault scope --all                 # every chat, numbered, with its scope
+  chatvault scope preset pick           # only the chats you include sync
   chatvault scope preset curated        # one-to-one chats in, the rest picked
   chatvault scope kind official selected
   chatvault scope mode selected
@@ -178,26 +180,31 @@ Turning a kind to selected keeps what the vault has of its chats
 		},
 	}
 	preset := &cobra.Command{
-		Use:   "preset curated|full",
-		Short: "Set the account's mode and kind tracks at once: curated or full",
+		Use:   "preset pick|curated|full",
+		Short: "Set the account's mode and kind tracks at once: pick, curated or full",
 		Long: `preset sets the account's mode and every kind track in one step:
 
+  pick     mode selected with no kind override: a pure whitelist, only the
+           chats included one by one are synced, of every kind
   curated  mode selected with direct chats all: one-to-one chats are synced,
            groups, openim, official accounts and system chats only when
            included one by one
   full     mode all with no kind override: every chat but the excluded ones
 
 The chats' own include and exclude marks are kept either way.`,
+		Example: `  chatvault scope preset pick           # then: chatvault scope include "Family" "Alice"
+  chatvault scope preset curated
+  chatvault scope preset full           # back to everything`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
 				return err
 			}
-			if args[0] != vault.ScopePresetCurated && args[0] != vault.ScopePresetFull {
-				return fmt.Errorf("scope preset %q: want %s or %s", args[0], vault.ScopePresetCurated, vault.ScopePresetFull)
+			if !slices.Contains(vault.ScopePresets, args[0]) {
+				return fmt.Errorf("scope preset %q: want %s, %s or %s", args[0], vault.ScopePresetPick, vault.ScopePresetCurated, vault.ScopePresetFull)
 			}
 			return nil
 		},
-		ValidArgs: []string{vault.ScopePresetCurated, vault.ScopePresetFull},
+		ValidArgs: vault.ScopePresets,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			return app.withScope(ctx, &scope, func(v *vault.Vault, src vault.Source, _ []vault.ScopeChat) error {
@@ -214,6 +221,9 @@ The chats' own include and exclude marks are kept either way.`,
 				}
 				fmt.Fprintf(app.Out, "%s: preset %s, mode %s\n", scope.label(src.ID), args[0], s.Mode)
 				printTracks(app.Out, src, s, chats)
+				if args[0] == vault.ScopePresetPick && len(s.Include) == 0 {
+					fmt.Fprintln(app.Out, "no chat is included yet: sync stores no messages of this account until you run `chatvault scope include <chat>`")
+				}
 				return app.scopeNotes(ctx, v, src)
 			})
 		},

@@ -35,14 +35,21 @@ func IsScopeKind(kind string) bool { return slices.Contains(ScopeKinds, kind) }
 
 // Scope presets, as ApplyScopePreset takes them.
 const (
+	// ScopePresetPick is a pure whitelist: the source is ScopeSelected with
+	// no kind overrides, so every kind of chat waits to be picked one by one
+	// and only the chats marked include sync.
+	ScopePresetPick = "pick"
 	// ScopePresetCurated is a whitelist with one-to-one chats in: the source
 	// is ScopeSelected and only "direct" is ScopeAll, so groups, openim,
 	// official accounts and system chats wait to be picked one by one.
 	ScopePresetCurated = "curated"
 	// ScopePresetFull syncs everything: ScopeAll with no kind overrides.
-	// Per-chat marks are kept either way.
+	// Per-chat marks are kept by every preset.
 	ScopePresetFull = "full"
 )
+
+// ScopePresets are the presets ApplyScopePreset takes, from the narrowest.
+var ScopePresets = []string{ScopePresetPick, ScopePresetCurated, ScopePresetFull}
 
 // Why a chat is in or out of scope, as SyncScope.Reason reports it.
 const (
@@ -220,16 +227,17 @@ func (v *Vault) hasTable(ctx context.Context, name string) (bool, error) {
 }
 
 // ApplyScopePreset sets a source's mode and kind modes to a preset in one
-// transaction: ScopePresetCurated (selected, with direct: all) or
-// ScopePresetFull (all, no kind overrides). Per-chat marks stay as they are.
+// transaction: ScopePresetPick (selected, no kind overrides),
+// ScopePresetCurated (selected, with direct: all) or ScopePresetFull (all,
+// no kind overrides). Per-chat marks stay as they are.
 func (v *Vault) ApplyScopePreset(ctx context.Context, sourceID int64, preset string) error {
 	mode := ScopeAll
 	switch preset {
-	case ScopePresetCurated:
+	case ScopePresetPick, ScopePresetCurated:
 		mode = ScopeSelected
 	case ScopePresetFull:
 	default:
-		return fmt.Errorf("scope preset %q: want %q or %q", preset, ScopePresetCurated, ScopePresetFull)
+		return fmt.Errorf("scope preset %q: want %q, %q or %q", preset, ScopePresetPick, ScopePresetCurated, ScopePresetFull)
 	}
 	tx, err := v.DB.BeginTx(ctx, nil)
 	if err != nil {
