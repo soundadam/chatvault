@@ -121,11 +121,27 @@ func TestScopeReporting(t *testing.T) {
 	if s := byID[f.src.ID]; s.SyncScopeMode != "all" || s.ExcludedChats != 1 || s.PendingBackfill != 0 {
 		t.Fatalf("narrowed source: %+v", s)
 	}
-	if s := byID[f.src2.ID]; s.SyncScopeMode != "all" || s.ExcludedChats != 0 {
+	if s := byID[f.src2.ID]; s.SyncScopeMode != "all" || s.ExcludedChats != 0 || s.ColdArchiveChats != 0 || s.ActiveChats != 1 {
 		t.Fatalf("untouched source: %+v", s)
 	}
+	if s := byID[f.src.ID]; s.ColdArchiveChats != 1 || s.ActiveChats != 2 || s.KindPolicies != nil {
+		t.Fatalf("curation summary: %+v", s)
+	}
 
+	// The default view is the curated active context: room1 is left out.
 	out := call[listChatsOut](t, cs, "list_chats", nil)
+	for _, c := range out.Chats {
+		if c.Chat == "room1@chatroom" || !c.InScope {
+			t.Errorf("default list_chats has a cold-archive chat: %+v", c)
+		}
+	}
+	if out.Total != 2 {
+		t.Errorf("default list_chats total = %d, want 2", out.Total)
+	}
+	out = call[listChatsOut](t, cs, "list_chats", map[string]any{"include_out_of_scope": true})
+	if out.Total != 3 {
+		t.Errorf("include_out_of_scope total = %d, want 3", out.Total)
+	}
 	for _, c := range out.Chats {
 		want := c.Chat != "room1@chatroom"
 		if c.InScope != want {
@@ -151,13 +167,57 @@ func TestScopeReporting(t *testing.T) {
 		t.Fatalf("list_chats JSON: %s", raw)
 	}
 
+	// An explicit cold-archive chat: nothing by default, with a pointer to
+	// include_out_of_scope; its archived messages with it.
 	so := call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget", "chat": "room1@chatroom"})
+	if len(so.Messages) != 0 || so.Note != coldArchiveNote {
+		t.Fatalf("default search in a cold-archive chat: %+v", so)
+	}
+	so = call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget", "chat": "room1@chatroom", "include_out_of_scope": true})
 	if len(so.Messages) != 1 || !strings.Contains(so.Note, "excluded from sync scope") {
 		t.Fatalf("search in an excluded chat: %+v", so)
 	}
-	so = call[searchOut](t, cs, "search_messages", map[string]any{"query": "nothing-like-this", "chat": "room1@chatroom"})
+	so = call[searchOut](t, cs, "search_messages", map[string]any{"query": "nothing-like-this", "chat": "room1@chatroom", "include_out_of_scope": true})
 	if !strings.Contains(so.Note, "excluded from sync scope") || !strings.Contains(so.Note, "no matches") {
 		t.Fatalf("no-match note in an excluded chat: %q", so.Note)
+	}
+	// Without a chat: the cold archive is left out, and an empty result says so.
+	so = call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget"})
+	if len(so.Messages) != 0 || !strings.Contains(so.Note, "include_out_of_scope: true") {
+		t.Fatalf("default search reaches the cold archive: %+v", so)
+	}
+	so = call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget", "include_out_of_scope": true})
+	if len(so.Messages) != 1 || so.Messages[0].Chat != "room1@chatroom" {
+		t.Fatalf("include_out_of_scope search: %+v", so)
+	}
+	if so = call[searchOut](t, cs, "search_messages", map[string]any{"query": "发票"}); len(so.Messages) != 1 || so.Messages[0].Chat != "wxid_alice" {
+		t.Fatalf("default search, mixed chats: %+v", so.Messages)
+	}
+
+	// find_contacts: bob and carol only speak in room1, so they are cold.
+	for _, q := range []string{"bob", "carol", "WorkGroup"} {
+		if fc := call[findContactsOut](t, cs, "find_contacts", map[string]any{"query": q}); fc.Total != 0 {
+			t.Errorf("default find_contacts(%s) reaches the cold archive: %+v", q, fc.Contacts)
+		}
+		fc := call[findContactsOut](t, cs, "find_contacts", map[string]any{"query": q, "include_out_of_scope": true})
+		if fc.Total != 1 || fc.Contacts[0].InScope {
+			t.Errorf("find_contacts(%s) include_out_of_scope: %+v", q, fc.Contacts)
+		}
+	}
+	fc := call[findContactsOut](t, cs, "find_contacts", map[string]any{"query": "老张"})
+	if fc.Total != 1 || !fc.Contacts[0].InScope || len(fc.Contacts[0].SharedGroups) != 0 {
+		t.Fatalf("alice by default (no cold shared groups): %+v", fc.Contacts)
+	}
+	fc = call[findContactsOut](t, cs, "find_contacts", map[string]any{"query": "老张", "include_out_of_scope": true})
+	if fc.Total != 1 || !fc.Contacts[0].InScope || len(fc.Contacts[0].SharedGroups) != 1 || fc.Contacts[0].SharedGroups[0].Chat != "room1@chatroom" {
+		t.Fatalf("alice with include_out_of_scope: %+v", fc.Contacts)
+	}
+	res, err = cs.CallTool(ctx, &sdk.CallToolParams{Name: "find_contacts", Arguments: map[string]any{"query": "老张"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := json.Marshal(res.StructuredContent); !strings.Contains(string(raw), `"in_scope":true`) {
+		t.Fatalf("find_contacts JSON lacks in_scope: %s", raw)
 	}
 	if so = call[searchOut](t, cs, "search_messages", map[string]any{"query": "invoice", "chat": "wxid_alice"}); so.Note != "" {
 		t.Fatalf("note for an in-scope chat: %q", so.Note)
@@ -176,24 +236,27 @@ func TestScopeReporting(t *testing.T) {
 	}
 	md := r.Contents[0].Text
 	for _, want := range []string{"| sync scope | out of scope | pending backfill |", "| 1 | wechat | acct |", "| all | 1 | 0 |",
-		"sync scope is narrowed for wechat:acct", "in_scope: false"} {
+		"sync scope is narrowed for wechat:acct", "in_scope: false", "## Curation", "| 1 | wechat:acct | 2 | 1 |",
+		"Default retrieval covers only the user's curated active context", "include_out_of_scope: true"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("overview lacks %q:\n%s", want, md)
 		}
 	}
-	if strings.Contains(md, "wechat:acct2") {
+	if strings.Contains(md, "wechat:acct2 (") {
 		t.Errorf("overview flags the untouched account:\n%s", md)
 	}
 
 	init := cs.InitializeResult()
-	if !strings.Contains(init.Instructions, "in_scope: false") || !strings.Contains(init.Instructions, "may be incomplete") {
+	if !strings.Contains(init.Instructions, "in_scope: false") || !strings.Contains(init.Instructions, "may be incomplete") ||
+		!strings.Contains(init.Instructions, "include_out_of_scope: true") {
 		t.Fatalf("instructions lack the scope rule: %s", init.Instructions)
 	}
 	g, err := cs.ReadResource(ctx, &sdk.ReadResourceParams{URI: uriGuide})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"v_chat_scope", "in_scope: false", "`mixed`", "include_content", "sort: \"messages\""} {
+	for _, want := range []string{"v_chat_scope", "in_scope: false", "`mixed`", "include_content", "sort: \"messages\"",
+		"include_out_of_scope: true", "kind_policies", "kind_mode", "cold archive"} {
 		if !strings.Contains(g.Contents[0].Text, want) {
 			t.Errorf("guide lacks %q", want)
 		}
@@ -218,9 +281,165 @@ func TestScopeSelectedMode(t *testing.T) {
 			t.Fatalf("selected source: %+v", s)
 		}
 	}
-	out := call[listChatsOut](t, cs, "list_chats", map[string]any{"account": "acct2"})
+	if out := call[listChatsOut](t, cs, "list_chats", map[string]any{"account": "acct2"}); out.Total != 0 {
+		t.Fatalf("selected mode, nothing included, default view: %+v", out.Chats)
+	}
+	out := call[listChatsOut](t, cs, "list_chats", map[string]any{"account": "acct2", "include_out_of_scope": true})
 	if out.Total != 1 || out.Chats[0].InScope || out.Chats[0].ScopeMark != "" {
 		t.Fatalf("not included in selected mode: %+v", out.Chats)
+	}
+
+	// also_as leaves the cold wxid_alice2 out unless asked.
+	alsoAs := func(args map[string]any) []string {
+		t.Helper()
+		fc := call[findContactsOut](t, cs, "find_contacts", args)
+		var got []string
+		for _, c := range fc.Contacts {
+			if c.Username != "wxid_alice" {
+				continue
+			}
+			for _, a := range c.AlsoAs {
+				got = append(got, a.Username)
+			}
+		}
+		return got
+	}
+	if got := alsoAs(map[string]any{"query": "alice_wx"}); slices.Contains(got, "wxid_alice2") {
+		t.Fatalf("default also_as has a cold-archive identity: %v", got)
+	}
+	if got := alsoAs(map[string]any{"query": "alice_wx", "include_out_of_scope": true}); !slices.Contains(got, "wxid_alice2") {
+		t.Fatalf("include_out_of_scope also_as: %v", got)
+	}
+	gm := call[getMessagesOut](t, cs, "get_messages", map[string]any{"chat": "wxid_alice2", "source_id": f.src2.ID})
+	if gm.InScope || len(gm.Messages) != 1 || !strings.Contains(gm.Note, "cold archive") {
+		t.Fatalf("get_messages of a cold chat: %+v", gm)
+	}
+}
+
+// TestScopeKindPolicy: groups of the first account follow "selected" with one
+// group (room2) included; direct chats follow the account's "all". Every
+// tool honours it by default and reaches the rest with include_out_of_scope.
+func TestScopeKindPolicy(t *testing.T) {
+	f := seed(t)
+	ctx := context.Background()
+	v, err := vault.Open(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := v.BeginRun(ctx, f.src, "test")
+	must(err)
+	must(run.Contacts(ctx, []vault.UpstreamContact{
+		{Username: "room2@chatroom", Nickname: "TeamTwo", Raw: map[string]any{"username": "room2@chatroom"}},
+	}))
+	must(run.Messages(ctx, "room2@chatroom", []vault.Message{
+		{ServerID: 600, LocalType: 1, Time: base + 15, Sender: "wxid_dave", Content: []byte("wxid_dave:\nbudget review from dave")},
+		{ServerID: 601, LocalType: 1, Time: base + 25, Sender: "wxid_alice", Content: []byte("wxid_alice:\nteam two hello")},
+	}))
+	must(run.Finish(ctx))
+	_, err = v.Reparse(ctx, nil)
+	must(err)
+	must(v.SetScopeKindMode(ctx, f.src.ID, "group", vault.ScopeSelected))
+	must(v.MarkChats(ctx, f.src.ID, vault.MarkInclude, []string{"room2@chatroom"}))
+	v.Close()
+	_, cs := connect(t, f.dir)
+
+	// list_sources and the overview report the policy.
+	var s1 sourceOut
+	for _, s := range call[listSourcesOut](t, cs, "list_sources", nil).Sources {
+		if s.SourceID == f.src.ID {
+			s1 = s
+		}
+	}
+	if s1.SyncScopeMode != "all" || s1.KindPolicies["group"] != "selected" || len(s1.KindPolicies) != 1 ||
+		s1.ActiveChats != 3 || s1.ColdArchiveChats != 1 {
+		t.Fatalf("list_sources: %+v", s1)
+	}
+	r, err := cs.ReadResource(ctx, &sdk.ReadResourceParams{URI: uriOverview})
+	must(err)
+	for _, want := range []string{"| 1 | wechat:acct | 3 | 1 | group:selected |", "sync scope is narrowed for wechat:acct", "include_out_of_scope: true"} {
+		if !strings.Contains(r.Contents[0].Text, want) {
+			t.Errorf("overview lacks %q:\n%s", want, r.Contents[0].Text)
+		}
+	}
+
+	chats := func(args map[string]any) map[string]bool {
+		t.Helper()
+		got := map[string]bool{}
+		for _, c := range call[listChatsOut](t, cs, "list_chats", args).Chats {
+			got[c.Chat] = c.InScope
+		}
+		return got
+	}
+	if got := chats(map[string]any{"account": "acct", "kind": "group"}); len(got) != 1 || !got["room2@chatroom"] {
+		t.Fatalf("default groups: %v", got)
+	}
+	if got := chats(map[string]any{"account": "acct", "kind": "group", "include_out_of_scope": true}); len(got) != 2 || got["room1@chatroom"] || !got["room2@chatroom"] {
+		t.Fatalf("groups with include_out_of_scope: %v", got)
+	}
+	if got := chats(map[string]any{"account": "acct", "kind": "direct"}); len(got) != 1 || !got["wxid_alice"] {
+		t.Fatalf("direct chats follow the account's all: %v", got)
+	}
+	if got := chats(map[string]any{"out_of_scope_only": true}); len(got) != 1 || got["room1@chatroom"] {
+		t.Fatalf("out_of_scope_only: %v", got)
+	}
+
+	// find_contacts: dave speaks in the included group, bob only in room1.
+	if fc := call[findContactsOut](t, cs, "find_contacts", map[string]any{"query": "dave"}); fc.Total != 1 || !fc.Contacts[0].InScope {
+		t.Fatalf("dave: %+v", fc.Contacts)
+	}
+	if fc := call[findContactsOut](t, cs, "find_contacts", map[string]any{"query": "bob"}); fc.Total != 0 {
+		t.Fatalf("bob by default: %+v", fc.Contacts)
+	}
+	groups := func(args map[string]any) []string {
+		t.Helper()
+		fc := call[findContactsOut](t, cs, "find_contacts", args)
+		if fc.Total != 1 {
+			t.Fatalf("find_contacts(%v): %+v", args, fc.Contacts)
+		}
+		var got []string
+		for _, g := range fc.Contacts[0].SharedGroups {
+			got = append(got, g.Chat)
+		}
+		slices.Sort(got)
+		return got
+	}
+	if got := groups(map[string]any{"query": "老张"}); !slices.Equal(got, []string{"room2@chatroom"}) {
+		t.Fatalf("alice's shared groups by default: %v", got)
+	}
+	if got := groups(map[string]any{"query": "老张", "include_out_of_scope": true}); !slices.Equal(got, []string{"room1@chatroom", "room2@chatroom"}) {
+		t.Fatalf("alice's shared groups with include_out_of_scope: %v", got)
+	}
+
+	// search_messages and get_messages.
+	msgChats := func(so searchOut) []string {
+		var got []string
+		for _, m := range so.Messages {
+			got = append(got, m.Chat)
+		}
+		slices.Sort(got)
+		return got
+	}
+	if got := msgChats(call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget"})); !slices.Equal(got, []string{"room2@chatroom"}) {
+		t.Fatalf("default search: %v", got)
+	}
+	if got := msgChats(call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget", "include_out_of_scope": true})); !slices.Equal(got, []string{"room1@chatroom", "room2@chatroom"}) {
+		t.Fatalf("include_out_of_scope search: %v", got)
+	}
+	if so := call[searchOut](t, cs, "search_messages", map[string]any{"query": "budget", "chat": "WorkGroup"}); len(so.Messages) != 0 || so.Note != coldArchiveNote {
+		t.Fatalf("search in the cold group: %+v", so)
+	}
+	gm := call[getMessagesOut](t, cs, "get_messages", map[string]any{"chat": "WorkGroup"})
+	if gm.InScope || len(gm.Messages) != 3 || !strings.Contains(gm.Note, "may be incomplete") {
+		t.Fatalf("get_messages of the cold group: in_scope %v, %d messages, note %q", gm.InScope, len(gm.Messages), gm.Note)
+	}
+	if gm = call[getMessagesOut](t, cs, "get_messages", map[string]any{"chat": "TeamTwo"}); !gm.InScope || len(gm.Messages) != 2 || gm.Note != "" {
+		t.Fatalf("get_messages of the included group: %+v", gm)
 	}
 }
 

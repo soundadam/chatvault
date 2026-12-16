@@ -43,17 +43,34 @@ period, call `list_chats` with `since`/`until` (only chats with messages in
 it are listed, each with `period_messages`) and `sort: "messages"` (most
 messages first; the default `sort` is `last_active`).
 
-## Sync scope
+## Sync scope: curated view and cold archive
 
-The user can leave chats out of later syncs (`chatvault` Sources → scope):
-`list_sources` reports each account's `sync_scope_mode` (`all`: every chat
-but excluded ones; `selected`: only chats the user included),
-`excluded_chats` and `pending_backfill` (in-scope chats whose older messages
-the next full sync still has to store). Every chat from `list_chats` has
-`in_scope`; `out_of_scope_only: true` lists the excluded ones. The vault is
-append-only, so an excluded chat keeps what was archived before, but nothing
-newer. **If a chat has `in_scope: false` (or a tool's `note` says it is
-excluded from sync scope), tell the user its archive may be incomplete.**
+The user curates which chats belong to the active context (`chatvault`
+Sources → scope). `list_sources` reports each account's `sync_scope_mode`
+(`all`: every chat but excluded ones; `selected`: only chats the user
+included), `kind_policies` (a per-kind override such as `direct: all`,
+`group: selected`; absent when every kind follows the account's mode),
+`active_chats` (in the curated active context), `cold_archive_chats`
+(archived chats now out of scope), `excluded_chats` and `pending_backfill`
+(in-scope chats whose older messages the next full sync still has to store).
+A chat is in scope when the user included it; else not when the user
+excluded it; else when its kind's policy (or the account's mode) is `all`.
+
+**Default retrieval covers only the curated active context.** `list_chats`,
+`find_contacts` and `search_messages` leave the cold archive out unless you
+pass `include_out_of_scope: true`; do that only when the user asks about the
+past or about a chat outside the active context. `list_chats` with
+`out_of_scope_only: true` lists only the cold archive. `find_contacts`
+reports `in_scope` per person or chat (with `include_out_of_scope: true`,
+false means they appear only in the cold archive). `search_messages` on an
+explicit cold-archive `chat` returns nothing and says so in `note`.
+`get_messages` reads any chat, cold ones too.
+
+Every chat from `list_chats` has `in_scope`. The vault is append-only, so a
+chat out of scope keeps what was archived before, but nothing newer. **If a
+chat has `in_scope: false` (or a tool's `note` says it is excluded from sync
+scope or in the cold archive), tell the user its archive may be
+incomplete.**
 
 ## Keeping output small
 
@@ -102,10 +119,12 @@ For questions the tools cannot answer, the vault has stable read-only views
 - `v_attachments(id, message_id, source_id, platform, account, chat, role,
   variant, status, filename, ext, size, rel_path, sha256)`
 - `v_chat_scope(source_id, platform, account, chat, kind, mode, mark,
-  in_scope, message_count, seen, skipped, last_time)` — each chat's sync
-  scope: `mode` is the account's (`all` or `selected`), `mark` the chat's
-  (`include`, `exclude` or empty), `in_scope` 0 means later syncs leave it
-  out, `skipped` 1 means an earlier sync left messages of it out.
+  in_scope, message_count, seen, skipped, last_time, kind_mode)` — each
+  chat's sync scope: `mode` is the account's (`all` or `selected`),
+  `kind_mode` its kind's override (`all`, `selected` or empty), `mark` the
+  chat's (`include`, `exclude` or empty), `in_scope` 0 means it is in the
+  cold archive and later syncs leave it out, `skipped` 1 means an earlier
+  sync left messages of it out.
 
 Former names have no view; `find_contacts` returns them as `former_names`.
 
