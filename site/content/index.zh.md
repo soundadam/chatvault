@@ -29,13 +29,13 @@ modules:
 
   - type: media
     image: social-preview.png
-    alt: chatvault 宣传图与双语终端界面预览
-    caption: "无需安装，可在 [GitHub Pages 在线沙盒](https://soundadam.github.io/chatvault/) 直接体验完整界面，或在本地运行 `chatvault demo`。"
+    alt: chatvault v0.5.1 宣传图：展示双语 1 策展界面、微信 + QQ 账号切换与本地 SQLite 存档库特性
+    caption: "无需安装，可在 [在线交互沙盒](https://soundadam.github.io/chatvault/) 直接体验全部 7 个界面（约 37 KB gzip、纯前端零负担），或在本地运行 `chatvault demo`。"
 
   - type: snapshot
     title: 核心思路
-    body: "一次性导出工具下个月就得重来。{title} 维护一份只增不减的标准 SQLite 文件，每次增量同步约 1 秒；定向同步、Markdown / Obsidian 导出、加密备份和 AI 查询都建立在同一份本地库之上。"
-    note: "本页仅为项目概览。安装方式、源码与更新记录见 [GitHub 主页](https://github.com/{github})，使用手册与数据契约见 [文档站]({docs})。"
+    body: "一次性导出工具下个月就得重来。{title} 维护一份只增不减的标准 SQLite 文件（schema v9），每次增量同步约 1 秒；在 `1 策展` 用 `space` 单步开关或 `pick` 纯白名单预设挑出要同步的聊天，Markdown / Obsidian 导出、加密备份和只读 AI 查询都建立在同一份本地库之上。"
+    note: "本页仅为项目概览。可直接打开 [在线试玩](https://soundadam.github.io/chatvault/)，或前往 [GitHub 主页](https://github.com/{github}) 与 [文档站]({docs}) 查看安装方式、源码和数据契约。"
     metrics:
       - value: 微信 + QQ
         label: 多平台、多账号合入单库

@@ -29,13 +29,13 @@ modules:
 
   - type: media
     image: social-preview.png
-    alt: chatvault overview banner and bilingual terminal UI preview
-    caption: "Try the full interface in the [GitHub Pages live sandbox](https://soundadam.github.io/chatvault/) with no install, or run `chatvault demo` locally."
+    alt: chatvault v0.5.1 overview banner showing the bilingual 1 Curate screen, WeChat + QQ account pills, and local SQLite vault highlights
+    caption: "Try all 7 screens right in your browser with the [live interactive sandbox](https://soundadam.github.io/chatvault/) (~37 KB gzipped, 100% client-side, zero install), or run `chatvault demo` locally."
 
   - type: snapshot
     title: The idea
-    body: "One-off export tools go stale by next month. {title} keeps one append-only SQLite file that catches up in about a second; selective sync, Markdown / Obsidian exports, encrypted backups and AI queries all build on that single local vault."
-    note: "This page is a brief overview. See [GitHub](https://github.com/{github}) for releases and source, or the [docs site]({docs}) for full guides and the data contract."
+    body: "One-off export tools go stale by next month. {title} keeps one append-only SQLite file (schema v9) that catches up in about a second. Pick exactly which chats sync with one-step `space` toggles or the pure-whitelist `pick` preset, then build Markdown / Obsidian exports, encrypted backups, and read-only AI queries on that single local vault."
+    note: "This page is a brief overview. Launch the [Live Demo](https://soundadam.github.io/chatvault/), browse [GitHub](https://github.com/{github}) for releases and source, or read the [docs site]({docs}) for full guides and the data contract."
     metrics:
       - value: WeChat + QQ
         label: Multiple platforms & accounts in one vault

@@ -10,12 +10,12 @@ const Q = new URLSearchParams(location.search);
 // ZH is the Chinese screen text, keyed by the English. Most entries are the
 // terminal UI's own (internal/tui/tui_i18n_zh.go); a few are web-only.
 const ZH = {
-  Curate: '策展台', Chats: '会话', Contacts: '联系人', Media: '媒体', Search: '搜索', Sources: '来源', Storage: '存储',
+  Curate: '策展', Chats: '会话', Contacts: '联系人', Media: '媒体', Search: '搜索', Sources: '来源', Storage: '存储',
   DEMO: '演示', all: '全部', All: '全部', direct: '单聊', group: '群聊', official: '公众号', openim: '企业微信', system: '系统', other: '其他', hidden: '已隐藏',
   'group-only': '仅在群里', unaliased: '未设备注', drifted: '改过名', collisions: '重名', drift: '改名', 'same name': '重名',
   stored: '已保存', missing: '缺失', pending: '待解码', 'all kinds': '全部类型', image: '图片', video: '视频', voice: '语音', file: '文件',
-  HD: '高清', std: '标清', thumb: '缩略图', in: '在内', 'out·kept': '范围外·保留', out: '范围外', backfill: '待补全',
-  selected: '仅已包含', protected: '受保护', 'auto-cleaned': '自动清理', safe: '可安全清理', optional: '可选',
+  HD: '高清', std: '标清', thumb: '缩略图', 'to sync': '待同步', syncing: '同步中', paused: '已停', 'not selected': '未选',
+  selected: '仅已选', protected: '受保护', 'auto-cleaned': '自动清理', safe: '可安全清理', optional: '可选',
   'Keyboard guide': '按键指南', Everywhere: '全局', Attachment: '附件', chat: '会话', date: '日期', kind: '类型', size: '大小',
   status: '状态', vault: '存档库', message: '消息', username: '用户名', remark: '备注', nickname: '昵称', alias: '备注名',
   folder: '文件夹', tags: '标签', note: '备注', me: '我', yes: '是', no: '否',
@@ -48,25 +48,31 @@ const ZH = {
   '%s is already clean': '%s 已经是干净的', 'safe cleanup: nothing to clean': '安全清理：没有需要清理的',
   'rebuilt automatically on the next sync': '下次同步时自动重建',
   'demo storage reset: the cleaned items are back': '演示存储已重置：清理过的项目已恢复', 'r reset demo': 'r 重置演示',
-  'Curator card': '策展卡', curated: '精选', full: '完整', custom: '自定义', active: '活跃', marked: '已标记', id: 'ID', activity: '活跃时间',
-  'Curated %d / %d': '已策展 %d / %d', ' active → Sync · TUI · MCP': ' 活跃 → 同步 · TUI · MCP', 'preset %s': '预设 %s',
-  'backfill %d': '待补回 %d', '%d cold archive': '%d 个冷归档', '%d cold archives': '%d 个冷归档', 'u %s · %d listed': 'u %s · 列出 %d 个',
-  '%d msgs': '%d 条', 'seen %d': '上游 %d', 'words, #tag': '关键词，#标签', 'enter opens the chat': 'enter 打开会话',
-  '◆ curated by hand · ● in with its track · ◌ cold archive · · chat list only': '◆ 人工精选 · ● 随轨道纳入 · ◌ 冷归档 · · 仅目录',
-  'No chat here: ← → switch tracks, u the slice, esc clears the filter.': '这里没有会话：← → 切换轨道，u 切换切片，esc 清除筛选。',
-  'Select a chat to see why it is in or out.': '选中一个会话，查看它为何纳入或排除。',
-  'The vault has no message of it: i puts it in and the next sync fetches them.': '库中还没有它的消息：i 纳入后，下次同步会拉取。',
-  '◆ Curated by hand': '◆ 人工精选', " · overrides the %s track's default (off)": ' · 覆盖「%s」默认关闭', 'i put it in; c clears the mark': '由 i 纳入；c 清除标记',
-  '● In with the %s track': '● 随「%s」轨道纳入', 'the %s track takes every chat; x leaves this one out': '「%s」轨道纳入全部会话；x 可单独排除',
-  'the account takes every chat; x leaves this one out': '该账号纳入全部会话；x 可单独排除',
-  "◌ Cold archive · the vault keeps %d messages, out of sync and MCP's default view": '◌ 冷归档 · 本地保留 %d 条历史，不进入同步与 MCP 默认视野',
-  '· Chat list only · about %d messages upstream, not synced': '· 仅目录 · 上游约 %d 条，未同步', '· Chat list only · not synced': '· 仅目录 · 未同步',
-  'the %s track takes only picked chats; i puts this one in': '「%s」轨道只纳入精选会话；i 纳入此会话', 'x left it out; c clears the mark': '由 x 排除；c 清除标记',
-  'the next sync reads the account again to backfill it': '下次同步会重读该账号以补全它',
-  "m sets one track's mode: ← → pick a track first, or P switches the whole account": 'm 设置单条轨道的模式：先用 ← → 选轨道，或用 P 切换整个账号',
-  'track %s now takes %s': '轨道「%s」现为%s', 'preset curated: direct chats in, other tracks take only picked chats': '精选预设：单聊全部纳入，其他轨道只纳入精选会话',
-  'preset full: every chat syncs but the excluded ones': '完整预设：除已排除的会话外全部同步', ' · %d picked': ' · 已选 %d 个',
-  'Curated chats are what sync stores, the TUI shows and MCP reads by default. Leaving one out keeps what the vault has (a cold archive); putting it back in backfills on the next sync.': '已策展的会话会被同步保存、在 TUI 中显示，并默认供 MCP 读取。排除某个会话时，库中已有的消息会保留（冷归档）；重新纳入后，下次同步会补全。',
+  manual: '仅手动选', 'direct all': '单聊全选', 'all chats preset': '全部同步', custom: '自定义', id: 'ID', activity: '活跃时间',
+  'Syncing %d / %d': '已选 %d / %d', '%d to sync (press s)': '%d 个待同步（按 s）',
+  '%d to sync across %d accounts (press s)': '共 %d 个待同步（跨 %d 个账号，按 s）', ' · %d to sync': ' · %d 个待同步',
+  '%s · all': '%s·全选', 'u %s · %d listed': 'u %s · 列出 %d 个',
+  '%d msgs': '%d 条', '~%d': '约 %d 条', 'words, #tag': '关键词，#标签', 'enter opens the chat': 'enter 打开会话',
+  'No chat here: click another category, u lists every chat, esc clears the search.': '这里没有会话：点击其他分类，u 列出全部会话，esc 清除搜索。',
+  'Select a chat to see whether it syncs.': '选中一个会话，查看它是否同步。',
+  'No local messages yet.': '本地还没有它的消息。',
+  'No local messages yet: space turns it on, then s pulls them.': '本地还没有它的消息：space 开启同步，再按 s 拉取。',
+  '● Syncing': '● 同步中', '● Waiting to sync · press s': '● 待同步 · 按 s 立即同步',
+  '● Syncing (all %s)': '● 同步中（%s全部）',
+  '○ Paused · %d local message kept': '○ 已停 · 保留本地 %d 条',
+  '○ Paused · %d local messages kept': '○ 已停 · 保留本地 %d 条',
+  '· Not syncing · ~%d messages in app': '· 未选 · 应用内约 %d 条',
+  'space turns off': 'space 取消同步', 'space turns on': 'space 开启同步',
+  'Press s to pull its messages now.': '按 s 立即拉取消息。',
+  '%s turned on': '已开启同步：%s', '%s turned off': '已取消同步：%s',
+  'm switches one category: click a category first, or P picks a preset': 'm 切换单个分类：先点击一个分类，或用 P 选预设',
+  '%s: only the chats you turn on sync': '%s：只同步你开启的会话', '%s: every chat syncs': '%s：全部会话都同步',
+  'preset manual: only the chats you turn on sync': '预设 仅手动选：只同步你开启的会话',
+  'preset direct all: every direct chat syncs, other chats only when you turn them on': '预设 单聊全选：所有单聊都同步，其他会话开启后才同步',
+  'preset all chats: every chat syncs but the ones you turn off': '预设 全部同步：除你取消的会话外全部同步',
+  ' · %d picked': ' · 已选 %d 个',
+  '%d paused (V)': '已停 %d 个（V）', '+paused': '+已停', 'V paused': 'V 显示已停', 'V hide paused': 'V 隐藏已停',
+  'showing all chats (including paused)': '显示全部会话（含已停）', 'hiding paused chats': '已隐藏已停的会话',
   'chat list sync': '会话列表同步', 'demo: nothing is exported here': '演示：这里不会导出任何文件',
   'Sources · demo': '来源 · 演示', Details: '详情', 'Environment & version checks': '环境与版本检查', 'How setup works': '设置步骤',
   'Account %s': '账号 %s', self: '本人', state: '状态', here: '本机', 'made up: nothing on this computer is read': '虚构账号：不读取这台电脑上的任何内容',
@@ -83,13 +89,13 @@ const ZH = {
   '%s is missing: download it in WeChat, then press M to rescan': '%s 缺失：请先在微信里下载它，再按 M 重新扫描',
   '%s is pending (not decoded yet): press M to rescan, or see `chatvault media missing --pending`': '%s 待解码（尚未解码）：按 M 重新扫描，或查看 `chatvault media missing --pending`',
   'enter open · O reveal in Finder': 'enter 打开 · O 在访达中显示',
-  '? keys': '? 按键', '1-7 screens': '1-7 切换页面', '↑↓ move': '↑↓ 移动', 'enter open': 'enter 打开', 'f status': 'f 状态',
+  '? keys': '? 按键', 'enter open': 'enter 打开', 'f status': 'f 状态',
   't kind': 't 类型', '/ search': '/ 搜索', '/ filter': '/ 筛选', 'tab pane': 'tab 切换窗格', 'H hidden': 'H 显示隐藏',
   'a alias': 'a 备注名', 't tags': 't 标签', 'N note': 'N 备注', 'h hide': 'h 隐藏', 'v reviewed': 'v 已整理', '[ ] view': '[ ] 视图',
-  'space pick': '空格 选择', 'i include': 'i 包含', 'x exclude': 'x 排除', 'c clear': 'c 清除', 'm track mode': 'm 轨道模式',
-  'P preset': 'P 预设', 'u slice': 'u 切片', '← → track': '← → 轨道', 'tab card': 'tab 策展卡', 'f folder': 'f 文件夹', 'C chat list': 'C 会话列表', 'E export': 'E 导出',
+  'space toggle': '空格 切换', 'i on': 'i 开启', 'x off': 'x 取消', 'c reset': 'c 恢复默认', 'm category': 'm 分类',
+  'P preset': 'P 预设', 'u selected': 'u 仅已选', 'ctrl+a pick all': 'ctrl+a 全选', 'tab details': 'tab 详情', 'f folder': 'f 文件夹', 'C chat list': 'C 会话列表', 'E export': 'E 导出',
   'A account': 'A 切换账号', 'X clean safe': 'X 安全清理', 'd clean': 'd 清理', 'esc back': 'esc 返回', 'F kinds': 'F 类型',
-  '[ ] month': '[ ] 换月', 'enter keep': 'enter 保留', 'esc clear': 'esc 清除', 'K setup': 'K 设置', 's sync': 's 同步',
+  '[ ] month': '[ ] 换月', 'enter keep': 'enter 保留', 'esc clear': 'esc 清除', 'K setup': 'K 设置', 's sync': 's 同步', 's sync this': 's 同步此项', 'I quiet': 'I 简洁',
   'browse: Chats, Contacts, Media, Search': '浏览：会话、联系人、媒体、搜索',
   'curate: choose the chats sync stores, the TUI shows and MCP reads': '策展：选择同步保存、TUI 显示、MCP 读取哪些会话',
   'control: Sources (apps, accounts, setup), Storage (disk use, cleanup, exports)': '管理：来源（应用、账号、设置）、存储（磁盘占用、清理、导出）',
@@ -106,7 +112,7 @@ const ZH = {
   Project: '项目主页', Docs: '文档', Homepage: '作者主页',
   'Could not load data.json: serve this folder over http (see README.md).': '无法加载 data.json：请用 http 方式提供此文件夹（见 README.md）。',
   // intros, shown with detailed hints (the terminal UI's own tour texts), in screen order
-  'Choose the chats sync stores, the TUI shows and MCP reads: every chat, or only the curated set (P). Archiving a chat keeps what is already in the vault.': '选择同步保存、TUI 显示、MCP 读取哪些会话：全部，或只要精选（P）。把会话移入冷归档后，已在存档库里的记录仍会保留。',
+  'Choose the chats sync stores, the TUI shows and MCP reads: every chat, or only the curated set (P). Pausing a chat keeps what is already in the vault.': '选择同步保存、TUI 显示、MCP 读取哪些会话：全部，或只要精选（P）。停止同步一个会话后，已在存档库里的记录仍会保留。',
   'Chats from every account, newest first. / filters by name, the pills pick kinds, enter reads a chat, A switches account.': '所有账号的会话，最新的在前。/ 按名称筛选，标签按类型筛选，enter 阅读会话，A 切换账号。',
   'Everyone you have chatted with, their earlier names, and the groups you share. Add aliases, tags and notes; / searches all of them, i and x curate their chats.': '所有和你聊过天的人、他们曾用的名字，以及你们共同的群。可添加备注名、标签和备注；/ 可搜索全部内容，i 和 x 策展其会话。',
   'Archived files and images, and those still missing or pending. enter opens one; M looks for missing ones again.': '已存档的文件和图片，以及仍缺失或待解码的。enter 打开；M 重新查找缺失的文件。',
@@ -143,7 +149,7 @@ const cycle = (arr, v, d = 1) => arr[(arr.indexOf(v) + d + arr.length) % arr.len
 // The screen's state, keyed so it survives a language switch.
 const S = {
   scr: 1, det: false, pane: 0, detailed: false, guide: false, tour: -1, toast: null,
-  chat: { cur: null, kind: 'all', hidden: false, q: '', month: {}, hit: 0 },
+  chat: { cur: null, kind: 'all', hidden: false, paused: false, q: '', month: {}, hit: 0 },
   con: { cur: null, view: 'all', q: '', edits: {}, edit: null },
   med: { cur: null, f: 'all', t: 'all kinds' },
   srch: { q: '', cur: null },
@@ -168,7 +174,7 @@ const hl = (text, q) => {
   if (!ws.length) return E(text);
   return String(text).split(new RegExp(`(${ws.map(reEsc).join('|')})`, 'gi')).map((p, i) => (i % 2 ? `<mark>${E(p)}</mark>` : E(p))).join('');
 };
-const st = (s) => ({ stored: 'ok', ok: 'ok', in: 'ok', pending: 'pend', backfill: 'pend', missing: 'warn', warn: 'warn', 'out·kept': 'warn', out: 'm', error: 'err' })[s] || '';
+const st = (s) => ({ stored: 'ok', ok: 'ok', syncing: 'ok', pending: 'pend', 'to sync': 'warn', missing: 'warn', warn: 'warn', paused: 'm', off: 'm', error: 'err' })[s] || '';
 
 function attLabel(a, text) {
   if (a.role === 'image') return T({ hd: 'HD', std: 'std', thumb: 'thumb' }[a.variant] || 'image');
@@ -215,23 +221,29 @@ const refuse = (what) => toast(Tf("demo: %s is off here (it would read this comp
 // ---- 2 Chats ---------------------------------------------------------------
 const KINDS = ['all', 'direct', 'group', 'official'];
 const Chats = {
-  ids: () => real().filter((c) => (S.chat.hidden || !c.hidden) && (S.chat.kind === 'all' || c.kind === S.chat.kind) &&
+  ids: () => real().filter((c) => (S.chat.paused || inScope(c)) && (S.chat.hidden || !c.hidden) && (S.chat.kind === 'all' || c.kind === S.chat.kind) &&
     matches([c.name, ce(c, 'alias'), ce(c, 'folder'), c.chat].join(' '), S.chat.q)).sort((a, b) => b.last_time - a.last_time).map((c) => c.key),
   get: () => S.chat.cur,
   set: (id) => { if (id !== S.chat.cur) S.chat.hit = 0; S.chat.cur = id; },
-  hints: ['↑↓ move', 'enter open', '/ filter', 'F kinds', 'H hidden', '[ ] month', 'tab pane'],
+  quiet: ['enter open', '/ filter', '[ ] month', 'V paused'],
+  hints: ['enter open', '/ filter', '[ ] month', 'V paused', 'F kinds', 'H hidden', 'tab pane'],
   months(c) { return [...new Set(L.messages[c.key].map((m) => ymd(m.time).slice(0, 7)))]; },
   list(ids) {
     const total = real().length, msgs = L.sources.reduce((n, s) => n + s.messages, 0);
+    const pausedOut = S.chat.paused ? 0 : real().filter((c) => !inScope(c) && (S.chat.hidden || !c.hidden)).length;
     const pills = `<div class="pills">${KINDS.map((k) => `<button type="button" data-act="kind:${k}" class="${S.chat.kind === k ? 'on' : ''}">${E(kindName(k))}</button>`).join('')}` +
-      `<span class="f">·</span><button type="button" data-act="hidden" class="${S.chat.hidden ? 'on' : ''}">${S.chat.hidden ? '☑' : '☐'} ${E(T('hidden'))}</button></div>`;
-    const head = line(E(Tf('%d messages · %d chats', msgs, total))) + pills + input('chat-q', S.chat.q, T('/ filter')) + line(E(Tf('%d shown', ids.length)), 'm');
+      `<span class="f">·</span><button type="button" data-act="hidden" class="${S.chat.hidden ? 'on' : ''}">${S.chat.hidden ? '☑' : '☐'} ${E(T('hidden'))}</button>` +
+      `<span class="f">·</span>${keyBtn('V', S.chat.paused ? 'V hide paused' : 'V paused')}</div>`;
+    const countLine = Tf('%d shown', ids.length) + (pausedOut ? ` · ${Tf('%d paused (V)', pausedOut)}` : '');
+    const head = line(E(Tf('%d messages · %d chats', msgs, total))) + pills + input('chat-q', S.chat.q, T('/ filter')) + line(E(countLine), 'm');
     const rows = ids.map((k) => {
       const c = chatOf(k);
-      const f = ce(c, 'folder'), name = (f ? f + '/' : '') + chatName(c) + (c.hidden ? T(' (hidden)') : '');
-      return row(k, E(name), E(acct(c.source_id) + fit(kindName(c.kind), 8) + String(c.message_count).padStart(7) + '  ' + ymd(c.last_time)), k === S.chat.cur);
+      const f = ce(c, 'folder'), mark = S.chat.paused ? (inScope(c) ? '  ' : '○ ') : '';
+      const name = mark + (f ? f + '/' : '') + chatName(c) + (c.hidden ? T(' (hidden)') : '');
+      return row(k, E(name), E(acct(c.source_id) + fit(kindName(c.kind), 8) + String(c.message_count).padStart(7) + '  ' + ymd(c.last_time)), k === S.chat.cur, !inScope(c) ? 'm' : '');
     }).join('') || line(E(T('No chats match. / changes the filter, F the kinds, H shows hidden ones.')), 'm');
     let title = T('Chats');
+    if (S.chat.paused) title += ` · ${T('+paused')}`;
     if (S.chat.kind !== 'all' || S.chat.hidden || S.chat.q) title += ` · ${S.chat.kind === 'all' ? T('all') : kindName(S.chat.kind)} · ${ids.length}/${total}`;
     return panel('list', title, '', head, rows, S.pane === 0);
   },
@@ -256,6 +268,7 @@ const Chats = {
     const c = chatOf(S.chat.cur);
     if (k === 'F') S.chat.kind = cycle(KINDS, S.chat.kind);
     else if (k === 'H') S.chat.hidden = !S.chat.hidden;
+    else if (k === 'V') { S.chat.paused = !S.chat.paused; toast(T(S.chat.paused ? 'showing all chats (including paused)' : 'hiding paused chats')); }
     else if ((k === '[' || k === ']') && c) {
       const n = this.months(c).length;
       S.chat.hit = 0;
@@ -279,7 +292,8 @@ const Contacts = {
     .sort((a, b) => b.direct_messages + b.group_messages - a.direct_messages - a.group_messages || a.name.localeCompare(b.name)).map(cid),
   get: () => S.con.cur,
   set: (id) => { S.con.cur = id; S.con.edit = null; },
-  hints: ['↑↓ move', '/ filter', '[ ] view', 'a alias', 't tags', 'N note', 'i include', 'x exclude', 'h hide', 'v reviewed'],
+  quiet: ['a alias', '/ filter', '[ ] view', 't tags'],
+  hints: ['a alias', '/ filter', '[ ] view', 't tags', 'N note', 'i on', 'x off', 'h hide', 'v reviewed'],
   list(ids) {
     const n = (v) => L.contacts.filter((c) => inView(c, v)).length;
     const views = `<div class="pills">${VIEWS.map((v) => `<button type="button" data-act="view:${v}" class="${S.con.view === v ? 'on' : ''}">${E(T(v))} ${n(v)}</button>`).join('')}</div>`;
@@ -337,7 +351,7 @@ const Contacts = {
     else if ((k === 'i' || k === 'x') && c && chatOf(cid(c))) {
       const ch = chatOf(cid(c));
       S.scope.marks[ch.key] = k === 'i' ? 'include' : 'exclude';
-      toast(`${chatName(ch)} → ${T(scopeState(ch))}`);
+      toast(`${chatName(ch)} → ${stateLabel(scopeState(ch))}`);
     } else if ((k === 'h' || k === 'v') && c) { const f = k === 'h' ? 'hidden' : 'reviewed'; (S.con.edits[cid(c)] ||= {})[f] = !cv(c, f); }
     else if (k === 'n' || k === 'p') {
       const ids = this.ids(), d = k === 'n' ? 1 : -1;
@@ -359,7 +373,8 @@ const Media = {
     .sort((a, b) => b.time - a.time).map((m) => String(m.id)),
   get: () => S.med.cur,
   set: (id) => { S.med.cur = id; },
-  hints: ['↑↓ move', 'enter open', 'f status', 't kind', 'tab pane'],
+  quiet: ['enter open', 'f status', 't kind'],
+  hints: ['enter open', 'f status', 't kind', 'tab pane'],
   list(ids) {
     const head = `<div class="pills">${keyBtn('f', 'f ' + T(S.med.f))}<span class="f">·</span>${keyBtn('t', 't ' + T(S.med.t))}<span class="f">·</span><span>${E(Tf('%d shown', ids.length))}</span></div>`;
     const rows = ids.map((id) => {
@@ -411,7 +426,8 @@ const Search = {
   ids: () => hits().map((h) => String(h.m.id)),
   get: () => S.srch.cur,
   set: (id) => { S.srch.cur = id; },
-  hints: ['/ search', '↑↓ move', 'enter open', 'esc back'],
+  quiet: ['enter open', '/ search'],
+  hints: ['enter open', '/ search', 'esc back'],
   list(ids) {
     const all = hits(), q = S.srch.q;
     const rows = all.map(({ m, c, files }) => {
@@ -452,73 +468,105 @@ function jump(key, mid) {
 }
 
 // ---- 1 Curate -----------------------------------------------------------------
-// A chat is in when an include mark puts it in, or its track (kind) takes every
-// chat and no exclude mark leaves it out; the track's mode falls back to the account's.
+// A chat syncs when an include mark turns it on, or its category takes every
+// chat and no exclude mark turns it off; the category's mode falls back to the account's.
 const SK = ['direct', 'group', 'openim', 'official', 'system', 'other'];
 const PK = { wechat: SK.slice(0, 4), qq: ['direct', 'group', 'system'] };
-const SLICES = ['all', 'active', 'out', 'marked'];
+const SLICES = ['all', 'selected'];
 const KS = { direct: 'dir', group: 'grp', official: 'off', openim: 'oim', system: 'sys', other: 'oth' }, KSZ = { official: '公号', openim: '企微' };
 const kindShort = (k) => (lang === 'zh' ? KSZ[k] || T(k) : KS[k] || k);
+const kindTitle = (k) => (lang === 'zh' || !k ? T(k) : k[0].toUpperCase() + k.slice(1));
 const mark = (c) => S.scope.marks[c.key] ?? c.scope_mark;
 const scp = (sid) => (S.scope.modes[sid] ||= { mode: src(sid).scope_mode || 'all', kinds: { ...src(sid).kind_modes } });
 const trackMode = (sid, k) => scp(sid).kinds[k] || scp(sid).mode;
 const inScope = (c) => { const m = mark(c); return m !== 'exclude' && (m === 'include' || trackMode(c.source_id, c.kind) === 'all'); };
-const scopeState = (c) => (inScope(c) ? (c.skipped ? 'backfill' : 'in') : c.message_count > 0 ? 'out·kept' : 'out');
-const preset = (sid) => { const s = scp(sid); return s.mode === 'selected' ? 'curated' : Object.values(s.kinds).includes('selected') ? 'custom' : 'full'; };
+const scopeState = (c) => (inScope(c) ? (c.skipped ? 'to sync' : 'syncing') : c.message_count > 0 ? 'paused' : 'off');
+const stateLabel = (s) => (s === 'off' ? (lang === 'zh' ? T('not selected') : 'off') : T(s));
+const presetKey = (sid) => {
+  const s = scp(sid), ks = Object.keys(s.kinds);
+  if (s.mode === 'selected' && ks.length === 0) return 'pick';
+  if (s.mode === 'selected' && ks.length === 1 && s.kinds.direct === 'all') return 'curated';
+  if (s.mode === 'all' && ks.length === 0) return 'full';
+  return '';
+};
+const presetLabel = (sid) => {
+  const p = presetKey(sid);
+  if (p === 'pick') return T('manual');
+  if (p === 'curated') return T('direct all');
+  if (p === 'full') return lang === 'zh' ? T('all chats preset') : 'all chats';
+  return T('custom');
+};
 const srcChats = (sid) => L.chats.filter((c) => c.source_id === sid).sort((a, b) => b.message_count - a.message_count || (b.seen || 0) - (a.seen || 0));
 const tracks = (sid) => { const p = PK[src(sid).platform] || SK, s = scp(sid); return ['', ...SK.filter((k) => p.includes(k) || s.kinds[k] || L.chats.some((c) => c.source_id === sid && c.kind === k))]; };
 const curTrack = () => tracks(S.scope.src)[S.scope.tr] ?? '';
-const inSlice = (c) => ({ all: true, active: inScope(c), out: !inScope(c), marked: !!mark(c) })[S.scope.slice];
+const inSlice = (c) => S.scope.slice !== 'selected' || inScope(c);
 const curMatch = (c) => {
   const t = [c.name, ce(c, 'alias'), ce(c, 'folder'), ce(c, 'note'), c.chat].join(' ').toLowerCase(), tags = ce(c, 'tags') || [];
   return words(S.scope.q).every((w) => (w[0] === '#' ? tags.some((x) => x.toLowerCase().startsWith(w.slice(1))) : t.includes(w)));
 };
-const glyph = (c) => (inScope(c) ? (mark(c) === 'include' ? '<span class="acc b">◆</span>' : '●') : c.message_count > 0 ? '<span class="m">◌</span>' : '<span class="f">·</span>');
+const glyph = (c) => (inScope(c) ? (mark(c) === 'include' ? '<span class="acc b">●</span>' : '●') : c.message_count > 0 ? '<span class="m">○</span>' : '<span class="f">·</span>');
+const toggleMark = (c) => {
+  const eff = trackMode(c.source_id, c.kind), mk = mark(c);
+  if (inScope(c)) return eff === 'selected' && mk === 'include' ? '' : 'exclude';
+  return eff === 'all' && mk === 'exclude' ? '' : 'include';
+};
+const pendingAcross = () => {
+  let chats = 0, accounts = 0;
+  for (const s of L.sources) {
+    const n = srcChats(s.id).filter((c) => scopeState(c) === 'to sync').length;
+    if (n > 0) { chats += n; accounts++; }
+  }
+  return { chats, accounts };
+};
+const acctPillName = (x) => (x.platform === 'qq' ? 'QQ' : T('WeChat'));
 const Curate = {
   ids: () => srcChats(S.scope.src).filter((c) => (!curTrack() || c.kind === curTrack()) && inSlice(c) && curMatch(c)).map((c) => c.key),
   get: () => S.scope.cur,
   set: (id) => { S.scope.cur = id; S.scope.edit = null; },
-  hints: ['← → track', '↑↓ move', 'space pick', 'i include', 'x exclude', 'c clear', 'm track mode', 'P preset', 'u slice', 'tab card', '/ filter', 'a alias', 'f folder', 't tags', 'N note', 'C chat list', 'E export', 'A account'],
+  quiet: ['space toggle', 's sync', '/ search', 'm category', 'P preset'],
+  hints: ['space toggle', 's sync', '/ search', 'm category', 'P preset', 'u selected', 'ctrl+a pick all', 'i on', 'x off', 'c reset', 'tab details', 'a alias', 'f folder', 't tags', 'N note', 'C chat list', 'E export', 'A account'],
   list(ids) {
-    const s = src(S.scope.src), sid = s.id, all = srcChats(sid), nIn = all.filter(inScope).length;
-    const accts = `<div class="pills">${L.sources.map((x) => `<button type="button" data-act="src:${x.id}" class="${x.id === sid ? 'on' : ''}">${E(x.label)}</button>`).join('')}</div>`;
+    const sid = S.scope.src, all = srcChats(sid), nIn = all.filter(inScope).length;
+    const accts = L.sources.length > 1 ? `<div class="pills">${L.sources.map((x) => {
+      const xs = srcChats(x.id), xi = xs.filter(inScope).length, xp = xs.filter((c) => scopeState(c) === 'to sync').length;
+      const txt = `${acctPillName(x)} ${xi}/${xs.length}` + (xp ? Tf(' · %d to sync', xp) : '');
+      return `<button type="button" data-act="src:${x.id}" class="${x.id === sid ? 'on' : xp ? 'warn' : ''}">[${E(txt)}]</button>`;
+    }).join('')}</div>` : '';
     const trs = `<div class="pills">${tracks(sid).map((k, i) => {
       const cs = all.filter((c) => !k || c.kind === k), n = cs.filter(inScope).length;
-      const g = k ? (trackMode(sid, k) !== 'selected' ? '● ' : n ? '◐ ' : '○ ') : '';
-      return `<button type="button" data-act="track:${i}" class="${i === S.scope.tr ? 'on' : ''}">${g}${E(T(k || 'All'))} ${n}/${cs.length}</button>`;
+      let lbl = k ? kindTitle(k) : T('All');
+      if (k && trackMode(sid, k) === 'all') lbl = Tf('%s · all', lbl);
+      return `<button type="button" data-act="track:${i}" class="${i === S.scope.tr ? 'on' : ''}">[${E(lbl)} ${n}/${cs.length}]</button>`;
     }).join('')}</div>`;
-    const back = all.filter((c) => scopeState(c) === 'backfill').length, cold = all.filter((c) => scopeState(c) === 'out·kept').length;
-    let head = accts + trs + line(`<span class="acc b">${E(Tf('Curated %d / %d', nIn, all.length))}</span><span class="m">${E(T(' active → Sync · TUI · MCP'))} · ${E(Tf('preset %s', T(preset(sid))))}</span>` +
-      (back ? ` <span class="warn">· ${E(Tf('backfill %d', back))}</span>` : '') + (cold ? ` <span class="m">· ${E(Tf(cold === 1 ? '%d cold archive' : '%d cold archives', cold))}</span>` : ''));
+    const pend = pendingAcross();
+    const prompt = pend.chats ? (pend.accounts > 1 ? Tf('%d to sync across %d accounts (press s)', pend.chats, pend.accounts) : Tf('%d to sync (press s)', pend.chats)) : '';
+    let head = accts + trs + line(`<span class="acc b">${E(Tf('Syncing %d / %d', nIn, all.length))}</span><span class="m"> · ${E(presetLabel(sid))}</span>` +
+      (prompt ? ` <span class="warn b">· ${E(prompt)}</span>` : ''));
     head += line(keyBtn('u', Tf('u %s · %d listed', T(S.scope.slice), ids.length)) + (S.scope.pick.size ? `<span class="ok">${E(Tf(' · %d picked', S.scope.pick.size))}</span>` : ''), 'm');
-    if (S.detailed) head += line(E(T('◆ curated by hand · ● in with its track · ◌ cold archive · · chat list only')), 'm');
     head += input('cur-q', S.scope.q, T('words, #tag'));
-    const w = lang === 'zh' ? 11 : 8;
+    const w = lang === 'zh' ? 7 : 8, amtW = lang === 'zh' ? 10 : 8;
     const rows = ids.map((key) => {
       const c = chatOf(key), state = scopeState(c), f = ce(c, 'folder');
       let left = `${S.scope.pick.has(key) ? '<span class="ok">✓</span>' : '&nbsp;'} ${glyph(c)} ${f ? `<span class="m">${E(f)}/</span>` : ''}${E(chatName(c))}`;
       for (const t of ce(c, 'tags') || []) left += ` <span class="pend">#${E(t)}</span>`;
-      const amt = c.message_count ? Tf('%d msgs', c.message_count) : Tf('seen %d', c.seen || 0);
-      return row(key, left, E(fit(kindShort(c.kind), 5) + fit(T(state), w) + ' '.repeat(Math.max(0, 9 - cells(amt))) + amt), key === S.scope.cur,
-        { backfill: 'warn', 'out·kept': 'm', out: 'm' }[state]);
-    }).join('') || line(E(T('No chat here: ← → switch tracks, u the slice, esc clears the filter.')), 'm');
-    const foot = gap + line(E(T('Curated chats are what sync stores, the TUI shows and MCP reads by default. Leaving one out keeps what the vault has (a cold archive); putting it back in backfills on the next sync.')), 'm');
-    return panel('list', `${T('Curate')} · ${s.label}`, ids.length ? `${ids.indexOf(S.scope.cur) + 1}/${ids.length}` : '', head, rows + foot, S.pane === 0);
+      const amt = c.message_count ? Tf('%d msgs', c.message_count) : Tf('~%d', c.seen || 0);
+      return row(key, left, E(fit(kindShort(c.kind), 5) + fit(stateLabel(state), w) + ' '.repeat(Math.max(0, amtW - cells(amt))) + amt), key === S.scope.cur,
+        { 'to sync': 'warn', paused: 'm', off: 'm' }[state]);
+    }).join('') || line(E(T('No chat here: click another category, u lists every chat, esc clears the search.')), 'm');
+    return panel('list', T('Curate'), ids.length ? `${ids.indexOf(S.scope.cur) + 1}/${ids.length}` : '', head, rows, S.pane === 0);
   },
   detail() {
     const c = chatOf(S.scope.cur);
-    if (!c) return panel('detail', T('Curator card'), '', '', line(E(T('Select a chat to see why it is in or out.')), 'm'), S.pane === 1);
-    const state = scopeState(c), mk = mark(c), sid = c.source_id, k = T(c.kind), sel = trackMode(sid, c.kind) === 'selected';
-    let head, why;
-    if (inScope(c) && mk === 'include') { head = T('◆ Curated by hand') + (sel ? Tf(" · overrides the %s track's default (off)", k) : ''); why = T('i put it in; c clears the mark'); }
-    else if (inScope(c)) { head = Tf('● In with the %s track', k); why = scp(sid).kinds[c.kind] || scp(sid).mode !== 'all' ? Tf('the %s track takes every chat; x leaves this one out', k) : T('the account takes every chat; x leaves this one out'); }
-    else {
-      head = c.message_count > 0 ? Tf("◌ Cold archive · the vault keeps %d messages, out of sync and MCP's default view", c.message_count)
-        : c.seen ? Tf('· Chat list only · about %d messages upstream, not synced', c.seen) : T('· Chat list only · not synced');
-      why = mk === 'exclude' ? T('x left it out; c clears the mark') : Tf('the %s track takes only picked chats; i puts this one in', k);
-    }
-    let body = line(`<span class="${st(state) || 'm'} b">${E(head)}</span>`) + line(E(why), 'm');
-    if (state === 'backfill') body += line(E(T('the next sync reads the account again to backfill it')), 'warn');
+    if (!c) return panel('detail', T('Details'), '', '', line(E(T('Select a chat to see whether it syncs.')), 'm'), S.pane === 1);
+    const state = scopeState(c), sid = c.source_id, k = T(c.kind), on = inScope(c), mk = mark(c);
+    let head, headCls = 'm';
+    if (state === 'to sync') { head = T('● Waiting to sync · press s'); headCls = 'warn'; }
+    else if (on && mk !== 'include') { head = Tf('● Syncing (all %s)', k); headCls = ''; }
+    else if (on) { head = T('● Syncing'); headCls = 'acc'; }
+    else if (c.message_count > 0) { head = Tf(c.message_count === 1 ? '○ Paused · %d local message kept' : '○ Paused · %d local messages kept', c.message_count); }
+    else { head = Tf('· Not syncing · ~%d messages in app', c.seen || 0); }
+    let body = line(`<span class="${headCls} b">${E(head)}</span>`) + line(E(T(on ? 'space turns off' : 'space turns on')), 'm');
+    if (state === 'to sync') body += line(E(T('Press s to pull its messages now.')), 'warn');
     const con = c.kind === 'direct' ? L.contacts.find((x) => x.source_id === sid && x.username === c.chat) : null, a = ce(c, 'alias'), tags = ce(c, 'tags') || [];
     body += gap + kv([
       ['id', E(c.chat)], ...(con ? [['remark', E(con.remark || '-')], ['nickname', E(con.nickname || '-')]] : []),
@@ -527,10 +575,10 @@ const Curate = {
       ['activity', E(c.first_time ? `${ymd(c.first_time)} → ${ymd(c.last_time)}` : '-')],
     ]) + editBox(S.scope.edit);
     if (con?.former_names?.length) body += hd(T('Earlier names')) + line(E(con.former_names.join(' · ')));
-    if (!c.message_count) body += gap + line(E(T('The vault has no message of it: i puts it in and the next sync fetches them.')), 'm');
+    if (!c.message_count) body += gap + line(E(T(on ? 'No local messages yet.' : 'No local messages yet: space turns it on, then s pulls them.')), 'm');
     else body += hd(T('Recent messages')) + (L.messages[c.key] || []).slice(-4).map((m) => msgLine(m, c, '', false, true)).join('') + line(E(T('enter opens the chat')), 'm');
-    body += gap + `<div class="pills">${['i include', 'x exclude', 'c clear', 'm track mode', 'P preset'].map((h) => keyBtn(h[0], h)).join('')}</div>`;
-    return panel('detail', `${T('Curator card')} · ${chatName(c)}`, `${kindShort(c.kind)} · ${T(state)}`, '', body, S.pane === 1);
+    body += gap + `<div class="pills">${[[' ', 'space toggle'], ['s', 's sync'], ['m', 'm category'], ['P', 'P preset']].map(([kk, lb]) => keyBtn(kk, lb)).join('')}</div>`;
+    return panel('detail', `${T('Details')} · ${chatName(c)}`, `${kindName(c.kind)} · ${stateLabel(state)}`, '', body, S.pane === 1);
   },
   edit(f) {
     const c = chatOf(S.scope.cur);
@@ -546,28 +594,48 @@ const Curate = {
     S.scope.edit = null;
     toast(Tf('%s saved in this page only (a reload resets it)', T(e.f)), 'ok');
   },
-  pick(key) { const p = S.scope.pick; p.has(key) ? p.delete(key) : p.add(key); },
+  toggle(key) {
+    const c = chatOf(key);
+    if (!c) return;
+    const wasOn = inScope(c);
+    S.scope.marks[key] = toggleMark(c);
+    toast(Tf(wasOn ? '%s turned off' : '%s turned on', chatName(c)), wasOn ? '' : 'ok');
+  },
+  pickAll() {
+    const listed = this.ids();
+    if (listed.length && listed.every((k) => S.scope.pick.has(k))) S.scope.pick.clear();
+    else listed.forEach((k) => S.scope.pick.add(k));
+  },
   open() { const c = chatOf(S.scope.cur); if (c?.message_count) jump(c.key, 0); },
   key(k) {
     const sid = S.scope.src, s = scp(sid), n = tracks(sid).length, tr = curTrack();
     const targets = S.scope.pick.size ? [...S.scope.pick] : S.scope.cur ? [S.scope.cur] : [];
     if (k === 'ArrowLeft' || k === 'ArrowRight' || k === '[' || k === ']') S.scope.tr = (S.scope.tr + (k === 'ArrowRight' || k === ']' ? 1 : -1) + n) % n;
     else if (k === 'u') S.scope.slice = cycle(SLICES, S.scope.slice);
-    else if (k === ' ' && S.scope.cur) { this.pick(S.scope.cur); move(1); }
+    else if (k === ' ' && S.scope.cur) this.toggle(S.scope.cur);
     else if ((k === 'i' || k === 'x' || k === 'c') && targets.length) {
       for (const key of targets) S.scope.marks[key] = { i: 'include', x: 'exclude', c: '' }[k];
       S.scope.pick.clear();
-      if (targets.length === 1) toast(`${chatName(chatOf(targets[0]))} → ${T(scopeState(chatOf(targets[0])))}`);
+      if (targets.length === 1) toast(`${chatName(chatOf(targets[0]))} → ${stateLabel(scopeState(chatOf(targets[0])))}`);
     } else if (k === 'm') {
-      if (!tr) return toast(T("m sets one track's mode: ← → pick a track first, or P switches the whole account"), 'warn'), true;
+      if (!tr) return toast(T('m switches one category: click a category first, or P picks a preset'), 'warn'), true;
       const m = trackMode(sid, tr) === 'all' ? 'selected' : 'all';
       if (m === s.mode) delete s.kinds[tr]; else s.kinds[tr] = m;
-      toast(Tf('track %s now takes %s', T(tr), T(m)));
+      toast(Tf(m === 'all' ? '%s: every chat syncs' : '%s: only the chats you turn on sync', T(tr)));
     } else if (k === 'P') {
-      const full = preset(sid) !== 'full';
-      S.scope.modes[sid] = full ? { mode: 'all', kinds: {} } : { mode: 'selected', kinds: { direct: 'all' } };
-      toast(T(full ? 'preset full: every chat syncs but the excluded ones' : 'preset curated: direct chats in, other tracks take only picked chats'));
+      const cur = presetKey(sid);
+      if (cur === 'pick') {
+        S.scope.modes[sid] = { mode: 'selected', kinds: { direct: 'all' } };
+        toast(T('preset direct all: every direct chat syncs, other chats only when you turn them on'));
+      } else if (cur === 'curated') {
+        S.scope.modes[sid] = { mode: 'all', kinds: {} };
+        toast(T('preset all chats: every chat syncs but the ones you turn off'));
+      } else {
+        S.scope.modes[sid] = { mode: 'selected', kinds: {} };
+        toast(T('preset manual: only the chats you turn on sync'));
+      }
     } else if (k === 'A') { S.scope.src = cycle(L.sources.map((x) => x.id), sid); S.scope.tr = 0; S.scope.pick.clear(); }
+    else if (k === 's') refuse('sync');
     else if (k === 'a') return this.edit('alias');
     else if (k === 'f') return this.edit('folder');
     else if (k === 't') return this.edit('tags');
@@ -586,7 +654,8 @@ const Sources = {
   ids: () => L.sources.map((s) => String(s.id)),
   get: () => String(S.srcs.cur),
   set: (id) => { S.srcs.cur = +id; },
-  hints: ['↑↓ move', 'K setup', 's sync', 'tab pane'],
+  quiet: ['K setup', 's sync this'],
+  hints: ['K setup', 's sync this', 'tab pane'],
   list() {
     let rows = '';
     for (const s of L.sources) {
@@ -632,7 +701,8 @@ const Storage = {
   ids: () => L.storage.filter((e) => e.protected).concat(L.storage.filter((e) => !e.protected)).map((e) => e.id),
   get: () => S.stor.cur,
   set: (id) => { S.stor.cur = id; },
-  hints: ['↑↓ move', 'd clean', 'X clean safe', 'r reset demo'],
+  quiet: ['d clean', 'X clean safe', 'r reset demo'],
+  hints: ['d clean', 'X clean safe', 'r reset demo'],
   list() {
     const total = sum(() => true);
     let head = line(E(fit(T('vault total'), 13) + human(total)));
@@ -714,10 +784,11 @@ function tourBar() {
     `<button type="button" data-act="tend">T ${E(T('end'))}</button></div><div class="tb">${E(st.body)}</div></div>`;
 }
 function footer(sc, status) {
-  const hs = S.detailed ? sc.hints : sc.hints.slice(0, 4);
+  const hs = S.detailed ? sc.hints : (sc.quiet || sc.hints.slice(0, 4));
   const keys = hs.map((h) => `<span>${E(T(h))}</span>`).join(' · ');
+  const quietBtn = S.detailed ? ` · <button type="button" data-act="hints">${E(T('I quiet'))}</button>` : '';
   return `<div class="status ${status[1] || 'm'}">${E(status[0] || '')}</div><div class="keys">${keys} <span class="f">│</span> ` +
-    `<button type="button" data-act="guide">${E(T('? keys'))}</button> · <span>${E(T('1-7 screens'))}</span> · <button type="button" data-act="hints"><b>I</b> ${E(T('I hints').slice(2))}</button> · <button type="button" data-act="tour">${E(T('T tour'))}</button></div>`;
+    `<button type="button" data-act="guide">${E(T('? keys'))}</button>${quietBtn} · <button type="button" data-act="tour">${E(T('T tour'))}</button></div>`;
 }
 function guide(sc) {
   const r = (k, d) => `<span class="acc">${E(k)}</span><span>${E(T(d))}</span>`;
@@ -791,10 +862,10 @@ function tourGo(i) {
   if (stop.chat) { S.chat.kind = 'all'; S.chat.q = ''; S.chat.cur = stop.chat; S.chat.hit = 0; }
   if (stop.screen === 3) { S.con.view = 'all'; S.con.q = ''; S.con.cur = cid(L.contacts.find((c) => c.username === chatOf(L.tour.find((s) => s.chat)?.chat)?.chat) || L.contacts[0]); }
   if (stop.query) { S.srch.q = stop.query; S.srch.cur = null; }
-  if (stop.source) { // Curate: the account, on the group in the cold archive
+  if (stop.source) { // Curate: the account, on the paused group
     Object.assign(S.scope, { src: stop.source, tr: 0, slice: 'all', q: '' });
     S.scope.pick.clear();
-    S.scope.cur = srcChats(stop.source).find((c) => c.kind === 'group' && scopeState(c) === 'out·kept')?.key ?? null;
+    S.scope.cur = srcChats(stop.source).find((c) => c.kind === 'group' && scopeState(c) === 'paused')?.key ?? null;
   }
 }
 function tourEnd() { S.tour = -1; toast(T('tour ended · T takes it again')); }
@@ -860,7 +931,7 @@ function onKey(e) {
   if (t !== document.body && !app.contains(t) && (t.closest('a,input') || /^(Tab|Enter| )$/.test(e.key))) return; // the page's own links and buttons
   if (e.ctrlKey) {
     if (e.key === 'k') { e.preventDefault(); go(5); focusIn('srch'); render(); }
-    if (e.key === 'a' && S.scr === 1 && !id) { e.preventDefault(); Curate.ids().forEach((k) => S.scope.pick.add(k)); render(); }
+    if (e.key === 'a' && S.scr === 1 && !id) { e.preventDefault(); Curate.pickAll(); render(); }
     return;
   }
   if (id) {
@@ -915,7 +986,7 @@ function onClick(e) {
   else if (a.dataset.id) {
     const sc = SCR[S.scr], was = sc.get() === a.dataset.id;
     sc.set(a.dataset.id);
-    if (S.scr === 1) { if (was) Curate.pick(a.dataset.id); else if (narrow.matches) { S.det = true; S.pane = 1; } } // a second click picks
+    if (S.scr === 1) { if (was) Curate.toggle(a.dataset.id); else if (narrow.matches) { S.det = true; S.pane = 1; } } // clicking the selected row toggles like space
     else if (S.scr === 5 ? was : !sc.wide) open();
   } else if (a.dataset.mid && S.scr === 5) jump(a.dataset.chat, +a.dataset.mid);
   else return;
