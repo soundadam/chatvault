@@ -27,10 +27,11 @@ modules:
       - label: Docs
         url: "{docs}"
 
-  - type: media
-    image: social-preview.png
-    alt: chatvault v0.5.1 overview banner showing the bilingual 1 Curate screen, WeChat + QQ account pills, and local SQLite vault highlights
-    caption: "Try all 7 screens right in your browser with the [live interactive sandbox](https://soundadam.github.io/chatvault/) (~37 KB gzipped, 100% client-side, zero install), or run `chatvault demo` locally."
+  - type: embed
+    src: "https://soundadam.github.io/chatvault/?embed=1&tour=0&lang=en"
+    title: "chatvault interactive terminal UI demo"
+    height: 640
+    caption: "Interactive 7-screen sandbox running 100% client-side (~37 KB gzipped, synthetic WeChat & QQ data). Click inside to use keys (`space`, `P`, `1`–`7`, `L`), [open full screen](https://soundadam.github.io/chatvault/), or run `chatvault demo` locally."
 
   - type: snapshot
     title: The idea

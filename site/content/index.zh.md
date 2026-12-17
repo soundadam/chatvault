@@ -27,10 +27,11 @@ modules:
       - label: 完整文档
         url: "{docs}"
 
-  - type: media
-    image: social-preview.png
-    alt: chatvault v0.5.1 宣传图：展示双语 1 策展界面、微信 + QQ 账号切换与本地 SQLite 存档库特性
-    caption: "无需安装，可在 [在线交互沙盒](https://soundadam.github.io/chatvault/) 直接体验全部 7 个界面（约 37 KB gzip、纯前端零负担），或在本地运行 `chatvault demo`。"
+  - type: embed
+    src: "https://soundadam.github.io/chatvault/?embed=1&tour=0&lang=zh"
+    title: "chatvault 在线交互终端界面演示"
+    height: 640
+    caption: "页内直接体验全部 7 个界面（约 37 KB gzip、纯前端零后端、虚构微信与 QQ 数据）。点进窗口可用键盘操作（`space`、`P`、`1`–`7`、`L`），也可 [全屏打开](https://soundadam.github.io/chatvault/?lang=zh) 或在本地运行 `chatvault demo`。"
 
   - type: snapshot
     title: 核心思路
