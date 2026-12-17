@@ -179,9 +179,10 @@ A chat's `exclude` mark keeps it out and an `include` mark keeps it in.
 Otherwise the mode of its kind's track decides, and without a track the
 source's mode: `all` stores it, `selected` does not. The default (`all`, no
 tracks, no marks) stores everything, as before; with no `sync_scope_kinds`
-rows a vault decides exactly as schema 8 did. The presets are `curated`
-(mode `selected`, the `direct` track `all`) and `full` (mode `all`, no
-tracks); both keep the marks. Contacts and `contact_history` are
+rows a vault decides exactly as schema 8 did. The presets are `pick`
+(mode `selected`, no tracks: only included chats), `curated` (mode
+`selected`, the `direct` track `all`) and `full` (mode `all`, no tracks);
+all keep the marks. Contacts and `contact_history` are
 always stored, whatever the scope. Out-of-scope messages are not written to
 `messages` or `revisions`, the `chats` row is not touched, and their media is
 not fetched (`PendingMedia` and `UpgradableImages` follow the scope).
@@ -195,7 +196,7 @@ username or name.
 **Excluding is append-only.** Like everything in layer 1, messages already in
 the vault stay when their chat goes out of scope: excluding only stops new
 ones. Such chats are the **cold archive**: `scope` shows them as `out·kept`
-with the number of messages kept and the Curate screen as `◌`. The TUI's
+with the number of messages kept and the Curate screen as `○ paused`. The TUI's
 browsing tabs and MCP's list and search tools show only the curated set by
 default and reach the cold archive on request (`V`, `include_out_of_scope`);
 exports include it unless a target is `--curated`.

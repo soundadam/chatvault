@@ -60,7 +60,7 @@ Run `chatvault` on its own (the same as `chatvault ui`). When the vault is new a
 | Key | Action |
 |---|---|
 | `enter` | Run setup for the selected account in the terminal |
-| `C` | Start in curated mode (recommended): sync only the chat list, put one-to-one chats in, and open **1 Curate** to pick groups and the rest |
+| `C` | Choose chats first (recommended): sync only the chat list, put the account on the **direct all** preset (one-to-one chats on), and open **1 Curate** to turn on groups and the rest; `P` there switches to **manual** for only the chats you pick |
 | `s` | Sync everything now and open **2 Chats** |
 | `d` | Open the demo (`q` in the demo returns to onboarding) |
 | `I` | Show or hide the detailed explanations |
@@ -81,13 +81,15 @@ Prefer the command line? `chatvault check` lists what is still missing (accounts
     ```bash
     chatvault sync --catalog          # contacts and chat list only, no messages
     chatvault scope --all             # every known chat, with numbers
-    chatvault scope preset curated    # one-to-one chats in, the rest only when included
+    chatvault scope preset pick       # only the chats you include (or: curated, one-to-one chats as well)
     chatvault scope include "Family" 3
-    chatvault sync                    # stores only the chats in scope
+    chatvault sync                    # stores only the chats turned on
     ```
-    See [Selective sync](/selective-sync).
+    In the TUI, the same choice is `P` on **1 Curate**: manual (`pick`), direct all (`curated`) or all chats (`full`), with `space` turning one chat on or off. See [Selective sync](/selective-sync).
   </Tab>
 </Tabs>
+
+With several accounts, `chatvault sync` and `s` in the TUI sync all of them; to sync one, use `chatvault sync --account <id>` or `s` on **6 Sources**.
 
 The first sync of a large history (about 480,000 messages) takes around 25 seconds. After that, a sync with nothing new usually takes about a second.
 

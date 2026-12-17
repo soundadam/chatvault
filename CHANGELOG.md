@@ -6,6 +6,55 @@ All notable changes to chatvault are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`s` syncs every account**: with several accounts, the TUI's global `s`
+  silently synced only the account last chosen with `A`. It now syncs every
+  configured account, as `chatvault sync` does. To sync one account, press
+  `s` on 6 Sources (`s sync this`). `A` on 2 Chats to 5 Search is only a view
+  filter, and 1 Curate keeps its own account choice.
+
+### Added
+
+- **`chatvault scope preset pick`**: a pure whitelist (mode `selected`, no
+  per-kind overrides), so only the chats you include sync. It joins `curated`
+  (one-to-one chats as well) and `full`. All three presets keep per-chat marks.
+  The schema does not change (still v9).
+- **Per-account sync progress**: while several accounts sync, the progress
+  line names the account (for example `qq · merge 1/1`). 7 Storage labels each
+  recent sync with its account.
+- **Account pills on 1 Curate**: with more than one account, Curate shows one
+  pill per account with its counts, for example
+  `[WeChat 1/487] [QQ 1/210 · 1 to sync]`. `A` or a click switches the account.
+- **In-place sync prompt**: Curate shows how many chats wait to sync, for example
+  `2 to sync (press s)` or `2 to sync across 2 accounts (press s)`.
+
+### Changed
+
+- **1 Curate redesign**:
+  - `space` turns a chat on or off in one step.
+  - `u` switches between all chats and the ones that sync.
+  - `m` switches a category between every chat and only the ones turned on.
+  - `P` cycles the manual / direct all / all chats presets (`pick` / `curated` /
+    `full`).
+  - `ctrl+a` picks every listed chat for `i` / `x` / `c` / `E`, and `esc` drops
+    the picks.
+  - The right pane is now **Details**, saying whether the chat syncs and what
+    `space` will do.
+- **Plain wording in English and Chinese**: tracks are now categories. Chat
+  states read to sync / syncing / paused / off (待同步 / 同步中 / 已停 / 未选).
+  The tab is 策展 and the right pane is Details / 详情. `V` reads `V paused` /
+  `V 显示已停`. Onboarding's `C` reads `C choose chats`. CLI tokens do not
+  change: `scope --all` still prints `backfill` / `in` / `out·kept` / `out`,
+  and the `--curated`, `include_out_of_scope` and `cold_archive_chats` names
+  stay.
+- **Decluttered footers**:
+  - The quiet footers keep a few action keys plus `? keys` and `q quit`.
+  - `↑↓`, `← →`, `1-7 screens` and `I details` are gone, and the `L` chip shows
+    only at the top right.
+  - The detailed footer ends with `I quiet`.
+  - The Curate legend and slogan lines are removed.
+
 ## [0.5.0] - 2026-12-15
 
 Curated lifecycle across Sync, TUI, MCP, and Export: one per-kind and per-chat
