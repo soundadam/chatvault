@@ -8,7 +8,7 @@ scope, cleanup) live only in memory.
 | File         | What it is                                                     |
 | ------------ | -------------------------------------------------------------- |
 | `index.html` | Page shell: header with `brew install` copy pill, GitHub link  |
-| `style.css`  | TUI palette from `internal/cli/tui/theme.go`, dark and light   |
+| `style.css`  | TUI palette from `internal/tui/kit/theme.go`, dark and light   |
 | `app.js`     | The seven screens, tour, key guide, English/Chinese text       |
 | `data.json`  | Generated: both demo vaults (`en`, `zh`) exported as JSON      |
 

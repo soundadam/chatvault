@@ -1,22 +1,17 @@
-// Package cli implements chatvault's Cobra CLI commands and Bubble Tea v2 TUI.
+// Package cli implements chatvault's Cobra command line: the command tree,
+// flags, and terminal and JSON output. See internal/cli/README.md for the
+// file map.
 //
-// It currently spans three concerns (see internal/cli/README.md for the full
-// file map and the planned extraction of the TUI and shared hub helpers):
-//
-//   - CLI commands: Cobra command tree, flags, and terminal/JSON output
-//     (root.go, cmd_*.go, scope.go, contacts.go, search.go, setup.go, mcp.go).
-//   - Shared hub helpers: disk usage/cleanup (storage.go) and platform/account
-//     probing (platform_probe.go), used by both CLI commands and TUI screens.
-//   - Interactive TUI: 7-tab Bubble Tea v2 shell (1 Curate, 2 Chats,
-//     3 Contacts, 4 Media, 5 Search, 6 Sources, 7 Storage), onboarding, guided
-//     tour, export drawer, and EN/ZH i18n (tui*.go, composing internal/cli/tui).
+// The interactive screen is internal/tui. The `ui` and `demo` commands start
+// it with a tui.Config built from the App (cmd_ui.go, cmd_demo.go), and
+// setup_runner.go runs an account's setup for it on the terminal. Labels,
+// filters, scope tracks, cache pruning and setup diagnosis that both show
+// live in internal/view.
 //
 // Key invariants:
-//   - Global `s` syncs every configured account; single-account sync lives on
-//     6 Sources (`s sync this` / `C`).
-//   - `A` is a view filter on screens 2–5 and switches only 1 Curate's local
-//     account (srcID); neither changes what global `s` syncs.
-//   - Every l.T / l.Tf / l.Tn call must use a literal key present in
-//     tui_i18n_zh.go, with zero unused keys (enforced by TestZHCatalogComplete).
+//   - `chatvault sync` covers every configured account unless told otherwise,
+//     and the screen's global `s` does the same.
+//   - Output is English; scope listings keep their script-friendly tokens
+//     (backfill, in, out·kept, out).
 //   - Tests must use t.TempDir(), never ~/Documents/ChatVault.
 package cli

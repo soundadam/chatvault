@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 // chatSelector picks chats for a bulk hide or unhide. Every selector given
@@ -25,8 +26,8 @@ type chatSelector struct {
 func (s *chatSelector) validate() error {
 	for i, k := range s.kinds {
 		s.kinds[i] = strings.ToLower(strings.TrimSpace(k))
-		if !slices.Contains(chatKinds, s.kinds[i]) {
-			return fmt.Errorf("unknown --kind %q (want %s)", k, strings.Join(chatKinds, ", "))
+		if !slices.Contains(view.ChatKinds, s.kinds[i]) {
+			return fmt.Errorf("unknown --kind %q (want %s)", k, strings.Join(view.ChatKinds, ", "))
 		}
 	}
 	if s.hasMax && s.maxMessages < 0 {
@@ -41,7 +42,7 @@ func (s *chatSelector) validate() error {
 // pick returns the chats the selector matches; history holds the names
 // contacts went by before, which --match also searches.
 func (s *chatSelector) pick(chats []vault.Chat, history map[vault.PrefID][]string) []vault.Chat {
-	terms := queryTerms(s.match)
+	terms := view.QueryTerms(s.match)
 	var out []vault.Chat
 	for i := range chats {
 		c := &chats[i]
@@ -51,7 +52,7 @@ func (s *chatSelector) pick(chats []vault.Chat, history map[vault.PrefID][]strin
 		if s.hasMax && c.Count > s.maxMessages {
 			continue
 		}
-		if !termsMatch(chatHaystack(c, history[vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}]), terms) {
+		if !view.TermsMatch(view.ChatHaystack(c, history[vault.PrefID{SourceID: c.SourceID, Chat: c.Chat}]), terms) {
 			continue
 		}
 		out = append(out, *c)
@@ -141,13 +142,13 @@ and --dry-run shows what would change without changing it.`, strings.ToUpper(ver
 			state := map[bool]string{true: "hidden", false: "shown"}[hide]
 			if dryRun {
 				fmt.Fprintf(app.Out, "dry run: would %s %s (%d matched, %d already %s); nothing changed\n",
-					verb, fmt.Sprintf("%d chat%s", len(change), plural(len(change))), len(picked), already, state)
+					verb, fmt.Sprintf("%d chat%s", len(change), view.Plural(len(change))), len(picked), already, state)
 				return nil
 			}
 			if err := v.SetPrefs(ctx, updates); err != nil {
 				return err
 			}
-			fmt.Fprintf(app.Out, "%s %s (%d already %s)", strings.ToUpper(state[:1])+state[1:], fmt.Sprintf("%d chat%s", len(change), plural(len(change))), already, state)
+			fmt.Fprintf(app.Out, "%s %s (%d already %s)", strings.ToUpper(state[:1])+state[1:], fmt.Sprintf("%d chat%s", len(change), view.Plural(len(change))), already, state)
 			if len(change) > 0 {
 				fmt.Fprintf(app.Out, "; `chatvault chat %s` with the same selectors undoes it, `chatvault export` updates the files", undo)
 			}
@@ -156,7 +157,7 @@ and --dry-run shows what would change without changing it.`, strings.ToUpper(ver
 		},
 	}
 	f := cmd.Flags()
-	f.StringSliceVar(&sel.kinds, "kind", nil, "chat kinds: "+strings.Join(chatKinds, ", ")+" (repeat or comma-separate)")
+	f.StringSliceVar(&sel.kinds, "kind", nil, "chat kinds: "+strings.Join(view.ChatKinds, ", ")+" (repeat or comma-separate)")
 	f.StringVar(&sel.match, "match", "", "words that must all appear in the chat's names, folder or username (case-insensitive)")
 	f.IntVar(&sel.maxMessages, "max-messages", 0, "only chats with at most this many messages")
 	f.BoolVarP(&dryRun, "dry-run", "n", false, "show what would change and change nothing")

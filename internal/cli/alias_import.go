@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 // aliasImport applies the alias, folder, hidden, tags and note columns of a
@@ -24,7 +25,7 @@ func (app *App) aliasImport(ctx context.Context, path string, dryRun bool, scope
 	if path == "-" {
 		data, err = io.ReadAll(app.In)
 	} else {
-		data, err = os.ReadFile(expandHome(path))
+		data, err = os.ReadFile(view.ExpandHome(path))
 	}
 	if err != nil {
 		return err

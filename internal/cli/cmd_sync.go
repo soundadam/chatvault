@@ -11,6 +11,7 @@ import (
 	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/export"
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 func (app *App) newSyncCommand() *cobra.Command {
@@ -103,14 +104,14 @@ func printBackups(w io.Writer, rs []backup.Result) {
 	for _, b := range rs {
 		what := "up to date"
 		if !b.Skipped {
-			what = fmt.Sprintf("%s, %s", filepath.Base(b.File), humanSize(b.Size))
+			what = fmt.Sprintf("%s, %s", filepath.Base(b.File), view.HumanSize(b.Size))
 			if b.Pruned > 0 {
 				what += fmt.Sprintf(", %d older removed", b.Pruned)
 			}
 		}
 		switch {
 		case b.MediaAdded > 0:
-			what += fmt.Sprintf("; media +%d files, %s", b.MediaAdded, humanSize(b.MediaBytes))
+			what += fmt.Sprintf("; media +%d files, %s", b.MediaAdded, view.HumanSize(b.MediaBytes))
 		case b.Media:
 			what += "; media up to date"
 		}

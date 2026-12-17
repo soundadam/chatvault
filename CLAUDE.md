@@ -14,8 +14,12 @@ and read-only MCP access.
   `internal/export` (Markdown / JSONL / TXT / JSON exports and asset handling),
   `internal/mcp` (read-only stdio MCP server, embedded guide/prompts/resources),
   `internal/pipeline` (multi-source sync stages, scope backfill),
-  `internal/cli` (cobra commands and the Bubble Tea v2 TUI).
-- Subdirectory guides: see `internal/cli/README.md` (CLI + TUI map and invariants)
+  `internal/view` (non-UI layer shared by CLI and TUI: labels, filters, scope tracks, cache pruning, setup diagnosis),
+  `internal/tui` (the Bubble Tea v2 TUI: seven screens, onboarding, tour, demo, EN/ZH i18n; never imports `internal/cli`),
+  `internal/tui/kit` (TUI palette, panels, nav, help, wrapping; no vault dependency),
+  `internal/cli` (cobra commands, flags, terminal/JSON output, CLI+TUI E2E tests).
+- Subdirectory guides: see `internal/cli/README.md` (CLI map and invariants),
+  `internal/tui/README.md` (TUI map, message flow and invariants)
   and `internal/vault/README.md` (storage/scope/RO map). Other packages document
   their contracts in package comments (`go doc ./internal/<pkg>`).
 - Schema: never edit a released entry in `internal/vault/schema.go`; add a

@@ -2,14 +2,13 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
-	appkit "github.com/soundadam/appkit/go"
 	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
 )
@@ -40,7 +39,6 @@ func e2eQQMsg(id int64, t time.Time, sender, text string) vault.Message {
 // the summary counts both, and s (from Curate, then from Storage) syncs
 // both accounts so both chats land in the Chats list.
 func TestCurateTwoAccountsE2E(t *testing.T) {
-	fastSearch(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	nov := func(day, hour int) time.Time { return time.Date(2026, 11, day, hour, 0, 0, 0, time.Local) }
@@ -104,37 +102,33 @@ func TestCurateTwoAccountsE2E(t *testing.T) {
 	zero := map[string]int{"wxid_alice": 0, "wxid_bob": 0, "team@chatroom": 0, "c2c:10001": 0, "c2c:10002": 0}
 	e2eCounts(t, v, "catalog", zero)
 
-	app := &App{Identity: appkit.App{Name: "chatvault", Version: "test"}}
-	m := newUIModel(ctx, app, v)
-	resize(m, 120, 30)
-	e2eDrive(m, m.Init())
-	if m.active != scrCurate {
-		t.Fatalf("the shell opened on screen %d, want Curate", m.active)
+	m := e2eModel(t, ctx, v)
+	if m.Screen() != 1 {
+		t.Fatalf("the shell opened on screen %d, want 1 Curate", m.Screen())
 	}
-	s := m.curate()
 	space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
-	desk := func() string { return ansi.Strip(s.view(m, 120, 26)) }
-	summary := func() string { return ansi.Strip(s.summary(m, 200)) }
-	if s.src.Platform != "wechat" {
-		t.Fatalf("the desk opened on %+v, want the WeChat account", s.src)
+	desk := func() string { return m.DeskText(120, 26) }
+	summary := func() string { return m.DeskSummary(200) }
+	if m.Desk().Source.Platform != "wechat" {
+		t.Fatalf("the desk opened on %+v, want the WeChat account", m.Desk().Source)
 	}
 	if got := desk(); !strings.Contains(got, "[WeChat 0/3]") || !strings.Contains(got, "[QQ 0/2]") || !strings.Contains(got, "· manual") {
 		t.Fatalf("account pills and preset:\n%s", got)
 	}
 
 	// space one chat in WeChat, then A to QQ: only the desk moves.
-	curateCursorTo(t, m, s, "wxid_alice")
-	e2ePress(m, space)
-	if c := curateFind(s, "wxid_alice"); c == nil || !c.InScope || !strings.Contains(m.status, "turned on") {
-		t.Fatalf("space on alice: %+v, status %q", c, m.status)
+	m.DeskSelect("wxid_alice")
+	m.Press(space)
+	if c := m.Desk().Chat("wxid_alice"); c == nil || !c.InScope || !strings.Contains(m.Status(), "turned on") {
+		t.Fatalf("space on alice: %+v, status %q", c, m.Status())
 	}
-	e2eKeys(m, "A")
-	if s.src.Platform != "qq" || m.acct.only != 0 {
-		t.Fatalf("A: desk on %+v, lists on account %d (want 0)", s.src, m.acct.only)
+	m.Keys("A")
+	if m.Desk().Source.Platform != "qq" || m.AccountFilter() != 0 {
+		t.Fatalf("A: desk on %+v, lists on account %d (want 0)", m.Desk().Source, m.AccountFilter())
 	}
-	curateCursorTo(t, m, s, "c2c:10001")
-	e2ePress(m, space)
-	if c := curateFind(s, "c2c:10001"); c == nil || !c.InScope {
+	m.DeskSelect("c2c:10001")
+	m.Press(space)
+	if c := m.Desk().Chat("c2c:10001"); c == nil || !c.InScope {
 		t.Fatalf("space on carol: %+v", c)
 	}
 	if got := summary(); got != "Syncing 1 / 2 · manual · 2 to sync across 2 accounts (press s)" {
@@ -145,9 +139,9 @@ func TestCurateTwoAccountsE2E(t *testing.T) {
 	}
 
 	// s from Curate syncs both accounts.
-	e2eKeys(m, "s")
-	if m.syncing || strings.HasPrefix(m.status, "sync: ") {
-		t.Fatalf("s from Curate: syncing %v, status %q", m.syncing, m.status)
+	m.Keys("s")
+	if m.Syncing() || strings.HasPrefix(m.Status(), "sync: ") {
+		t.Fatalf("s from Curate: syncing %v, status %q", m.Syncing(), m.Status())
 	}
 	e2eCounts(t, v, "s from Curate", map[string]int{"wxid_alice": 2, "wxid_bob": 0, "team@chatroom": 0, "c2c:10001": 2, "c2c:10002": 0})
 	if got := desk(); strings.Contains(got, "to sync") || !strings.Contains(got, "[QQ 1/2]") {
@@ -155,25 +149,25 @@ func TestCurateTwoAccountsE2E(t *testing.T) {
 	}
 
 	// One more chat in each account, then s from 7 Storage.
-	curateCursorTo(t, m, s, "c2c:10002")
-	e2ePress(m, space)
-	e2eKeys(m, "A")
-	if s.src.Platform != "wechat" || m.acct.only != 0 {
-		t.Fatalf("A back: desk on %+v, lists on account %d", s.src, m.acct.only)
+	m.DeskSelect("c2c:10002")
+	m.Press(space)
+	m.Keys("A")
+	if m.Desk().Source.Platform != "wechat" || m.AccountFilter() != 0 {
+		t.Fatalf("A back: desk on %+v, lists on account %d", m.Desk().Source, m.AccountFilter())
 	}
-	curateCursorTo(t, m, s, "wxid_bob")
-	e2ePress(m, space)
+	m.DeskSelect("wxid_bob")
+	m.Press(space)
 	if got := summary(); !strings.Contains(got, "2 to sync across 2 accounts (press s)") {
 		t.Fatalf("summary before the Storage sync: %q", got)
 	}
 	wx.add("b.db", "wxid_alice", e2eMsg(103, nov(6, 9), "wxid_alice", "alice again"))
-	e2eKeys(m, "7")
-	if m.active != scrStorage {
-		t.Fatalf("7 opened screen %d", m.active)
+	m.Keys("7")
+	if m.Screen() != 7 {
+		t.Fatalf("7 opened screen %d", m.Screen())
 	}
-	e2eKeys(m, "s")
-	if m.syncing || strings.HasPrefix(m.status, "sync: ") {
-		t.Fatalf("s from Storage: syncing %v, status %q", m.syncing, m.status)
+	m.Keys("s")
+	if m.Syncing() || strings.HasPrefix(m.Status(), "sync: ") {
+		t.Fatalf("s from Storage: syncing %v, status %q", m.Syncing(), m.Status())
 	}
 	e2eCounts(t, v, "s from Storage", map[string]int{"wxid_alice": 3, "wxid_bob": 1, "team@chatroom": 0, "c2c:10001": 2, "c2c:10002": 1})
 	for _, src := range srcs {
@@ -183,17 +177,17 @@ func TestCurateTwoAccountsE2E(t *testing.T) {
 	}
 
 	// Both accounts' chats are in 2 Chats, which still lists every account.
-	e2eKeys(m, "2")
-	if m.active != scrChats || m.acct.only != 0 {
-		t.Fatalf("2: screen %d, account %d", m.active, m.acct.only)
+	m.Keys("2")
+	if m.Screen() != 2 || m.AccountFilter() != 0 {
+		t.Fatalf("2: screen %d, account %d", m.Screen(), m.AccountFilter())
 	}
-	listed := "," + shownChats(m) + ","
+	listed, _ := m.Chats()
 	for _, chat := range []string{"wxid_alice", "wxid_bob", "c2c:10001", "c2c:10002"} {
-		if !strings.Contains(listed, ","+chat+",") {
-			t.Errorf("2 Chats does not list %s: %s", chat, listed)
+		if !slices.Contains(listed, chat) {
+			t.Errorf("2 Chats does not list %s: %v", chat, listed)
 		}
 	}
-	if strings.Contains(listed, ",team@chatroom,") {
-		t.Errorf("2 Chats lists the group never turned on: %s", listed)
+	if slices.Contains(listed, "team@chatroom") {
+		t.Errorf("2 Chats lists the group never turned on: %v", listed)
 	}
 }

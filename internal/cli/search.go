@@ -13,6 +13,7 @@ import (
 
 	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 func (app *App) newSearchCommand() *cobra.Command {
@@ -48,8 +49,8 @@ The first search after upgrading an older vault indexes its messages once.`,
 				return err
 			}
 			for _, k := range q.ChatKinds {
-				if !slices.Contains(chatKinds, k) {
-					return fmt.Errorf("unknown --kind %q (want %s)", k, strings.Join(chatKinds, ", "))
+				if !slices.Contains(view.ChatKinds, k) {
+					return fmt.Errorf("unknown --kind %q (want %s)", k, strings.Join(view.ChatKinds, ", "))
 				}
 			}
 			if q.Limit < 1 {
@@ -125,21 +126,6 @@ The first search after upgrading an older vault indexes its messages once.`,
 	return cmd
 }
 
-// hitSender is who sent a hit, as the reader shows it.
-func hitSender(h *vault.SearchHit) string {
-	switch {
-	case h.Self:
-		return "我"
-	case h.SenderName != "":
-		return h.SenderName
-	case h.Sender == h.Chat:
-		return h.ChatName
-	case h.Sender != "":
-		return h.Sender
-	}
-	return "?"
-}
-
 // hitFiles is a hit's attachment filenames as " [file: a.pdf]", or its
 // attachment roles when they have no names.
 func hitFiles(h *vault.SearchHit) string {
@@ -166,9 +152,9 @@ func printHitsTable(w io.Writer, hits []vault.SearchHit, scope *accountScope) er
 		h := &hits[i]
 		ts := time.Unix(h.Time, 0).Format("2006-01-02 15:04")
 		if scope.multi() {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ts, scope.label(h.SourceID), h.ChatName, hitSender(h), h.Snippet+hitFiles(h))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ts, scope.label(h.SourceID), h.ChatName, view.HitSender(h), h.Snippet+hitFiles(h))
 		} else {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", ts, h.ChatName, hitSender(h), h.Snippet+hitFiles(h))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", ts, h.ChatName, view.HitSender(h), h.Snippet+hitFiles(h))
 		}
 	}
 	return tw.Flush()
@@ -191,6 +177,6 @@ func printHitsText(w io.Writer, hits []vault.SearchHit, scope *accountScope) {
 			prev = key
 		}
 		fmt.Fprintf(w, "  %s  %s: %s%s\n", time.Unix(h.Time, 0).Format("2006-01-02 15:04"),
-			hitSender(h), h.Snippet, hitFiles(h))
+			view.HitSender(h), h.Snippet, hitFiles(h))
 	}
 }

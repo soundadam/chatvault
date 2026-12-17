@@ -50,7 +50,9 @@ internal/parse       per-platform message parsers (versioned)
 internal/vault       schema, ingest, queries, FTS5 search, v_* views, OpenReadOnly
 internal/export      Markdown / JSONL / TXT / JSON exports
 internal/mcp         read-only stdio MCP server
-internal/cli         cobra commands and the Bubble Tea v2 TUI
+internal/view        labels, filters and setup checks shared by the CLI and TUI
+internal/tui         the Bubble Tea v2 TUI (layout primitives in internal/tui/kit)
+internal/cli         cobra commands and terminal/JSON output
 ```
 
 Everything lands in one plaintext SQLite file, `vault.sqlite`, organised in

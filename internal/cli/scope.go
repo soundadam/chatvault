@@ -13,6 +13,7 @@ import (
 
 	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 // addCatalogFlag adds `sync --catalog`.
@@ -116,7 +117,7 @@ username or id, or (part of) its name.`,
 						return err
 					}
 					verb := map[string]string{vault.MarkInclude: "included", vault.MarkExclude: "excluded", "": "cleared"}[m]
-					fmt.Fprintf(app.Out, "%s %d %s: %s\n", verb, len(ids), "chat"+plural(len(ids)), strings.Join(names, ", "))
+					fmt.Fprintf(app.Out, "%s %d %s: %s\n", verb, len(ids), "chat"+view.Plural(len(ids)), strings.Join(names, ", "))
 					return app.scopeNotes(ctx, v, src)
 				})
 			},
@@ -170,9 +171,9 @@ Turning a kind to selected keeps what the vault has of its chats
 				} else {
 					fmt.Fprintf(app.Out, "%s: %s chats follow mode %s\n", scope.label(src.ID), k, eff)
 				}
-				t := kindTrack(s, chats, k)
-				fmt.Fprintf(app.Out, "%s: %d of %d known %s in scope\n", k, t.in, t.total, "chat"+plural(t.total))
-				if eff == vault.ScopeSelected && t.in == 0 {
+				t := view.KindTrack(s, chats, k)
+				fmt.Fprintf(app.Out, "%s: %d of %d known %s in scope\n", k, t.In, t.Total, "chat"+view.Plural(t.Total))
+				if eff == vault.ScopeSelected && t.In == 0 {
 					fmt.Fprintf(app.Out, "no %s chat is included yet: sync stores none of them until you run `chatvault scope include <chat>`\n", k)
 				}
 				return app.scopeNotes(ctx, v, src)
@@ -316,7 +317,7 @@ func (app *App) scopeNotes(ctx context.Context, v *vault.Vault, src vault.Source
 	printScopeNotes(app.Out, chats)
 	n, err := v.PendingBackfill(ctx, src.ID)
 	if err == nil && n > 0 {
-		fmt.Fprintf(app.Out, "the next sync reads this account in full once to backfill %d %s\n", n, "chat"+plural(n))
+		fmt.Fprintf(app.Out, "the next sync reads this account in full once to backfill %d %s\n", n, "chat"+view.Plural(n))
 	}
 	return err
 }
@@ -331,22 +332,8 @@ func printScopeNotes(w io.Writer, chats []vault.ScopeChat) {
 	}
 	if kept > 0 {
 		fmt.Fprintf(w, "%d out-of-scope %s keep the %d %s the vault has (append-only); new ones are not stored\n",
-			kept, "chat"+plural(kept), msgs, "message"+plural(msgs))
+			kept, "chat"+view.Plural(kept), msgs, "message"+view.Plural(msgs))
 	}
-}
-
-// scopeState is a chat's column in the listings: in, out, or out with
-// messages kept.
-func scopeState(c *vault.ScopeChat) string {
-	switch {
-	case c.InScope && c.Skipped:
-		return "backfill"
-	case c.InScope:
-		return "in"
-	case c.Kept():
-		return "out·kept"
-	}
-	return "out"
 }
 
 // kindModeArg maps `scope kind`'s mode argument to SetScopeKindMode's:
@@ -361,55 +348,10 @@ func kindModeArg(arg string) (string, bool) {
 	return "", false
 }
 
-// track is one kind of chat of an account: the mode its unmarked chats
-// follow and how many of its known chats are in scope.
-type track struct {
-	kind, mode string
-	in, total  int
-}
-
-func kindTrack(s *vault.SyncScope, chats []vault.ScopeChat, kind string) track {
-	t := track{kind: kind, mode: s.EffectiveKindMode(kind)}
-	for i := range chats {
-		if chats[i].Kind == kind {
-			t.total++
-			if chats[i].InScope {
-				t.in++
-			}
-		}
-	}
-	return t
-}
-
-// platformKinds are the tracks shown for a platform even with no chat:
-// other ones show only when they have a chat or an override.
-var platformKinds = map[string][]string{
-	"wechat": {"direct", "group", "openim", "official"},
-	"qq":     {"direct", "group", "system"},
-}
-
-// scopeTracks lists the account's tracks in vault.ScopeKinds order: the
-// platform's own kinds, and any other kind that has a chat or an override.
-func scopeTracks(src vault.Source, s *vault.SyncScope, chats []vault.ScopeChat) []track {
-	base, ok := platformKinds[src.Platform]
-	if !ok {
-		base = []string{"direct", "group"}
-	}
-	var out []track
-	for _, k := range vault.ScopeKinds {
-		t := kindTrack(s, chats, k)
-		if t.total == 0 && s.KindModes[k] == "" && !slices.Contains(base, k) {
-			continue
-		}
-		out = append(out, t)
-	}
-	return out
-}
-
-func tracksLine(ts []track) string {
+func tracksLine(ts []view.Track) string {
 	parts := make([]string, len(ts))
 	for i, t := range ts {
-		parts[i] = fmt.Sprintf("%s:%s (%d/%d)", t.kind, t.mode, t.in, t.total)
+		parts[i] = fmt.Sprintf("%s:%s (%d/%d)", t.Kind, t.Mode, t.In, t.Total)
 	}
 	return strings.Join(parts, "  ")
 }
@@ -417,12 +359,12 @@ func tracksLine(ts []track) string {
 // printTracks lists each track on a line of its own, saying whether its mode
 // is its own or the account's.
 func printTracks(w io.Writer, src vault.Source, s *vault.SyncScope, chats []vault.ScopeChat) {
-	for _, t := range scopeTracks(src, s, chats) {
+	for _, t := range view.ScopeTracks(src, s, chats) {
 		from := "account's mode"
-		if s.KindModes[t.kind] != "" {
+		if s.KindModes[t.Kind] != "" {
 			from = "own mode"
 		}
-		fmt.Fprintf(w, "  %-9s %-8s  %-14s  %d/%d in scope\n", t.kind, t.mode, from, t.in, t.total)
+		fmt.Fprintf(w, "  %-9s %-8s  %-14s  %d/%d in scope\n", t.Kind, t.Mode, from, t.In, t.Total)
 	}
 }
 
@@ -449,7 +391,7 @@ func printScope(w io.Writer, scope *accountScope, src vault.Source, ss *vault.Sy
 	}
 	fmt.Fprintf(w, "account   %s (%s)\n", scope.label(src.ID), src.Platform)
 	fmt.Fprintf(w, "mode      %s: sync stores %s\n", s, what)
-	fmt.Fprintf(w, "tracks    %s\n", tracksLine(scopeTracks(src, ss, chats)))
+	fmt.Fprintf(w, "tracks    %s\n", tracksLine(view.ScopeTracks(src, ss, chats)))
 	fmt.Fprintf(w, "chats     %d known, %d in scope, %d marked\n", len(chats), in, marked)
 	if len(chats) == 0 {
 		fmt.Fprintln(w, "no chat known yet: `chatvault sync --catalog` lists them without syncing messages")
@@ -469,7 +411,7 @@ func printScope(w io.Writer, scope *accountScope, src vault.Source, ss *vault.Sy
 		if name != c.Chat.Chat {
 			name += " (" + c.Chat.Chat + ")"
 		}
-		fmt.Fprintf(w, "%5d  %-8s  %-8s  %-7s  %8d  %s\n", i+1, scopeState(c), or(c.Kind, "-"), or(c.Mark, "-"), c.Count, name)
+		fmt.Fprintf(w, "%5d  %-8s  %-8s  %-7s  %8d  %s\n", i+1, view.ScopeState(c), view.Or(c.Kind, "-"), view.Or(c.Mark, "-"), c.Count, name)
 	}
 	if !all && shown < len(chats) {
 		fmt.Fprintf(w, "\n%d more; `chatvault scope --all` lists every chat\n", len(chats)-shown)

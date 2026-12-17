@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/soundadam/chatvault/internal/pipeline"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 // printMultiReport prints a sync of several accounts: each account's
@@ -59,7 +60,7 @@ func printDecrypt(w io.Writer, changed, essential, aux []string, took string) {
 	}
 	if len(aux) > 0 {
 		fmt.Fprintf(w, "          skipped %d unused database%s no key opens (%s); nothing synced is missing\n",
-			len(aux), plural(len(aux)), strings.Join(aux, ", "))
+			len(aux), view.Plural(len(aux)), strings.Join(aux, ", "))
 	}
 }
 

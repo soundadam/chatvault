@@ -12,6 +12,7 @@ import (
 	"github.com/soundadam/chatvault/internal/source"
 	sourceall "github.com/soundadam/chatvault/internal/source/all"
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 func (app *App) newCheckCommand() *cobra.Command {
@@ -73,7 +74,7 @@ func (app *App) newCheckCommand() *cobra.Command {
 			if !c.ok {
 				return errors.New("some checks failed; fix the first → above and run `chatvault check` again")
 			}
-			if h := app.diagnose(cmd.Context()).hint(); h != "" {
+			if h := setupHint(app.diagnose(cmd.Context())); h != "" {
 				fmt.Fprintf(app.Out, "next: %s\n", h)
 			}
 			return nil
@@ -180,6 +181,6 @@ func (c *checker) accountKeys(v *vault.Vault, d source.Driver, a source.Account,
 	}
 	if len(aux) > 0 {
 		c.note("%d auxiliary database%s no key opens, which sync does not read: %s",
-			len(aux), plural(len(aux)), strings.Join(aux, ", "))
+			len(aux), view.Plural(len(aux)), strings.Join(aux, ", "))
 	}
 }

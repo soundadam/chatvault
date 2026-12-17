@@ -2,7 +2,6 @@
 
 ## Guardrails for `internal/cli`
 
-- Always run `go test ./internal/cli -run TestZHCatalogComplete` after editing any user-visible TUI string or `tui_i18n_zh.go`.
-- When changing `1 Curate` controls or wording, also check `tui_tour.go` (Stop 1), `tui_contacts*.go`, `tui_chats.go`, and `scripts/capture-screenshots.py`.
-- Never let `m.acct.only` filter global `s` sync or steer `curateScreen.srcID`.
+- TUI screens, keys and copy belong in `internal/tui`; read `internal/tui/CLAUDE.md` before changing them. Code both front ends need goes in `internal/view`.
+- When changing `1 Curate` controls or wording in `internal/tui`, also check the E2E tests here (`curate_*e2e*_test.go`).
 - Never read or test against `~/Documents/ChatVault`; use `t.TempDir()` and fake drivers.

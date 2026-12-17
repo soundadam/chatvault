@@ -9,6 +9,7 @@ import (
 
 	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/export"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 func (app *App) newStatusCommand() *cobra.Command {
@@ -36,7 +37,7 @@ func (app *App) status(ctx context.Context) error {
 	fmt.Fprintf(app.Out, "contacts  %d\n", s.Contacts)
 	if s.MediaStored+s.MediaPending+s.MediaMissing > 0 {
 		fmt.Fprintf(app.Out, "media     %d stored (%s), %d pending, %d missing\n",
-			s.MediaStored, humanSize(s.MediaBytes), s.MediaPending, s.MediaMissing)
+			s.MediaStored, view.HumanSize(s.MediaBytes), s.MediaPending, s.MediaMissing)
 	}
 	last := "never"
 	if s.LastRun > 0 {
@@ -44,7 +45,7 @@ func (app *App) status(ctx context.Context) error {
 	}
 	fmt.Fprintf(app.Out, "synced    %s (%d runs)\n", last, s.Runs)
 	if s.Runs == 0 {
-		if h := app.diagnose(ctx).hint(); h != "" {
+		if h := setupHint(app.diagnose(ctx)); h != "" {
 			fmt.Fprintf(app.Out, "next      %s\n", h)
 		}
 	}

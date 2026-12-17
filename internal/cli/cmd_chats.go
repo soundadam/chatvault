@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 func (app *App) newChatsCommand() *cobra.Command {
@@ -155,7 +156,7 @@ func (app *App) newShowCommand() *cobra.Command {
 				return err
 			}
 			return v.EntriesWithMedia(ctx, c.SourceID, c.Chat, from.Unix(), from.AddDate(0, 1, 0).Unix(), func(e *vault.Entry) error {
-				_, err := fmt.Fprintln(app.Out, formatEntry(e, c, names, src.Self, nil))
+				_, err := fmt.Fprintln(app.Out, view.FormatEntry(nil, e, c, names, src.Self, nil))
 				return err
 			})
 		},
@@ -163,44 +164,6 @@ func (app *App) newShowCommand() *cobra.Command {
 	cmd.Flags().StringVar(&month, "month", "", "month to show, YYYY-MM")
 	scope.flag(cmd)
 	return cmd
-}
-
-// formatEntry is one message on one line, as "01-02 15:04  who: text",
-// followed by a badge per attachment drawn with style (nil: plain text).
-func formatEntry(e *vault.Entry, c *vault.Chat, names map[string]string, self string, style badgeStyle) string {
-	return formatEntryIn(nil, e, c, names, self, style)
-}
-
-// formatEntryIn is formatEntry in the interactive screen's language; nil
-// keeps the command line's words ("我", "[已撤回]"), which scripts read.
-func formatEntryIn(l *loc, e *vault.Entry, c *vault.Chat, names map[string]string, self string, style badgeStyle) string {
-	bl, me, recalled := loc{}, "我", " [已撤回]"
-	if l != nil {
-		bl, me, recalled = *l, l.T("me"), l.T(" [recalled]")
-	}
-	who := e.Sender
-	switch {
-	case e.Sender == "":
-		who = "?"
-	case e.Sender == self:
-		who = me
-	case e.Sender == c.Chat:
-		who = c.Name()
-	case names[e.Sender] != "":
-		who = names[e.Sender]
-	}
-	t := time.Unix(e.Time, 0).Format("01-02 15:04")
-	text := strings.ReplaceAll(e.Text, "\n", " ⏎ ")
-	if e.Kind == "system" || e.Kind == "recall" {
-		return fmt.Sprintf("%s  · %s", t, text)
-	}
-	if b := attachmentBadges(bl, e.Attachments, e.Text, style); b != "" {
-		text += " " + b
-	}
-	if e.Recalled {
-		text += recalled
-	}
-	return fmt.Sprintf("%s  %s: %s", t, who, text)
 }
 
 func (app *App) newChatCommand() *cobra.Command {
