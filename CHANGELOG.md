@@ -6,6 +6,12 @@ All notable changes to chatvault are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
+Multi-account sync fix, one-step `pick` whitelist preset, simplified `1 Curate`
+UX with plain EN/ZH wording, and decluttered footers across all seven screens
+and onboarding (schema stays v9).
+
 ### Fixed
 
 - **`s` syncs every account**: with several accounts, the TUI's global `s`
@@ -54,6 +60,10 @@ All notable changes to chatvault are documented here. The format follows
     only at the top right.
   - The detailed footer ends with `I quiet`.
   - The Curate legend and slogan lines are removed.
+- **Internal layering**: extracted the Bubble Tea TUI into `internal/tui` (with
+  layout primitives in `internal/tui/kit`) and shared non-UI formatting,
+  filtering, cache pruning, and setup diagnosis into `internal/view`, with
+  zero behavior change.
 
 ## [0.5.0] - 2026-12-15
 
@@ -221,7 +231,8 @@ documentation. A release candidate, `v0.4.0-rc.1`, was tagged earlier on
   under `~/Documents/ChatVault`, with incremental Markdown and JSONL exports.
 - Release pipeline, Homebrew cask and project page on soundadam.com.
 
-[Unreleased]: https://github.com/soundadam/chatvault/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/soundadam/chatvault/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/soundadam/chatvault/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/soundadam/chatvault/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/soundadam/chatvault/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soundadam/chatvault/compare/v0.2.0...v0.3.0

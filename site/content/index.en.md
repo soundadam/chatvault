@@ -5,7 +5,7 @@ weight: 55
 presentation:
   category: "WeChat + QQ history / Local Vault · TUI · MCP · macOS"
   image: social-preview.png
-  alt: chatvault overview banner showing v0.5.0 local append-only SQLite vault highlights and a preview of the bilingual terminal UI
+  alt: chatvault overview banner showing v0.5.1 local append-only SQLite vault highlights and a preview of the bilingual terminal UI
   width: 1280
   height: 640
 registry:
@@ -13,7 +13,7 @@ registry:
   homebrew: soundadam/tap/chatvault
   docs: "https://chatvault.mintlify.site/"
 release:
-  version: "0.5.0"
+  version: "0.5.1"
   license: Apache-2.0
 modules:
   - type: promo

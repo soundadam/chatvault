@@ -5,7 +5,7 @@ weight: 55
 presentation:
   category: "微信 + QQ 聊天记录 / 本地 Vault · TUI · MCP · macOS"
   image: social-preview.png
-  alt: chatvault 宣传图：展示 v0.5.0 本地只增不减 SQLite 库特性与双语终端界面预览
+  alt: chatvault 宣传图：展示 v0.5.1 本地只增不减 SQLite 库特性与双语终端界面预览
   width: 1280
   height: 640
 registry:
@@ -13,7 +13,7 @@ registry:
   homebrew: soundadam/tap/chatvault
   docs: "https://chatvault.mintlify.site/"
 release:
-  version: "0.5.0"
+  version: "0.5.1"
   license: Apache-2.0
 modules:
   - type: promo
