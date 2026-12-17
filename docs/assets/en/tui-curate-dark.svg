@@ -130,13 +130,7 @@
 <text x="538.8 547.2" y="254.5" fill="#8b949e">No</text>
 <text x="564.0 572.4 580.8 589.2 597.6" y="254.5" fill="#8b949e">local</text>
 <text x="614.4 622.8 631.2 639.6 648.0 656.4 664.8 673.2" y="254.5" fill="#8b949e">messages</text>
-<text x="690.0 698.4 706.8 715.2" y="254.5" fill="#8b949e">yet:</text>
-<text x="732.0 740.4 748.8 757.2 765.6" y="254.5" fill="#8b949e">space</text>
-<text x="782.4 790.8 799.2 807.6 816.0" y="254.5" fill="#8b949e">turns</text>
-<text x="832.8 841.2" y="254.5" fill="#8b949e">it</text>
-<text x="858.0 866.4 874.8" y="254.5" fill="#8b949e">on,</text>
-<text x="891.6 900.0 908.4 916.8" y="254.5" fill="#8b949e">then</text>
-<text x="933.6" y="254.5" fill="#8b949e">s</text>
+<text x="690.0 698.4 706.8 715.2" y="254.5" fill="#8b949e">yet.</text>
 <text x="43.2" y="272.5" fill="#e6edf3">●</text>
 <text x="60.0 68.4 76.8" y="272.5" fill="#e6edf3">Lin</text>
 <text x="93.6 102.0 110.4" y="272.5" fill="#e6edf3">Xia</text>
@@ -146,8 +140,6 @@
 <text x="362.4 370.8 379.2 387.6 396.0 404.4 412.8" y="272.5" fill="#e6edf3">syncing</text>
 <text x="446.4 454.8" y="272.5" fill="#e6edf3">12</text>
 <text x="471.6 480.0 488.4 496.8" y="272.5" fill="#e6edf3">msgs</text>
-<text x="538.8 547.2 555.6 564.0 572.4" y="272.5" fill="#8b949e">pulls</text>
-<text x="589.2 597.6 606.0 614.4 622.8" y="272.5" fill="#8b949e">them.</text>
 <text x="43.2" y="290.5" fill="#8b949e">○</text>
 <text x="60.0 68.4 76.8 85.2 93.6" y="290.5" fill="#e6edf3">Daily</text>
 <text x="110.4 118.8 127.2 135.6 144.0 152.4" y="290.5" fill="#e6edf3">Digest</text>

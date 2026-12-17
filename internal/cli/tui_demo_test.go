@@ -190,6 +190,31 @@ func TestDemoTourEveryStop(t *testing.T) {
 	}
 }
 
+func TestDemoTourCurateStopSwitchesToWeChatAndRestores(t *testing.T) {
+	trapHost(t)
+	m := demoModel(t, "en", 120, 32)
+	// Open 1 Curate and switch it to QQ before starting the tour.
+	show(m, "1")
+	press(m, "A")
+	qqID := m.curate().srcID
+	if m.curate().src.Platform != "qq" || m.acct.only != 0 {
+		t.Fatalf("after A on Curate: src=%+v, acct.only=%d", m.curate().src, m.acct.only)
+	}
+	// Stop 1 shows WeChat on Curate without mutating m.acct.only.
+	settle(m, m.startTour())
+	if m.curate().src.Platform != "wechat" || m.acct.only != 0 {
+		t.Fatalf("tour stop 1: src=%+v, acct.only=%d", m.curate().src, m.acct.only)
+	}
+	if !strings.Contains(plain(m), "Old office banter") {
+		t.Fatalf("tour stop 1 does not show WeChat's paused group:\n%s", plain(m))
+	}
+	// Moving to Stop 2 restores Curate's saved QQ account.
+	press(m, ".")
+	if m.curate().srcID != qqID || m.acct.only != 0 {
+		t.Fatalf("after leaving stop 1: srcID=%d (want %d), acct.only=%d", m.curate().srcID, qqID, m.acct.only)
+	}
+}
+
 func TestTourKeysAndBodyHeight(t *testing.T) {
 	m := testModel(t)
 	resize(m, 100, 30)

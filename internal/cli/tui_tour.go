@@ -20,8 +20,8 @@ import (
 
 type tour struct {
 	step int
-	// restore is the account A showed before a stop picked one for its
-	// illustration; leaving that stop shows it again.
+	// restore is the account 1 Curate showed before a stop switched it for
+	// its illustration; leaving that stop puts it back.
 	restore *int64
 }
 
@@ -39,20 +39,24 @@ var tourStops = []tourStop{
 		func(l loc) string { return l.T("Curate: what sync stores, the TUI shows and MCP reads") },
 		func(l loc, d bool) string {
 			if d {
-				return l.T("The old office group is paused: sync no longer stores it, the TUI and MCP leave it out, and its history stays. x pauses, i turns it back on, space picks several, E exports.")
+				return l.T("The old office group is paused: sync no longer stores it, the TUI and MCP leave it out, and its history stays. space turns a chat on or off, ctrl+a picks all, E exports.")
 			}
 			return l.T("Choose the chats sync stores, the TUI shows and MCP reads: every chat, or only the curated set (P). Pausing a chat keeps what is already in the vault.")
 		},
 		func(m *uiModel) tea.Cmd {
 			// Curation is per account: in the demo, show the WeChat one,
-			// where the old office group is excluded.
-			if m.demo == nil || m.acct.only != 0 {
+			// where the old office group is paused.
+			if m.demo == nil {
 				return nil
 			}
 			for _, src := range m.acct.sources {
 				if src.Platform == "wechat" && src.Account == demo.WeChatAccount {
-					prev := m.acct.only
-					m.tour.restore, m.acct.only = &prev, src.ID
+					s := m.curate()
+					if s.srcID != src.ID {
+						prev := s.srcID
+						m.tour.restore, s.srcID = &prev, src.ID
+					}
+					break
 				}
 			}
 			return nil
@@ -154,7 +158,7 @@ func (m *uiModel) tourGo(i int) tea.Cmd {
 	}
 	m.tour.step = i
 	if r := m.tour.restore; r != nil {
-		m.acct.only, m.tour.restore = *r, nil
+		m.curate().srcID, m.tour.restore = *r, nil
 	}
 	st := tourStops[i]
 	if m.active == scrChats && m.mode == modeChat {

@@ -436,7 +436,11 @@ func (s *curateScreen) cardView(m *uiModel, w, h int, focused bool) string {
 	head2 := tui.Fg(th.Brand).Bold(true)
 	add("")
 	if c.Count == 0 {
-		wrap(l.T("No local messages yet: space turns it on, then s pulls them."), muted)
+		if c.InScope {
+			wrap(l.T("No local messages yet."), muted)
+		} else {
+			wrap(l.T("No local messages yet: space turns it on, then s pulls them."), muted)
+		}
 		return p.Render(th, w, h)
 	}
 	add(" " + head2.Render(l.T("Recent messages")))

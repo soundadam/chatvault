@@ -162,10 +162,13 @@ func TestCurateFunnelAndGlyphs(t *testing.T) {
 		}
 	}
 	got = curateView(t, m, s, 140, 24)
-	for _, want := range []string{"● Waiting to sync · press s", "space turns off", "Press s to pull its messages now."} {
+	for _, want := range []string{"● Waiting to sync · press s", "space turns off", "Press s to pull its messages now.", "No local messages yet."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("view after i lacks %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "space turns it on") {
+		t.Errorf("view after i contradicts itself with 'space turns it on':\n%s", got)
 	}
 }
 
