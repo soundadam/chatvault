@@ -1,4 +1,3 @@
-// Package cli is chatvault's command line.
 package cli
 
 import (

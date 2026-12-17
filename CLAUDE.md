@@ -15,6 +15,9 @@ and read-only MCP access.
   `internal/mcp` (read-only stdio MCP server, embedded guide/prompts/resources),
   `internal/pipeline` (multi-source sync stages, scope backfill),
   `internal/cli` (cobra commands and the Bubble Tea v2 TUI).
+- Subdirectory guides: see `internal/cli/README.md` (CLI + TUI map and invariants)
+  and `internal/vault/README.md` (storage/scope/RO map). Other packages document
+  their contracts in package comments (`go doc ./internal/<pkg>`).
 - Schema: never edit a released entry in `internal/vault/schema.go`; add a
   migration at the end. Changing how messages are parsed is a per-platform
   parser version bump (`internal/parse`), which rebuilds `parsed` for that
