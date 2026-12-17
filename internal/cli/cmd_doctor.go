@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 type doctorFlags struct {
@@ -134,13 +135,13 @@ func (app *App) doctor(ctx context.Context, f doctorFlags) error {
 	default:
 		if rebuilt != nil {
 			fmt.Fprintf(app.Out, "rebuilt  %d chat summar%s, %d parsed message%s, %d indexed for search\n",
-				rebuilt.Chats, pluralY(rebuilt.Chats), rebuilt.Parsed, plural(rebuilt.Parsed), rebuilt.Indexed)
+				rebuilt.Chats, pluralY(rebuilt.Chats), rebuilt.Parsed, view.Plural(rebuilt.Parsed), rebuilt.Indexed)
 			fmt.Fprintf(app.Out, "snapshot %s\n\n", rebuilt.Snapshot)
 		}
 		printDoctor(app.Out, app.VaultDir, rep)
 	}
 	if n := countStatus(rep, vault.CheckFail); n > 0 {
-		return fmt.Errorf("doctor found %d failing check%s", n, plural(n))
+		return fmt.Errorf("doctor found %d failing check%s", n, view.Plural(n))
 	}
 	return nil
 }
@@ -194,9 +195,9 @@ func printDoctor(w io.Writer, dir string, rep *vault.DoctorReport) {
 	warn, fail := countStatus(rep, vault.CheckWarn), countStatus(rep, vault.CheckFail)
 	switch {
 	case fail > 0:
-		fmt.Fprintf(w, "\n%d failing, %d warning%s\n", fail, warn, plural(warn))
+		fmt.Fprintf(w, "\n%d failing, %d warning%s\n", fail, warn, view.Plural(warn))
 	case warn > 0:
-		fmt.Fprintf(w, "\nhealthy, %d warning%s\n", warn, plural(warn))
+		fmt.Fprintf(w, "\nhealthy, %d warning%s\n", warn, view.Plural(warn))
 	default:
 		fmt.Fprintln(w, "\nhealthy")
 	}
@@ -325,14 +326,14 @@ func (app *App) doctorSalvage(ctx context.Context, f doctorFlags) error {
 	}
 	tw.Flush()
 	fmt.Fprintf(app.Out, "media    %d file%s (%s) copied, %d skipped\n",
-		rep.MediaFiles, plural(rep.MediaFiles), humanSize(rep.MediaBytes), rep.MediaSkip)
+		rep.MediaFiles, view.Plural(rep.MediaFiles), view.HumanSize(rep.MediaBytes), rep.MediaSkip)
 	fmt.Fprintf(app.Out, "rebuilt  %d chat summar%s, %d parsed message%s\n",
-		rep.Chats, pluralY(rep.Chats), rep.Parsed, plural(rep.Parsed))
+		rep.Chats, pluralY(rep.Chats), rep.Parsed, view.Plural(rep.Parsed))
 	if err != nil {
 		return fmt.Errorf("salvage stopped: %w", err)
 	}
 	fmt.Fprintf(app.Out, "salvaged %d row%s into %s (%d skipped or unreadable); the damaged vault was not changed\n",
-		copied, plural(copied), f.salvage, lost)
+		copied, view.Plural(copied), f.salvage, lost)
 	fmt.Fprintf(app.Out, "next: check it with `chatvault --vault %s doctor`, then use it in place of the old one\n", f.salvage)
 	return nil
 }

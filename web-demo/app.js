@@ -8,7 +8,7 @@ const app = $('#app');
 const Q = new URLSearchParams(location.search);
 
 // ZH is the Chinese screen text, keyed by the English. Most entries are the
-// terminal UI's own (internal/cli/tui_i18n_zh.go); a few are web-only.
+// terminal UI's own (internal/tui/tui_i18n_zh.go); a few are web-only.
 const ZH = {
   Curate: '策展台', Chats: '会话', Contacts: '联系人', Media: '媒体', Search: '搜索', Sources: '来源', Storage: '存储',
   DEMO: '演示', all: '全部', All: '全部', direct: '单聊', group: '群聊', official: '公众号', openim: '企业微信', system: '系统', other: '其他', hidden: '已隐藏',

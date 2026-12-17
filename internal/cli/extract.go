@@ -18,6 +18,7 @@ import (
 	"github.com/soundadam/chatvault/internal/qq"
 	qqkeyextract "github.com/soundadam/chatvault/internal/qq/keyextract"
 	"github.com/soundadam/chatvault/internal/source"
+	"github.com/soundadam/chatvault/internal/view"
 	"github.com/soundadam/chatvault/internal/wechat"
 	"github.com/soundadam/chatvault/internal/wechat/keyextract"
 )
@@ -257,7 +258,7 @@ func (app *App) extractKeys(ctx context.Context, account string, wait int, resig
 	}
 	if len(auxMissing) > 0 {
 		fmt.Fprintf(app.Out, "  %d optional auxiliary database%s not keyed (sync does not need them)\n",
-			len(auxMissing), plural(len(auxMissing)))
+			len(auxMissing), view.Plural(len(auxMissing)))
 	}
 	fmt.Fprintln(app.Out, "next: chatvault sync")
 	return nil
@@ -500,13 +501,13 @@ func (app *App) extractQQKeys(ctx context.Context, account string, wait int, tar
 		}
 	}
 	fmt.Fprintf(app.Out, "%d key%s stored for qq:%s; essential databases %d/%d ready (%d/%d total)\n",
-		len(merged), plural(len(merged)), acct.ID(), len(essOpen), len(essOpen)+len(essMissing), len(opened), len(opened)+len(missing))
+		len(merged), view.Plural(len(merged)), acct.ID(), len(essOpen), len(essOpen)+len(essMissing), len(opened), len(opened)+len(missing))
 	for _, m := range essMissing {
 		fmt.Fprintf(app.Out, "  no key for essential %s\n", m)
 	}
 	if len(auxMissing) > 0 {
 		fmt.Fprintf(app.Out, "  %d optional auxiliary database%s not keyed (sync does not need them)\n",
-			len(auxMissing), plural(len(auxMissing)))
+			len(auxMissing), view.Plural(len(auxMissing)))
 	}
 	fmt.Fprintln(app.Out, "next: chatvault sync --platform qq")
 	return nil
@@ -597,8 +598,8 @@ func (app *App) resolveExtractPlatform(wxRoot, qqRoot, account string) (string, 
 		return "wechat", nil
 	}
 	fmt.Fprintln(app.Out, "Found accounts on multiple platforms on this Mac:")
-	fmt.Fprintf(app.Out, "  1) WeChat (%d account%s)\n", len(wxAccts), plural(len(wxAccts)))
-	fmt.Fprintf(app.Out, "  2) QQ (NTQQ) (%d account%s)\n", len(qqAccts), plural(len(qqAccts)))
+	fmt.Fprintf(app.Out, "  1) WeChat (%d account%s)\n", len(wxAccts), view.Plural(len(wxAccts)))
+	fmt.Fprintf(app.Out, "  2) QQ (NTQQ) (%d account%s)\n", len(qqAccts), view.Plural(len(qqAccts)))
 	fmt.Fprint(app.Out, "Select platform [1-2]: ")
 	line, _ := bufio.NewReader(app.In).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(line)) {

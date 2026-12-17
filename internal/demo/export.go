@@ -573,7 +573,7 @@ func platformLabel(platform string, zh bool) string {
 	return platform
 }
 
-// tourStops are the TUI's tour (internal/cli/tui_tour.go) in demo mode, in
+// tourStops are the TUI's tour (internal/tui/tui_tour.go) in demo mode, in
 // the bundle's language.
 func tourStops(l *ExportLocale, zh bool) []ExportTourStop {
 	t := func(en, cn string) string {
@@ -621,7 +621,7 @@ func tourStops(l *ExportLocale, zh bool) []ExportTourStop {
 }
 
 // measureStorage is the Storage screen's five vault areas
-// (internal/cli/storage.go), measured in the freshly built, closed vault.
+// (internal/tui/storage.go), measured in the freshly built, closed vault.
 func measureStorage(dir string, zh bool) ([]ExportStorage, error) {
 	t := func(en, cn string) string {
 		if zh {

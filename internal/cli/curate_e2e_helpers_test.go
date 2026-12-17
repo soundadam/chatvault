@@ -13,8 +13,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	appkit "github.com/soundadam/appkit/go"
+
 	"github.com/soundadam/chatvault/internal/source"
+	"github.com/soundadam/chatvault/internal/tui"
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 // e2eDriver stands in for the WeChat driver in the lifecycle test: its
@@ -48,11 +52,11 @@ type e2eDBState struct {
 
 const e2eAccount = "acct1"
 
-func (d *e2eDriver) Platform() string    { return or(d.platform, "wechat") }
+func (d *e2eDriver) Platform() string    { return view.Or(d.platform, "wechat") }
 func (d *e2eDriver) DisplayName() string { return d.Platform() + " (fake)" }
 func (d *e2eDriver) Root() string        { return "" }
 func (d *e2eDriver) acct() source.Account {
-	return source.Account{Platform: d.Platform(), ID: or(d.account, e2eAccount), Self: or(d.self, "wxid_me")}
+	return source.Account{Platform: d.Platform(), ID: view.Or(d.account, e2eAccount), Self: view.Or(d.self, "wxid_me")}
 }
 func (d *e2eDriver) Discover() ([]source.Account, error) {
 	if !d.discover {
@@ -200,43 +204,23 @@ func e2eRegister(t *testing.T, d *e2eDriver) {
 	})
 }
 
-// e2eDrive feeds the model every message cmd and what follows produce: the
-// screens' loads, a sync's progress and outcome, and the export drawer's
-// outcomes. Ticks and other repeating messages are dropped so it ends.
-func e2eDrive(m *uiModel, cmd tea.Cmd) {
-	if cmd == nil {
-		return
-	}
-	switch msg := cmd().(type) {
-	case tea.BatchMsg:
-		for _, c := range msg {
-			e2eDrive(m, c)
-		}
-	case loadedMsg, monthMsg, revealMsg, mediaLoadedMsg, contactsLoadedMsg, contactDetailMsg,
-		searchTickMsg, searchResultMsg, searchPreviewMsg, searchIndexMsg, searchIndexDoneMsg,
-		curateLoadedMsg, curatePreviewMsg, sourcesLoadedMsg, storageLoadedMsg,
-		syncEventMsg, syncDoneMsg, exportDrawerRanMsg, exportDrawerSavedMsg:
-		_, next := m.Update(msg)
-		e2eDrive(m, next)
-	}
+// e2eModel opens the screens on v, as the ui command does.
+func e2eModel(t *testing.T, ctx context.Context, v *vault.Vault) *tui.TestModel {
+	t.Helper()
+	app := &App{Identity: appkit.App{Name: "chatvault", Version: "test"}}
+	return tui.NewTestModel(ctx, t, app.tuiConfig(), v, 120, 30)
 }
 
-// e2ePress presses k and drives what follows.
-func e2ePress(m *uiModel, k tea.KeyPressMsg) {
-	_, cmd := m.Update(k)
-	e2eDrive(m, cmd)
-}
+// e2eCtrl is ctrl with r.
+func e2eCtrl(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl} }
 
-// e2eKeys presses each key, typing one rune per key.
-func e2eKeys(m *uiModel, keys ...string) {
-	for _, k := range keys {
-		e2ePress(m, key(k))
+// openVault opens the vault in dir until the test ends.
+func openVault(t *testing.T, dir string) *vault.Vault {
+	t.Helper()
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-// e2eType types s into whatever takes the keys.
-func e2eType(m *uiModel, s string) {
-	for _, r := range s {
-		e2ePress(m, key(string(r)))
-	}
+	t.Cleanup(func() { v.Close() })
+	return v
 }

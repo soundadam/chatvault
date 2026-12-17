@@ -15,9 +15,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	appkit "github.com/soundadam/appkit/go"
 	"github.com/soundadam/chatvault/internal/export"
 	vaultmcp "github.com/soundadam/chatvault/internal/mcp"
+	"github.com/soundadam/chatvault/internal/tui"
+	"github.com/soundadam/chatvault/internal/tui/kit"
 	"github.com/soundadam/chatvault/internal/vault"
 )
 
@@ -55,14 +56,14 @@ func e2eCounts(t *testing.T, v *vault.Vault, step string, want map[string]int) {
 // e2eSync syncs acct1 from the TUI, as C or s does with that account
 // chosen, and waits for it. The account is always named, so the sync never
 // discovers this machine's own archives.
-func e2eSync(t *testing.T, m *uiModel, catalog bool) {
+func e2eSync(t *testing.T, m *tui.TestModel, catalog bool) {
 	t.Helper()
-	e2eDrive(m, m.startSyncFor("wechat", e2eAccount, catalog))
-	if m.syncing {
+	m.Sync("wechat", e2eAccount, catalog)
+	if m.Syncing() {
 		t.Fatal("the sync did not finish")
 	}
-	if strings.HasPrefix(m.status, "sync: ") {
-		t.Fatalf("sync failed: %s", m.status)
+	if strings.HasPrefix(m.Status(), "sync: ") {
+		t.Fatalf("sync failed: %s", m.Status())
 	}
 }
 
@@ -125,7 +126,6 @@ func e2eHas(files map[string]string, s string) []string {
 // every screen showing the active set, the cold archive on request → copy,
 // one-off and saved exports → doctor and backup.
 func TestCurateE2E(t *testing.T) {
-	fastSearch(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	oct := func(day, hour int) time.Time { return time.Date(2026, 10, day, hour, 0, 0, 0, time.Local) }
@@ -188,33 +188,30 @@ func TestCurateE2E(t *testing.T) {
 	}
 
 	// 2. The curated preset, from the desk (the shell opens on Curate).
-	app := &App{Identity: appkit.App{Name: "chatvault", Version: "test"}}
-	m := newUIModel(ctx, app, v)
-	resize(m, 120, 30)
-	e2eDrive(m, m.Init())
-	if m.active != scrCurate {
-		t.Fatalf("the shell opened on screen %d, want Curate", m.active)
+	m := e2eModel(t, ctx, v)
+	if m.Screen() != 1 {
+		t.Fatalf("the shell opened on screen %d, want 1 Curate", m.Screen())
 	}
-	s := m.curate()
-	if !s.has() || s.src.ID != src.ID || len(s.chats) != len(all) {
-		t.Fatalf("desk: has %v, source %d, %d chats", s.has(), s.src.ID, len(s.chats))
+	desk := m.Desk()
+	if desk.Source.ID != src.ID || len(desk.Chats) != len(all) {
+		t.Fatalf("desk: source %d, %d chats", desk.Source.ID, len(desk.Chats))
 	}
-	if s.curatedPreset() {
-		t.Fatalf("a new account starts on the curated preset already: %+v", s.ss)
+	if desk.Curated {
+		t.Fatal("a new account starts on the curated preset already")
 	}
 	// P cycles manual → direct all → all chats; a new account is on none
 	// of them or on all chats, so at most two presses reach direct all.
 	for range 2 {
-		if !s.curatedPreset() {
-			e2eKeys(m, "P")
+		if !m.Desk().Curated {
+			m.Keys("P")
 		}
 	}
 	ss, err := v.SyncScope(ctx, src.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ss.Mode != vault.ScopeSelected || !s.curatedPreset() || !strings.Contains(m.status, "preset direct all") {
-		t.Fatalf("P: mode %q, status %q", ss.Mode, m.status)
+	if ss.Mode != vault.ScopeSelected || !m.Desk().Curated || !strings.Contains(m.Status(), "preset direct all") {
+		t.Fatalf("P: mode %q, status %q", ss.Mode, m.Status())
 	}
 
 	// The first sync stores the direct chats only: groups wait to be picked.
@@ -247,39 +244,39 @@ func TestCurateE2E(t *testing.T) {
 	}
 
 	// 3. Curate: exclude a direct chat, include a group, name and tag one.
-	e2eDrive(m, s.reload(m))
-	curateCursorTo(t, m, s, "wxid_bob")
-	e2eKeys(m, "x")
-	if !strings.Contains(m.status, "turned off 1 chat") || !strings.Contains(m.status, "3 local messages kept") {
-		t.Errorf("x: status %q", m.status)
+	m.DeskReload()
+	m.DeskSelect("wxid_bob")
+	m.Keys("x")
+	if !strings.Contains(m.Status(), "turned off 1 chat") || !strings.Contains(m.Status(), "3 local messages kept") {
+		t.Errorf("x: status %q", m.Status())
 	}
-	curateCursorTo(t, m, s, "team@chatroom")
-	e2eKeys(m, "i")
-	if !strings.Contains(m.status, "turned on 1 chat") || !strings.Contains(m.status, "1 to sync (press s)") {
-		t.Errorf("i: status %q", m.status)
+	m.DeskSelect("team@chatroom")
+	m.Keys("i")
+	if !strings.Contains(m.Status(), "turned on 1 chat") || !strings.Contains(m.Status(), "1 to sync (press s)") {
+		t.Errorf("i: status %q", m.Status())
 	}
-	curateCursorTo(t, m, s, "wxid_alice")
-	e2eKeys(m, "a")
-	if s.editFor != "alias" || !m.typing() {
+	m.DeskSelect("wxid_alice")
+	m.Keys("a")
+	if m.Desk().EditFor != "alias" || !m.Typing() {
 		t.Fatal("a did not start the alias edit")
 	}
-	e2ePress(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}) // clear the prefilled name
-	e2eType(m, "Ally")
-	e2eKeys(m, "enter")
-	if !strings.Contains(m.status, "saved for") {
-		t.Errorf("alias: status %q", m.status)
+	m.Press(e2eCtrl('u')) // clear the prefilled name
+	m.Type("Ally")
+	m.Keys("enter")
+	if !strings.Contains(m.Status(), "saved for") {
+		t.Errorf("alias: status %q", m.Status())
 	}
-	curateCursorTo(t, m, s, "wxid_alice")
-	e2eKeys(m, "t")
-	e2ePress(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
-	e2eType(m, "work, vip")
-	e2eKeys(m, "enter")
-	curateCursorTo(t, m, s, "wxid_alice")
-	e2eKeys(m, "N")
-	e2ePress(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
-	e2eType(m, "met at conf")
-	e2eKeys(m, "enter")
-	if m.typing() {
+	m.DeskSelect("wxid_alice")
+	m.Keys("t")
+	m.Press(e2eCtrl('u'))
+	m.Type("work, vip")
+	m.Keys("enter")
+	m.DeskSelect("wxid_alice")
+	m.Keys("N")
+	m.Press(e2eCtrl('u'))
+	m.Type("met at conf")
+	m.Keys("enter")
+	if m.Typing() {
 		t.Fatal("an edit is still open")
 	}
 	if ss, err = v.SyncScope(ctx, src.ID); err != nil {
@@ -288,7 +285,7 @@ func TestCurateE2E(t *testing.T) {
 	if !ss.Exclude["wxid_bob"] || !ss.Include["team@chatroom"] || ss.Mode != vault.ScopeSelected {
 		t.Fatalf("scope after the desk: %+v", ss)
 	}
-	alice := curateFind(s, "wxid_alice")
+	alice := m.Desk().Chat("wxid_alice")
 	if alice == nil || alice.Alias != "Ally" || strings.Join(alice.Tags, ",") != "work,vip" || alice.Note != "met at conf" {
 		t.Fatalf("alice after the edits: %+v", alice)
 	}
@@ -296,7 +293,7 @@ func TestCurateE2E(t *testing.T) {
 		chat string
 		in   bool
 	}{{"wxid_alice", true}, {"wxid_bob", false}, {"team@chatroom", true}, {"club@chatroom", false}} {
-		if got := curateFind(s, c.chat); got == nil || got.InScope != c.in {
+		if got := m.Desk().Chat(c.chat); got == nil || got.InScope != c.in {
 			t.Errorf("%s: in scope %+v, want %v", c.chat, got, c.in)
 		}
 	}
@@ -417,98 +414,81 @@ func TestCurateE2E(t *testing.T) {
 
 	// 6. Chats, Contacts, Media and Search: the active set; V adds the cold archive.
 	t.Run("chats", func(t *testing.T) {
-		e2eKeys(m, "2")
-		if m.active != scrChats {
-			t.Fatalf("2 opened screen %d", m.active)
+		m.Keys("2")
+		if m.Screen() != 2 {
+			t.Fatalf("2 opened screen %d", m.Screen())
 		}
-		shown := shownChats(m)
-		if !strings.Contains(shown, "wxid_alice") || !strings.Contains(shown, "team@chatroom") || strings.Contains(shown, "wxid_bob") {
-			t.Fatalf("curated Chats: %s", shown)
+		shown, _ := m.Chats()
+		if !slices.Contains(shown, "wxid_alice") || !slices.Contains(shown, "team@chatroom") || slices.Contains(shown, "wxid_bob") {
+			t.Fatalf("curated Chats: %v", shown)
 		}
-		e2eKeys(m, "V")
-		if !m.view.showCold || !strings.Contains(shownChats(m), "wxid_bob") || !strings.Contains(m.status, "including paused") {
-			t.Fatalf("V: showCold %v, chats %s, status %q", m.view.showCold, shownChats(m), m.status)
+		m.Keys("V")
+		shown, paused := m.Chats()
+		if !paused || !slices.Contains(shown, "wxid_bob") || !strings.Contains(m.Status(), "including paused") {
+			t.Fatalf("V: paused %v, chats %v, status %q", paused, shown, m.Status())
 		}
-		if !strings.Contains(panelTitle(m), "+paused") {
-			t.Errorf("V: panel title %q", panelTitle(m))
+		if title := strings.Split(m.Text(), "\n")[kit.NavHeight]; !strings.Contains(title, "+paused") {
+			t.Errorf("V: panel title %q", title)
 		}
-		e2eKeys(m, "V")
-		if m.view.showCold || strings.Contains(shownChats(m), "wxid_bob") {
-			t.Fatalf("V again: showCold %v, chats %s", m.view.showCold, shownChats(m))
+		m.Keys("V")
+		if shown, paused = m.Chats(); paused || slices.Contains(shown, "wxid_bob") {
+			t.Fatalf("V again: paused %v, chats %v", paused, shown)
 		}
 	})
 	t.Run("contacts", func(t *testing.T) {
-		e2eKeys(m, "3")
-		cs := m.screens[scrContacts].(*contactsScreen)
-		names := func() string {
-			var out []string
-			for _, i := range cs.shown {
-				out = append(out, cs.all[i].Username)
-			}
-			return strings.Join(out, ",")
+		m.Keys("3")
+		if got, _ := m.Contacts(); !slices.Contains(got, "wxid_alice") || slices.Contains(got, "wxid_bob") {
+			t.Fatalf("curated Contacts: %v", got)
 		}
-		if got := names(); !strings.Contains(got, "wxid_alice") || strings.Contains(got, "wxid_bob") {
-			t.Fatalf("curated Contacts: %s", got)
+		m.Keys("V")
+		if got, paused := m.Contacts(); !paused || !slices.Contains(got, "wxid_bob") || !strings.Contains(m.Text(), "V hide paused") {
+			t.Fatalf("V: paused %v, contacts %v\n%s", paused, got, m.Text())
 		}
-		e2eKeys(m, "V")
-		if got := names(); !cs.showCold || !strings.Contains(got, "wxid_bob") || !strings.Contains(plain(m), "V hide paused") {
-			t.Fatalf("V: showCold %v, contacts %s\n%s", cs.showCold, got, plain(m))
-		}
-		e2eKeys(m, "V")
-		if got := names(); cs.showCold || strings.Contains(got, "wxid_bob") {
-			t.Fatalf("V again: showCold %v, contacts %s", cs.showCold, got)
+		m.Keys("V")
+		if got, paused := m.Contacts(); paused || slices.Contains(got, "wxid_bob") {
+			t.Fatalf("V again: paused %v, contacts %v", paused, got)
 		}
 	})
 	t.Run("media", func(t *testing.T) {
-		e2eKeys(m, "4")
-		ms := m.screens[scrMedia].(*mediaScreen)
-		chatsOf := func() []string {
-			var out []string
-			for _, it := range ms.items {
-				out = append(out, it.Chat)
-			}
-			slices.Sort(out)
-			return out
-		}
-		if got := chatsOf(); !slices.Equal(got, []string{"wxid_alice"}) {
+		m.Keys("4")
+		if got, _ := m.MediaChats(); !slices.Equal(got, []string{"wxid_alice"}) {
 			t.Fatalf("curated Media: %v", got)
 		}
-		e2eKeys(m, "V")
-		if got := chatsOf(); !ms.showCold || !slices.Equal(got, []string{"wxid_alice", "wxid_bob"}) {
-			t.Fatalf("V: showCold %v, media %v", ms.showCold, got)
+		m.Keys("V")
+		if got, paused := m.MediaChats(); !paused || !slices.Equal(got, []string{"wxid_alice", "wxid_bob"}) {
+			t.Fatalf("V: paused %v, media %v", paused, got)
 		}
-		e2eKeys(m, "V")
-		if got := chatsOf(); ms.showCold || len(got) != 1 {
-			t.Fatalf("V again: showCold %v, media %v", ms.showCold, got)
+		m.Keys("V")
+		if got, paused := m.MediaChats(); paused || len(got) != 1 {
+			t.Fatalf("V again: paused %v, media %v", paused, got)
 		}
 	})
 	t.Run("search", func(t *testing.T) {
-		e2eKeys(m, "5")
-		ss := searchOf(m)
-		e2eType(m, "invoice")
-		if len(ss.hits) != 0 || !ss.coldHas {
-			t.Fatalf("curated search: %d hits, coldHas %v", len(ss.hits), ss.coldHas)
+		m.Keys("5")
+		m.Type("invoice")
+		if got := m.Search(); len(got.Hits) != 0 || !got.PausedOnly {
+			t.Fatalf("curated search: %+v", got)
 		}
-		e2eKeys(m, "esc")
-		e2eKeys(m, "V")
-		if !ss.showCold || len(ss.hits) != 1 || ss.hits[0].Chat != "wxid_bob" {
-			t.Fatalf("V: showCold %v, hits %+v", ss.showCold, ss.hits)
+		m.Keys("esc")
+		m.Keys("V")
+		if got := m.Search(); !got.Paused || len(got.Hits) != 1 || got.Hits[0].Chat != "wxid_bob" {
+			t.Fatalf("V: %+v", got)
 		}
-		e2eKeys(m, "V")
-		if ss.showCold || len(ss.hits) != 0 {
-			t.Fatalf("V again: showCold %v, %d hits", ss.showCold, len(ss.hits))
+		m.Keys("V")
+		if got := m.Search(); got.Paused || len(got.Hits) != 0 {
+			t.Fatalf("V again: %+v", got)
 		}
 	})
 
 	// 7. The reader's y copies the month shown.
 	t.Run("copy", func(t *testing.T) {
-		e2eKeys(m, "2")
-		selectChat(t, m, "wxid_alice")
-		e2eKeys(m, "enter")
-		if m.mode != modeChat || len(m.months) == 0 {
-			t.Fatalf("alice not open: mode %v, %d months", m.mode, len(m.months))
+		m.Keys("2")
+		m.SelectChat("wxid_alice")
+		m.Keys("enter")
+		if reading, months := m.Reading(); !reading || months == 0 {
+			t.Fatalf("alice not open: reading %v, %d months", reading, months)
 		}
-		_, cmd := m.Update(key("y"))
+		cmd := m.Send(tui.TestKey("y"))
 		if cmd == nil {
 			t.Fatal("y gave no command")
 		}
@@ -520,61 +500,60 @@ func TestCurateE2E(t *testing.T) {
 		if clip.Kind() != reflect.String || !strings.Contains(clip.String(), "hello alice one") || !strings.Contains(clip.String(), "hello alice two") {
 			t.Fatalf("clipboard: %v", clip)
 		}
-		_, next := m.Update(batch[1]())
-		e2eDrive(m, next)
-		if want := "copied 3 messages (2026-10) to clipboard"; m.status != want {
-			t.Errorf("status %q, want %q", m.status, want)
+		m.Drive(m.Send(batch[1]()))
+		if want := "copied 3 messages (2026-10) to clipboard"; m.Status() != want {
+			t.Errorf("status %q, want %q", m.Status(), want)
 		}
-		e2eKeys(m, "esc")
+		m.Keys("esc")
 	})
 
 	// 8. The export drawer: a one-off export of the picked chat, then a
 	// saved curated target that every sync keeps up to date.
 	t.Run("export", func(t *testing.T) {
-		e2eKeys(m, "1")
-		if m.active != scrCurate {
-			t.Fatalf("1 opened screen %d", m.active)
+		m.Keys("1")
+		if m.Screen() != 1 {
+			t.Fatalf("1 opened screen %d", m.Screen())
 		}
 		// Search for alice, then ctrl+a picks what is listed.
-		e2eKeys(m, "/")
-		e2eType(m, "alice")
-		e2eKeys(m, "enter")
-		e2ePress(m, tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
-		if len(s.picked) != 1 || !s.picked["wxid_alice"] {
-			t.Fatalf("ctrl+a picked %v", s.picked)
+		m.Keys("/")
+		m.Type("alice")
+		m.Keys("enter")
+		m.Press(e2eCtrl('a'))
+		if got := m.Desk().Picked; !slices.Equal(got, []string{"wxid_alice"}) {
+			t.Fatalf("ctrl+a picked %v", got)
 		}
-		e2eKeys(m, "E")
-		xd := &m.xd
-		if !xd.active() || xd.curScope() != xdScopePicked {
-			t.Fatalf("E: drawer active %v", xd.active())
+		m.Keys("E")
+		if xd := m.Export(); !xd.Open || xd.Scope != "picked" {
+			t.Fatalf("E: drawer %+v", xd)
 		}
-		e2eKeys(m, "enter")
-		if xd.lastOutDir == "" || !strings.Contains(m.status, "wrote") {
-			t.Fatalf("enter: status %q, note %q", m.status, xd.note)
+		m.Keys("enter")
+		xd := m.Export()
+		if xd.OutDir == "" || !strings.Contains(m.Status(), "wrote") {
+			t.Fatalf("enter: status %q, note %q", m.Status(), xd.Note)
 		}
-		files := e2eFiles(t, xd.lastOutDir)
+		files := e2eFiles(t, xd.OutDir)
 		if len(e2eHas(files, "hello alice one")) == 0 || len(e2eHas(files, "team standup")) != 0 {
 			t.Fatalf("one-off export of alice: %v", files)
 		}
 
-		if xd.cursor != xdFieldScope {
-			t.Fatalf("drawer cursor at %d, want the scope", xd.cursor)
+		if !xd.OnScope {
+			t.Fatal("the drawer's cursor is not on the scope")
 		}
-		for range len(xd.scopes) {
-			if xd.curScope() == xdScopeCurated {
+		for range xd.Scopes {
+			if m.Export().Scope == "curated" {
 				break
 			}
-			e2ePress(m, tea.KeyPressMsg{Code: tea.KeyRight})
+			m.Press(tea.KeyPressMsg{Code: tea.KeyRight})
 		}
-		if xd.curScope() != xdScopeCurated {
-			t.Fatalf("scopes %v: curated not reached", xd.scopes)
+		if got := m.Export(); got.Scope != "curated" {
+			t.Fatalf("curated not reached in %d scopes: on %s", got.Scopes, got.Scope)
 		}
-		e2eKeys(m, "S")
-		if !strings.Contains(m.status, "every sync") {
-			t.Fatalf("S: status %q, note %q", m.status, xd.note)
+		m.Keys("S")
+		if !strings.Contains(m.Status(), "every sync") {
+			t.Fatalf("S: status %q, note %q", m.Status(), m.Export().Note)
 		}
-		e2eKeys(m, "esc")
-		if xd.active() {
+		m.Keys("esc")
+		if m.Export().Open {
 			t.Fatal("esc left the drawer open")
 		}
 		ts, err := export.Targets(ctx, v)

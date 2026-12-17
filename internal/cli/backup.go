@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/soundadam/chatvault/internal/backup"
 	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 func (app *App) newBackupCommand() *cobra.Command {
@@ -105,7 +105,7 @@ target its public key:
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if rcptFile != "" {
-				more, err := backup.ReadRecipients(expandHome(rcptFile))
+				more, err := backup.ReadRecipients(view.ExpandHome(rcptFile))
 				if err != nil {
 					return err
 				}
@@ -119,7 +119,7 @@ target its public key:
 				return err
 			}
 			defer v.Close()
-			if err := backup.Save(cmd.Context(), v, args[0], expandHome(dir), backup.Config{Recipients: rcpts, Keep: keep, IncludeMedia: media}); err != nil {
+			if err := backup.Save(cmd.Context(), v, args[0], view.ExpandHome(dir), backup.Config{Recipients: rcpts, Keep: keep, IncludeMedia: media}); err != nil {
 				return err
 			}
 			fmt.Fprintf(app.Out, "backup %s saved; `chatvault backup` (and every sync) writes it\n", args[0])
@@ -175,7 +175,7 @@ identity file the copies cannot be restored: keep it somewhere safe that is
 not the backup drive.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path := expandHome(args[0])
+			path := view.ExpandHome(args[0])
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return err
 			}
@@ -209,12 +209,12 @@ before the next sync.`,
 			if err != nil {
 				return err
 			}
-			src := expandHome(args[0])
+			src := view.ExpandHome(args[0])
 			_, sealed := backup.MediaIn(filepath.Dir(src))
 			if !noMedia && sealed && len(ids) == 0 {
 				return errors.New("the media beside this copy are encrypted; pass the identity file (--identity), or --no-media")
 			}
-			dst := filepath.Join(expandHome(to), "vault.sqlite")
+			dst := filepath.Join(view.ExpandHome(to), "vault.sqlite")
 			if err := backup.Restore(cmd.Context(), src, dst, ids); err != nil {
 				return err
 			}
@@ -234,7 +234,7 @@ before the next sync.`,
 				if err != nil {
 					return fmt.Errorf("restoring media: %w", err)
 				}
-				fmt.Fprintf(app.Out, "restored %d media files (%s) to %s", mr.Files, humanSize(mr.Bytes), filepath.Join(filepath.Dir(dst), "media"))
+				fmt.Fprintf(app.Out, "restored %d media files (%s) to %s", mr.Files, view.HumanSize(mr.Bytes), filepath.Join(filepath.Dir(dst), "media"))
 				if mr.Existing > 0 {
 					fmt.Fprintf(app.Out, "; %d already there, left alone", mr.Existing)
 				}
@@ -281,7 +281,7 @@ they are only counted. Nothing is changed.`,
 				fmt.Fprintf(app.Out, "          damaged: %s\n", c)
 			}
 			m := rep.Media
-			fmt.Fprintf(app.Out, "media     %d good (%s)\n", m.Files, humanSize(m.Bytes))
+			fmt.Fprintf(app.Out, "media     %d good (%s)\n", m.Files, view.HumanSize(m.Bytes))
 			if m.Sealed > 0 {
 				fmt.Fprintf(app.Out, "          %d encrypted files not checked; pass --identity to check them\n", m.Sealed)
 			}
@@ -308,7 +308,7 @@ they are only counted. Nothing is changed.`,
 // backupDir is the directory a target name stands for, or arg itself when it
 // is a directory.
 func (app *App) backupDir(cmd *cobra.Command, arg string) (string, error) {
-	p := expandHome(arg)
+	p := view.ExpandHome(arg)
 	if st, err := os.Stat(p); err == nil && st.IsDir() {
 		return p, nil
 	}
@@ -357,7 +357,7 @@ func readIdentities(path string) ([]backup.Identity, error) {
 	if path == "" {
 		return nil, nil
 	}
-	return backup.ReadIdentities(expandHome(path))
+	return backup.ReadIdentities(view.ExpandHome(path))
 }
 
 func yesNo(b bool) string {
@@ -404,12 +404,4 @@ func (app *App) runBackups(cmd *cobra.Command, name string, force bool) error {
 		return fmt.Errorf("no backup named %q", name)
 	}
 	return errors.Join(errs...)
-}
-
-func expandHome(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		home, _ := os.UserHomeDir()
-		return home + p[1:]
-	}
-	return p
 }

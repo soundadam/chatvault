@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -141,92 +140,5 @@ func TestDoctorRebuildDerivedAndSalvage(t *testing.T) {
 		t.Fatal("salvage into a non-empty directory succeeded")
 	} else if errOut == "" {
 		t.Fatal("salvage refusal printed no error")
-	}
-}
-
-func TestStorageMigrationSnapshots(t *testing.T) {
-	ctx := withSandbox(context.Background())
-	v, err := vault.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer v.Close()
-
-	entry := func() StorageEntry {
-		t.Helper()
-		rep, err := collectStorageReport(ctx, v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range rep.Entries {
-			if e.ID == "working:migrations" {
-				return e
-			}
-		}
-		t.Fatal("no working:migrations entry")
-		return StorageEntry{}
-	}
-	if e := entry(); e.Bytes != 0 || e.Cleanable {
-		t.Fatalf("empty entry = %+v", e)
-	}
-
-	for range 2 {
-		if _, err := v.Snapshot(ctx, "pre-test"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mig := v.MigrationsDir()
-	keep := filepath.Join(mig, "README.txt")
-	if err := os.WriteFile(keep, []byte("mine"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(t.TempDir(), "other.sqlite")
-	if err := os.WriteFile(outside, []byte("not mine"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(mig, "link.sqlite")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
-	}
-
-	e := entry()
-	if e.Bytes <= 0 || e.Files < 2 || !e.Cleanable || e.SafeAuto || e.Protected {
-		t.Fatalf("entry = %+v", e)
-	}
-	for _, r := range cleanAllSafeStorageEntries(ctx, v) {
-		if r.ID == "working:migrations" {
-			t.Fatal("snapshots were cleaned as safe-auto")
-		}
-	}
-	res := cleanStorageByID(ctx, v, "working:migrations")
-	if res.Err != nil || res.Files != 2 || res.Bytes <= 0 {
-		t.Fatalf("clean = %+v", res)
-	}
-	if snaps, _ := v.ListSnapshots(); len(snaps) != 0 {
-		t.Fatalf("snapshots left: %+v", snaps)
-	}
-	for _, p := range []string{keep, link, outside} {
-		if _, err := os.Lstat(p); err != nil {
-			t.Fatalf("%s was removed: %v", p, err)
-		}
-	}
-
-	// A symlinked .migrations is refused, and its target left alone.
-	if err := os.RemoveAll(mig); err != nil {
-		t.Fatal(err)
-	}
-	target := t.TempDir()
-	victim := filepath.Join(target, "x.sqlite")
-	if err := os.WriteFile(victim, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, mig); err != nil {
-		t.Fatal(err)
-	}
-	if res := cleanStorageByID(ctx, v, "working:migrations"); res.Err == nil {
-		t.Fatalf("clean through a symlinked %s succeeded: %+v", vault.MigrationsDirName, res)
-	}
-	if _, err := os.Stat(victim); err != nil {
-		t.Fatalf("symlink target was touched: %v", err)
 	}
 }

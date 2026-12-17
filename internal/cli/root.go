@@ -173,7 +173,7 @@ otherwise.`,
 func (app *App) open(create bool) (*vault.Vault, error) {
 	if !create && !vault.Exists(app.VaultDir) {
 		err := fmt.Errorf("%s: %w", app.VaultDir, vault.ErrNoVault)
-		if h := app.diagnose(context.Background()).hint(); h != "" {
+		if h := setupHint(app.diagnose(context.Background())); h != "" {
 			err = fmt.Errorf("%w\nnext: %s", err, h)
 		}
 		return nil, err

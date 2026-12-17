@@ -15,6 +15,7 @@ import (
 
 	"github.com/soundadam/chatvault/internal/pipeline"
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 func (app *App) newMediaCommand() *cobra.Command {
@@ -88,11 +89,11 @@ func (app *App) mediaStatus(ctx context.Context, role string, top int, scope *ac
 		totPending += r.Pending
 		totMissing += r.Missing
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%s\n",
-			r.Role, r.Stored, r.Pending, r.Missing, r.Stored+r.Pending+r.Missing, humanSize(r.Bytes))
+			r.Role, r.Stored, r.Pending, r.Missing, r.Stored+r.Pending+r.Missing, view.HumanSize(r.Bytes))
 	}
 	if role == "" {
 		fmt.Fprintf(tw, "total\t%d\t%d\t%d\t%d\t%s (dedup)\n",
-			totStored, totPending, totMissing, totStored+totPending+totMissing, humanSize(uniqueBytes))
+			totStored, totPending, totMissing, totStored+totPending+totMissing, view.HumanSize(uniqueBytes))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -153,8 +154,8 @@ opening them in WeChat so it downloads them, run
 			f.Role = strings.ToLower(strings.TrimSpace(f.Role))
 			f.Chat = strings.TrimSpace(f.Chat)
 			f.Kind = strings.ToLower(strings.TrimSpace(f.Kind))
-			if f.Kind != "" && !slices.Contains(chatKinds, f.Kind) {
-				return fmt.Errorf("unknown --kind %q (want %s)", f.Kind, strings.Join(chatKinds, ", "))
+			if f.Kind != "" && !slices.Contains(view.ChatKinds, f.Kind) {
+				return fmt.Errorf("unknown --kind %q (want %s)", f.Kind, strings.Join(view.ChatKinds, ", "))
 			}
 			if f.Sort != "time" && f.Sort != "chat" {
 				return fmt.Errorf("unknown --sort %q (want time or chat)", f.Sort)
@@ -250,9 +251,6 @@ opening them in WeChat so it downloads them, run
 	scope.flag(cmd)
 	return cmd
 }
-
-// chatKinds are the values of chats.kind a filter can ask for.
-var chatKinds = []string{"direct", "group", "official", "openim", "other"}
 
 // parseDay turns a YYYY-MM-DD flag into the Unix time of that day's start,
 // plus days, in local time; empty is 0.

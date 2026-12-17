@@ -120,7 +120,7 @@ Each platform has its own parser and version (`parse.PlatformVersion("wechat")`,
 
 ## 4. TUI & CLI Conventions
 
-- **Stack**: Bubble Tea v2 + Lipgloss v2 (`internal/cli/tui/` stateless theme/panel/nav/help primitives).
+- **Stack**: Bubble Tea v2 + Lipgloss v2 (`internal/tui/kit/` stateless theme/panel/nav/help primitives).
 - **Layout**:
   - Wide (`width >= 96` cols): rounded-border split pane (`left` list + `right` preview/inspector).
   - Narrow (`width < 96` cols): single-pane drill-down (`enter` into detail, `esc` back).

@@ -13,6 +13,7 @@ import (
 
 	"github.com/soundadam/chatvault/internal/source"
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 // accountScope is the --account filter of a browse command: the vault's
@@ -62,7 +63,7 @@ func (s *accountScope) ids() []int64 {
 func (s *accountScope) multi() bool { return s != nil && s.only == 0 && len(s.sources) > 1 }
 
 // label names source id's account.
-func (s *accountScope) label(id int64) string { return sourceLabel(s.sources, id) }
+func (s *accountScope) label(id int64) string { return view.SourceLabel(s.sources, id) }
 
 // hint adds "pass --account" to err when the vault has several accounts and
 // none was picked.
@@ -104,43 +105,11 @@ func findSource(sources []vault.Source, name string) (vault.Source, error) {
 	return vault.Source{}, fmt.Errorf("no account %q in this vault; it has %s", name, accountList(sources))
 }
 
-func multiPlatformSources(sources []vault.Source) bool {
-	var first string
-	for _, s := range sources {
-		if first == "" {
-			first = s.Platform
-		} else if s.Platform != first {
-			return true
-		}
-	}
-	return false
-}
-
-// sourceLabel names a source by its account directory ID, else its
-// username, else its number. When the vault holds multiple platforms, it
-// prefixes the platform tag ("WX · ", "QQ · ").
-func sourceLabel(sources []vault.Source, id int64) string {
-	if i := slices.IndexFunc(sources, func(s vault.Source) bool { return s.ID == id }); i >= 0 {
-		s := sources[i]
-		name := s.Account
-		if name == "" {
-			name = s.Self
-		}
-		if name != "" {
-			if multiPlatformSources(sources) {
-				return source.PlatformTag(s.Platform) + ":" + name
-			}
-			return name
-		}
-	}
-	return "source " + strconv.FormatInt(id, 10)
-}
-
 // accountList is "wxid_a_1234 (wxid_a), wxid_b_5678 (wxid_b)".
 func accountList(sources []vault.Source) string {
 	var out []string
 	for _, s := range sources {
-		l := sourceLabel(sources, s.ID)
+		l := view.SourceLabel(sources, s.ID)
 		if s.Self != "" && s.Self != l {
 			l += " (" + s.Self + ")"
 		}

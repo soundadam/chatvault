@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 // aliasCSVHeader is what `alias export` writes; alias, folder, hidden, tags
@@ -188,7 +189,7 @@ func (app *App) aliasExport(ctx context.Context, o *aliasExportOptions) error {
 		_, err := app.Out.Write(buf.Bytes())
 		return err
 	}
-	outPath := expandHome(o.outPath)
+	outPath := view.ExpandHome(o.outPath)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return err
 	}

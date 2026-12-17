@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/soundadam/chatvault/internal/vault"
+	"github.com/soundadam/chatvault/internal/view"
 )
 
 type mergeFlags struct {
@@ -119,7 +120,7 @@ func (app *App) merge(ctx context.Context, from string, f mergeFlags) error {
 				what = "attachments filled in"
 			}
 		default:
-			what += plural(ln.n)
+			what += view.Plural(ln.n)
 		}
 		fmt.Fprintf(app.Out, "%-9s %d %s\n", verb, ln.n, what)
 	}
@@ -129,11 +130,11 @@ func (app *App) merge(ctx context.Context, from string, f mergeFlags) error {
 			copied = "would copy"
 		}
 		fmt.Fprintf(app.Out, "%-9s %d media file%s (%s)\n", copied, rep.MediaFilesCopied,
-			plural(rep.MediaFilesCopied), humanSize(rep.MediaBytesCopied))
+			view.Plural(rep.MediaFilesCopied), view.HumanSize(rep.MediaBytesCopied))
 	}
 	if rep.MediaUnavailable > 0 {
 		fmt.Fprintf(app.Out, "note      %d media file%s missing or damaged in %s: left pending here\n",
-			rep.MediaUnavailable, plural(rep.MediaUnavailable), from)
+			rep.MediaUnavailable, view.Plural(rep.MediaUnavailable), from)
 	}
 	if rep.Snapshot != "" {
 		fmt.Fprintf(app.Out, "snapshot  %s\n", rep.Snapshot)

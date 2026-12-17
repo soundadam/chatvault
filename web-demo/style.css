@@ -1,4 +1,4 @@
-/* chatvault web demo: the TUI palette from internal/cli/tui/theme.go; no webfonts. */
+/* chatvault web demo: the TUI palette from internal/tui/kit/theme.go; no webfonts. */
 :root {
   --text: #1F2328; --muted: #6E7781; --faint: #D0D7DE; --border: #AFB8C1;
   --selBg: #D8F3F1; --selFg: #0B4F50; --ok: #1A7F37; --warn: #9A6700; --err: #CF222E; --pend: #8250DF;
